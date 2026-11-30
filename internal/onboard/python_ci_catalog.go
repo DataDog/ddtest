@@ -144,7 +144,7 @@ func describePythonGitLabCatalog(ctx context.Context, root, file string, data []
 						environment = override
 					}
 					entry := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: id, Cwd: "."}, EnvironmentHash: hash,
-						Service: service, Env: environment, TestLevel: "suite", Variables: variables, CandidateTestFiles: []string{}}
+						Service: service, Env: environment, TestLevel: "suite", Variables: catalogExecutionVariables(variables), CandidateTestFiles: []string{}}
 					switch {
 					case seen[hash]:
 						entry.Unresolved = "duplicate environment reference " + hash
@@ -194,4 +194,17 @@ func describePythonGitLabCatalog(ctx context.Context, root, file string, data []
 		result.Jobs = append(result.Jobs, described)
 	}
 	return result, nil
+}
+
+// catalogExecutionVariables retains selection inputs without exporting unrelated runner secrets.
+func catalogExecutionVariables(variables map[string]string) map[string]string {
+	result := map[string]string{}
+	for _, key := range []string{"DD_SERVICE", "DD_ENV", "_CI_DD_ENV", "DD_TAGS", "_CI_DD_TAGS",
+		"DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "_DD_CIVISIBILITY_ITR_SUITE_MODE",
+		"DD_TEST_MANAGEMENT_ENABLED", "DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RUNTIME_TAGS"} {
+		if value, exists := variables[key]; exists {
+			result[key] = value
+		}
+	}
+	return result
 }

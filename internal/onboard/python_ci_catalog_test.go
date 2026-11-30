@@ -80,7 +80,7 @@ func TestAutomaticRunnerDiscoveryRetainsEveryInvocation(t *testing.T) {
 	writeFile(t, root, "scripts/run-tests", `#!/bin/sh
 [ "$1 $2" = "--list --all-suites" ] || exit 97
 printf listed >> listing-observed
-printf '%s' '{"suites":[{"name":"unit","venvs":[{"hash":"py312","python_version":"3.12","invocations":[{"command":"pytest checks/a"},{"command":"pytest checks/b","variables":{"DD_CIVISIBILITY_ITR_ENABLED":"false"}}]}]}]}'
+printf '%s' '{"suites":[{"name":"unit","venvs":[{"hash":"py312","python_version":"3.12","invocations":[{"command":"pytest checks/a"},{"command":"pytest checks/b","variables":{"DD_CIVISIBILITY_ITR_ENABLED":"false","DD_API_KEY":"private-runner-value","UNRELATED_TOKEN":"private-runner-value"}}]}]}]}'
 `)
 	require.NoError(t, os.Chmod("scripts/run-tests", 0755))
 	result, err := DescribePythonGitLabCatalog(t.Context(), root, "generated.yml")
@@ -90,6 +90,9 @@ printf '%s' '{"suites":[{"name":"unit","venvs":[{"hash":"py312","python_version"
 	require.Equal(t, []string{"checks/a/test_one.py"}, result.Jobs[0].Commands[0].CandidateTestFiles)
 	require.Equal(t, []string{"checks/b/test_two.py"}, result.Jobs[0].Commands[1].CandidateTestFiles)
 	require.Equal(t, "false", result.Jobs[0].Commands[1].Variables["DD_CIVISIBILITY_ITR_ENABLED"])
+	encoded, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "private-runner-value")
 	require.Empty(t, result.Jobs[0].Commands[0].Configurations)
 	observed, err := os.ReadFile("listing-observed")
 	require.NoError(t, err)
