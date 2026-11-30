@@ -70,3 +70,45 @@ func readCatalogFixture(t *testing.T, root, file, metadata string) (PythonCIComm
 	require.NoError(t, err)
 	return describePythonGitLabCatalog(t.Context(), root, file, data)
 }
+
+func TestAutomaticRunnerDiscoveryRetainsEveryInvocation(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	writeFile(t, root, "generated.yml", "unit:\n  script: [scripts/run-tests]\n  variables:\n    TEST_SUITE: unit\n    TEST_ENVIRONMENTS_1: py312\n")
+	writeFile(t, root, "checks/a/test_one.py", "raise AssertionError('must not import')\n")
+	writeFile(t, root, "checks/b/test_two.py", "raise AssertionError('must not import')\n")
+	writeFile(t, root, "scripts/run-tests", `#!/bin/sh
+[ "$1 $2" = "--list --all-suites" ] || exit 97
+printf listed >> listing-observed
+printf '%s' '{"suites":[{"name":"unit","venvs":[{"hash":"py312","python_version":"3.12","invocations":[{"command":"pytest checks/a"},{"command":"pytest checks/b","variables":{"DD_CIVISIBILITY_ITR_ENABLED":"false"}}]}]}]}'
+`)
+	require.NoError(t, os.Chmod("scripts/run-tests", 0755))
+	result, err := DescribePythonGitLabCatalog(t.Context(), root, "generated.yml")
+	require.NoError(t, err)
+	require.Len(t, result.Jobs[0].Commands, 2)
+	require.Equal(t, "unit/py312/command-1", result.Jobs[0].Commands[0].ID)
+	require.Equal(t, []string{"checks/a/test_one.py"}, result.Jobs[0].Commands[0].CandidateTestFiles)
+	require.Equal(t, []string{"checks/b/test_two.py"}, result.Jobs[0].Commands[1].CandidateTestFiles)
+	require.Equal(t, "false", result.Jobs[0].Commands[1].Variables["DD_CIVISIBILITY_ITR_ENABLED"])
+	require.Empty(t, result.Jobs[0].Commands[0].Configurations)
+	observed, err := os.ReadFile("listing-observed")
+	require.NoError(t, err)
+	require.Equal(t, "listed", string(observed))
+}
+
+func TestAutomaticRunnerDiscoveryKeepsListingFailuresVisible(t *testing.T) {
+	for _, source := range []string{"#!/bin/sh\nexit 42\n", "#!/bin/sh\nprintf invalid-json\n"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			writeFile(t, root, "generated.yml", "unit:\n  script: [scripts/run-tests]\n  variables:\n    TEST_SUITE: unit\n    TEST_ENVIRONMENTS_1: py312\n")
+			writeFile(t, root, "scripts/run-tests", source)
+			require.NoError(t, os.Chmod("scripts/run-tests", 0755))
+			result, err := DescribePythonGitLabCatalog(t.Context(), root, "generated.yml")
+			require.NoError(t, err)
+			require.NotEmpty(t, result.Unresolved)
+			require.NotEmpty(t, result.Jobs[0].Commands[0].Unresolved)
+			require.Empty(t, result.Jobs[0].Commands[0].Configurations)
+		})
+	}
+}
