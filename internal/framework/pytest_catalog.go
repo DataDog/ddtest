@@ -18,6 +18,11 @@ import (
 	"github.com/kballard/go-shellquote"
 )
 
+// CommandArguments records the pytest invocation with inherited runner options.
+func (p *PyTest) CommandArguments(args []string) ([]string, error) {
+	return PytestCommandArguments(args, os.Getenv("PYTEST_ADDOPTS"))
+}
+
 // PytestCommandArguments records an invocation and its inherited options.
 func PytestCommandArguments(args []string, addopts string) ([]string, error) {
 	if len(args) == 0 {

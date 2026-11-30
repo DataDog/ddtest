@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/git"
+	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -41,13 +43,13 @@ func TestDescribePytestFiles(t *testing.T) {
 		"tests/conftest.py", "tests/.venv/check_dependency.py", "other/check_other.py"} {
 		describeTestFile(t, name, "raise RuntimeError('must not import tests')\n")
 	}
-	files, roots, err := describePytestFiles(context.Background(), []string{"tests/", "tests/../tests/nested/"})
+	files, roots, err := framework.NewPytest(platform.NewPython()).CandidateFiles(context.Background(), []string{"tests/", "tests/../tests/nested/"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"tests/check_one.py", "tests/nested/check_two.py"}, files)
 	require.Equal(t, []string{"tests", "tests/nested"}, roots)
 	viper.Set("tests_exclude_pattern", "**/nested/**")
 	settings.Init()
-	files, _, err = describePytestFiles(context.Background(), []string{"tests"})
+	files, _, err = framework.NewPytest(platform.NewPython()).CandidateFiles(context.Background(), []string{"tests"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"tests/check_one.py"}, files)
 }
@@ -57,23 +59,23 @@ func TestDescribeRejectsInvalidRootsAndEmptyInventory(t *testing.T) {
 	describeTestSettings(t)
 	describeTestFile(t, "empty/helper.py", "")
 	for _, root := range []string{"", "../outside", filepath.Join(string(filepath.Separator), "outside"), "missing", "empty/helper.py", "empty"} {
-		_, _, err := describePytestFiles(context.Background(), []string{root})
+		_, _, err := framework.NewPytest(platform.NewPython()).CandidateFiles(context.Background(), []string{root})
 		require.Error(t, err, root)
 	}
 }
 
 func TestDescribePytestArgv(t *testing.T) {
-	actual, err := describePytestArgv([]string{"pytest", "-k", "alpha and not beta", "tests"}, "--ddtrace -m 'fast or smoke'")
+	actual, err := framework.PytestCommandArguments([]string{"pytest", "-k", "alpha and not beta", "tests"}, "--ddtrace -m 'fast or smoke'")
 	require.NoError(t, err)
 	require.Equal(t, []string{"pytest", "--ddtrace", "-m", "fast or smoke", "-k", "alpha and not beta", "tests"}, actual)
-	actual, err = describePytestArgv([]string{"python", "-m", "pytest", "tests"}, "--ddtrace")
+	actual, err = framework.PytestCommandArguments([]string{"python", "-m", "pytest", "tests"}, "--ddtrace")
 	require.NoError(t, err)
 	require.Equal(t, []string{"python", "-m", "pytest", "--ddtrace", "tests"}, actual)
 	for _, args := range [][]string{{}, {"bash", "-c", "pytest"}, {"pytest", "tests", "&&", "publish"}} {
-		_, err = describePytestArgv(args, "")
+		_, err = framework.PytestCommandArguments(args, "")
 		require.Error(t, err)
 	}
-	_, err = describePytestArgv([]string{"pytest"}, "'unclosed")
+	_, err = framework.PytestCommandArguments([]string{"pytest"}, "'unclosed")
 	require.Error(t, err)
 }
 
@@ -200,10 +202,10 @@ func TestDescribeUsesEffectiveIdentityDefaults(t *testing.T) {
 
 func TestDescribeRejectsDiscoveryOverrides(t *testing.T) {
 	for _, options := range [][]string{{"-o", "python_files=check_*.py"}, {"-opython_files=check_*.py"}, {"--override-ini=python_files=check_*.py"}, {"--override-ini", "python_files=check_*.py"}, {"-c", "alternate.ini"}, {"-calternate.ini"}} {
-		_, err := describePytestArgv(append([]string{"pytest"}, options...), "")
+		_, err := framework.PytestCommandArguments(append([]string{"pytest"}, options...), "")
 		require.ErrorContains(t, err, "unsupported pytest discovery override")
 	}
-	_, err := describePytestArgv([]string{"pytest", "tests"}, "-o python_files=check_*.py")
+	_, err := framework.PytestCommandArguments([]string{"pytest", "tests"}, "-o python_files=check_*.py")
 	require.ErrorContains(t, err, "unsupported pytest discovery override")
 }
 

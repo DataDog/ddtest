@@ -69,11 +69,13 @@ func newDescribeCommand() *cobra.Command {
 			if selected := settings.GetFramework(); selected != "" && selected != "pytest" {
 				return fmt.Errorf("describe currently supports pytest only")
 			}
-			argv, err := describePytestArgv(args, os.Getenv("PYTEST_ADDOPTS"))
+			python := platform.NewPython()
+			pytest := framework.NewPytest(python)
+			argv, err := pytest.CommandArguments(args)
 			if err != nil {
 				return err
 			}
-			files, normalizedRoots, err := describePytestFiles(cmd.Context(), roots)
+			files, normalizedRoots, err := pytest.CandidateFiles(cmd.Context(), roots)
 			if err != nil {
 				return err
 			}
@@ -90,23 +92,14 @@ func newDescribeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			level := settings.GetTestSkippingLevel()
+			level := python.TestSkippingLevel()
 			if !cmd.Flags().Changed("test-skipping-mode") {
-				if value, exists := os.LookupEnv("_DD_CIVISIBILITY_ITR_SUITE_MODE"); exists {
-					level = settings.TestSkippingLevelTest
-					if strings.EqualFold(value, "true") || value == "1" {
-						level = settings.TestSkippingLevelSuite
-					}
-				}
-			}
-			env, exists := os.LookupEnv("_CI_DD_ENV")
-			if !exists {
-				env = runmetadata.EnvironmentName(os.Getenv("DD_ENV"))
+				level = python.InheritedTestSkippingLevel()
 			}
 			description := commandDescription{
 				SchemaVersion: 2,
 				Command:       describedCommand{ID: id, Argv: argv, Cwd: ".", TestRoots: normalizedRoots, TestsLocation: location},
-				TIARequest: describedRequest{Service: runmetadata.ResolveServiceName(metadata.RepositoryURL), Env: env,
+				TIARequest: describedRequest{Service: runmetadata.ResolveServiceName(metadata.RepositoryURL), Env: python.CommandEnvironmentName(),
 					RepositoryURL: metadata.RepositoryURL, SHA: metadata.CommitSha,
 					TestLevel: level, Configurations: configurations},
 				CandidateTestFiles: files,
@@ -119,13 +112,6 @@ func newDescribeCommand() *cobra.Command {
 	command.Flags().StringVar(&interpreter, "python", "", "Worker Python interpreter for pytest entry points (or supply complete --runtime-tags)")
 	command.Flags().StringVar(&output, "output", "", "Also write the JSON catalog to this file")
 	return command
-}
-
-func describePytestArgv(args []string, addopts string) ([]string, error) {
-	return framework.PytestCommandArguments(args, addopts)
-}
-func describePytestFiles(ctx context.Context, roots []string) ([]string, []string, error) {
-	return framework.NewPytest(platform.NewPython()).CandidateFiles(ctx, roots)
 }
 
 // filterTestsLocation keeps candidate files matching a doublestar glob.
@@ -154,13 +140,7 @@ func describeConfigurations(ctx context.Context, interpreter string, argv []stri
 		return nil, err
 	}
 	if settings.GetRuntimeTags() == "" {
-		if interpreter == "" {
-			if filepath.Base(argv[0]) == "pytest" {
-				return nil, fmt.Errorf("supply --python or complete --runtime-tags for a pytest entry point")
-			}
-			interpreter = argv[0]
-		}
-		tags, err = platform.NewPython().CreateTagsMapForInterpreter(ctx, interpreter)
+		tags, err = platform.NewPython().CreateTagsMapForCommand(ctx, interpreter, argv)
 		if err != nil {
 			return nil, err
 		}
