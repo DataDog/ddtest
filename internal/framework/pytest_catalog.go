@@ -96,3 +96,36 @@ func (p *PyTest) CandidateFiles(ctx context.Context, roots []string) ([]string, 
 	}
 	return files, normalizedRoots, nil
 }
+
+// CommandRoots discovers candidate directories from arguments or pytest configuration.
+func (p *PyTest) CommandRoots(argv []string) ([]string, error) {
+	start := 1
+	if len(argv) >= 3 && argv[1] == "-m" && argv[2] == "pytest" {
+		start = 3
+	}
+	var roots []string
+	for i := start; i < len(argv); i++ {
+		arg := argv[i]
+		if slices.Contains([]string{"--ddtrace", "--no-ddtrace", "-q", "-v", "-vv", "-x"}, arg) {
+			continue
+		}
+		if slices.Contains([]string{"-k", "-m", "--maxfail", "--import-mode"}, arg) {
+			i++
+			if i >= len(argv) {
+				return nil, fmt.Errorf("missing value for %s", arg)
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			return nil, fmt.Errorf("unsupported catalog argument %s", arg)
+		}
+		roots = append(roots, arg)
+	}
+	if len(roots) == 0 {
+		roots = loadPytestConfig().Testpaths
+	}
+	if len(roots) == 0 {
+		roots = []string{"."}
+	}
+	return roots, nil
+}

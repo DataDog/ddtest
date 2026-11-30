@@ -1,206 +1,47 @@
 package cmd
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-
-	"github.com/DataDog/ddtest/internal/framework"
-	"github.com/DataDog/ddtest/internal/git"
-	"github.com/DataDog/ddtest/internal/platform"
-	"github.com/DataDog/ddtest/internal/runmetadata"
+	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization/api"
-	"github.com/bmatcuk/doublestar/v4"
 	"github.com/spf13/cobra"
 )
 
-type commandDescription struct {
-	SchemaVersion      int              `json:"schema_version"`
-	Command            describedCommand `json:"command"`
-	TIARequest         describedRequest `json:"tia_request"`
-	CandidateTestFiles []string         `json:"candidate_test_files"`
-}
-
-type describedCommand struct {
-	ID        string   `json:"id"`
-	Argv      []string `json:"argv"`
-	Cwd       string   `json:"cwd"`
-	TestRoots []string `json:"test_roots"`
-	// TestsLocation is the --tests-location glob that narrowed the candidates.
-	TestsLocation string `json:"tests_location,omitempty"`
-}
-
-type describedRequest struct {
-	Service        string                     `json:"service"`
-	Env            string                     `json:"env"`
-	RepositoryURL  string                     `json:"repository_url"`
-	SHA            string                     `json:"sha"`
-	TestLevel      settings.TestSkippingLevel `json:"test_level"`
-	Configurations map[string]string          `json:"configurations"`
-}
-
 func newDescribeCommand() *cobra.Command {
-	var id, output, interpreter string
-	var roots []string
+	var options onboard.PythonCommandOptions
+	var output string
 	command := &cobra.Command{
 		Use:   "describe [options] [-- pytest arguments ...]",
-		Short: "Export an experimental pytest command catalog without running tests",
-		Long:  "Exports a pytest command and its candidate files as JSON. It does not collect tests, contact Datadog, or change a saved plan. Run it from the repository root. The format is experimental.",
+		Short: "Discover test commands, candidate suites, and execution identities",
+		Long:  "Inspects a Python project and exports a command catalog as JSON. Available Python interpreters can be probed. It does not run tests, contact Datadog, install test environments, or change saved plans.",
 		Args: func(cmd *cobra.Command, args []string) error {
-			if id == "" || len(roots) == 0 {
-				return fmt.Errorf("supply --id and --test-root for a manual command")
-			}
-			if cmd.ArgsLenAtDash() != 0 || len(args) == 0 {
-				return fmt.Errorf("supply the test command after --")
+			if len(args) != 0 && cmd.ArgsLenAtDash() != 0 {
+				return fmt.Errorf("supply a command override after --")
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(id) == "" {
-				return fmt.Errorf("command ID must not be empty")
-			}
-			if selected := settings.GetPlatform(); selected != "" && selected != "python" {
-				return fmt.Errorf("describe currently supports Python only")
-			}
-			if selected := settings.GetFramework(); selected != "" && selected != "pytest" {
-				return fmt.Errorf("describe currently supports pytest only")
-			}
-			python := platform.NewPython()
-			pytest := framework.NewPytest(python)
-			argv, err := pytest.CommandArguments(args)
+			checkout, err := describeCheckout()
 			if err != nil {
 				return err
 			}
-			files, normalizedRoots, err := pytest.CandidateFiles(cmd.Context(), roots)
+			options.Args = args
+			if cmd.Flags().Changed("test-skipping-mode") {
+				options.TestLevel = settings.GetTestSkippingLevel()
+			}
+			job, err := onboard.DiscoverPythonCommand(cmd.Context(), options, checkout.RepositoryURL)
 			if err != nil {
 				return err
 			}
-			// Narrow candidates to the global --tests-location glob.
-			location := settings.GetTestsLocation()
-			if files, err = filterTestsLocation(files, location); err != nil {
-				return err
-			}
-			metadata, err := describeCheckout()
-			if err != nil {
-				return err
-			}
-			configurations, err := describeConfigurations(cmd.Context(), interpreter, args)
-			if err != nil {
-				return err
-			}
-			level := python.TestSkippingLevel()
-			if !cmd.Flags().Changed("test-skipping-mode") {
-				level = python.InheritedTestSkippingLevel()
-			}
-			description := commandDescription{
-				SchemaVersion: 2,
-				Command:       describedCommand{ID: id, Argv: argv, Cwd: ".", TestRoots: normalizedRoots, TestsLocation: location},
-				TIARequest: describedRequest{Service: runmetadata.ResolveServiceName(metadata.RepositoryURL), Env: python.CommandEnvironmentName(),
-					RepositoryURL: metadata.RepositoryURL, SHA: metadata.CommitSha,
-					TestLevel: level, Configurations: configurations},
-				CandidateTestFiles: files,
-			}
-			return writeDescription(cmd, output, description)
+			catalog := onboard.PythonCICommandCatalog{SchemaVersion: onboard.CommandCatalogSchemaVersion,
+				Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha,
+				Jobs: []onboard.PythonCIJob{job}}
+			return writeDescription(cmd, output, catalog)
 		},
 	}
-	command.Flags().StringVar(&id, "id", "", "Caller-provided command and environment ID")
-	command.Flags().StringArrayVar(&roots, "test-root", nil, "Candidate directory relative to the repository root (repeatable)")
-	command.Flags().StringVar(&interpreter, "python", "", "Worker Python interpreter for pytest entry points (or supply complete --runtime-tags)")
+	command.Flags().StringVar(&options.ID, "id", "", "Override the discovered command ID")
+	command.Flags().StringArrayVar(&options.Roots, "test-root", nil, "Override discovered test directories (repeatable)")
+	command.Flags().StringVar(&options.Interpreter, "python", "", "Override the discovered Python interpreter")
 	command.Flags().StringVar(&output, "output", "", "Also write the JSON catalog to this file")
 	return command
-}
-
-// filterTestsLocation keeps candidate files matching a doublestar glob.
-func filterTestsLocation(files []string, location string) ([]string, error) {
-	if location == "" {
-		return files, nil
-	}
-	if !doublestar.ValidatePattern(location) {
-		return nil, fmt.Errorf("invalid --tests-location pattern %q", location)
-	}
-	kept := []string{}
-	for _, file := range files {
-		if matched, _ := doublestar.Match(location, file); matched {
-			kept = append(kept, file)
-		}
-	}
-	if len(kept) == 0 {
-		return nil, fmt.Errorf("no candidate test files match --tests-location %q", location)
-	}
-	return kept, nil
-}
-
-func describeConfigurations(ctx context.Context, interpreter string, argv []string) (map[string]string, error) {
-	tags, err := settings.GetRuntimeTagsMap()
-	if err != nil {
-		return nil, err
-	}
-	if settings.GetRuntimeTags() == "" {
-		tags, err = platform.NewPython().CreateTagsMapForCommand(ctx, interpreter, argv)
-		if err != nil {
-			return nil, err
-		}
-	}
-	configurations := make(map[string]string)
-	for _, key := range []string{"runtime.name", "runtime.version", "os.platform", "os.architecture", "os.version"} {
-		if tags[key] == "" {
-			return nil, fmt.Errorf("describe requires a complete runtime configuration: missing %s", key)
-		}
-		configurations[key] = tags[key]
-	}
-	for key, value := range api.CustomConfigurationsFromTags(os.Getenv("DD_TAGS")) {
-		configurations["test.configuration."+key] = value
-	}
-	for key, value := range tags {
-		if strings.HasPrefix(key, "test.configuration.") || key == "runtime.architecture" || key == "test.bundle" {
-			configurations[key] = value
-		}
-	}
-	return configurations, nil
-}
-
-func describeCheckout() (git.LocalGitData, error) {
-	metadata, err := git.GetLocalGitData()
-	if err != nil {
-		return git.LocalGitData{}, fmt.Errorf("read checkout metadata: %w", err)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return git.LocalGitData{}, err
-	}
-	sourceRoot, err := filepath.EvalSymlinks(metadata.SourceRoot)
-	if err != nil {
-		return git.LocalGitData{}, err
-	}
-	cwd, err = filepath.EvalSymlinks(cwd)
-	if err != nil {
-		return git.LocalGitData{}, err
-	}
-	if cwd != sourceRoot {
-		return git.LocalGitData{}, fmt.Errorf("run describe from the repository root")
-	}
-
-	return metadata, nil
-}
-
-func writeDescription(cmd *cobra.Command, output string, description any) error {
-	data, err := json.MarshalIndent(description, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if output != "" {
-		if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(output, data, 0644); err != nil {
-			return err
-		}
-	}
-	_, err = cmd.OutOrStdout().Write(data)
-	return err
 }
