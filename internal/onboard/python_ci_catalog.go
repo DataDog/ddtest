@@ -9,8 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DataDog/ddtest/internal/runmetadata"
+	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -24,20 +25,53 @@ type ciEnvironment struct {
 	PythonVersion  string            `json:"python_version"`
 	Packages       string            `json:"packages"`
 	Command        string            `json:"command"`
+	Invocations    []ciInvocation    `json:"invocations,omitempty"`
 }
 
-// DescribePythonGitLabCatalog joins declared jobs with exported command environments.
-func DescribePythonGitLabCatalog(ctx context.Context, root, file, metadataFile string) (PythonCICommandCatalog, error) {
-	result := PythonCICommandCatalog{SchemaVersion: 3, CIProvider: "gitlab", Source: file, TestLevel: "suite", Jobs: []PythonCIJob{}}
+type ciInvocation struct {
+	Command        string                       `json:"command"`
+	Variables      map[string]string            `json:"variables,omitempty"`
+	VariablesByJob map[string]map[string]string `json:"variables_by_job,omitempty"`
+}
+
+// DescribePythonGitLabCatalog discovers jobs and asks the repository runner for its invocations.
+func DescribePythonGitLabCatalog(ctx context.Context, root, file string) (PythonCICommandCatalog, error) {
+	jobs, _, err := ReadGitLabCommandJobs(root, file)
+	if err != nil {
+		return PythonCICommandCatalog{}, err
+	}
+	data, err := discoverPythonRunner(ctx, root, jobs)
+	if ctx.Err() != nil {
+		return PythonCICommandCatalog{}, ctx.Err()
+	}
+	var gap string
+	if err != nil {
+		gap = err.Error()
+		data = []byte(`{"suites":[]}`)
+	}
+	result, err := describePythonGitLabCatalog(ctx, root, file, data)
+	if err != nil && strings.HasPrefix(err.Error(), "read command environments:") {
+		gap = err.Error()
+		result, err = describePythonGitLabCatalog(ctx, root, file, []byte(`{"suites":[]}`))
+	}
+	if gap != "" {
+		result.Unresolved = append(result.Unresolved, gap)
+		for i := range result.Jobs {
+			for j := range result.Jobs[i].Commands {
+				result.Jobs[i].Commands[j].Unresolved = gap
+			}
+		}
+	}
+	return result, err
+}
+
+func describePythonGitLabCatalog(ctx context.Context, root, file string, data []byte) (PythonCICommandCatalog, error) {
+	result := PythonCICommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, CIProvider: "gitlab", Source: file, TestLevel: "suite", Jobs: []PythonCIJob{}}
 	jobs, gaps, err := ReadGitLabCommandJobs(root, file)
 	if err != nil {
 		return result, err
 	}
 	result.Unresolved = gaps
-	data, err := os.ReadFile(metadataFile)
-	if err != nil {
-		return result, err
-	}
 	var metadata struct {
 		Suites []struct {
 			Name  string          `json:"name"`
@@ -82,70 +116,82 @@ func DescribePythonGitLabCatalog(ctx context.Context, root, file, metadataFile s
 		seen := map[string]bool{}
 		for _, key := range hashKeys {
 			for _, hash := range strings.Fields(job.Variables[key]) {
-				entry := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: job.Name + "/" + hash, Cwd: "."}, EnvironmentHash: hash, CandidateTestFiles: []string{}}
 				env, ok := environments[suite][hash]
-				switch {
-				case seen[hash]:
-					entry.Unresolved = "duplicate environment reference " + hash
-				case !ok:
-					entry.Unresolved = "no command metadata for " + suite + "/" + hash
-				case env.PythonVersion == "" || env.Command == "":
-					entry.Unresolved = "incomplete command environment " + suite + "/" + hash
-				case forwardErr != nil:
-					entry.Unresolved = forwardErr.Error()
-				default:
-					entry.PythonVersion, entry.Packages = env.PythonVersion, env.Packages
-					entry.Configurations = env.Configurations
-					argv, err := shellquote.Split(strings.ReplaceAll(env.Command, "{cmdargs}", shellquote.Join(forwarded...)))
-					if err == nil {
-						argv, err = framework.PytestCommandArguments(argv, job.Variables["PYTEST_ADDOPTS"])
+				invocations := env.Invocations
+				if len(invocations) == 0 {
+					invocations = []ciInvocation{{Command: env.Command}}
+				}
+				for index, invocation := range invocations {
+					id := job.Name + "/" + hash
+					if len(invocations) > 1 {
+						id += fmt.Sprintf("/command-%d", index+1)
 					}
-					entry.Argv = argv
-					if err == nil {
-						var roots []string
-						roots, err = ciPytestRoots(argv)
+					variables := maps.Clone(job.Variables)
+					maps.Copy(variables, invocation.Variables)
+					if effective, exists := invocation.VariablesByJob[job.Name]; exists {
+						variables = effective
+					}
+					service, serviceDeclared := variables["DD_SERVICE"]
+					if !serviceDeclared {
+						service = os.Getenv("DD_SERVICE")
+					}
+					environment, declared := variables["DD_ENV"]
+					if !declared {
+						environment = os.Getenv("DD_ENV")
+					}
+					environment = runmetadata.EnvironmentName(environment)
+					if override, exists := variables["_CI_DD_ENV"]; exists {
+						environment = override
+					}
+					entry := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: id, Cwd: "."}, EnvironmentHash: hash,
+						Service: service, Env: environment, TestLevel: "suite", Variables: variables, CandidateTestFiles: []string{}}
+					switch {
+					case seen[hash]:
+						entry.Unresolved = "duplicate environment reference " + hash
+					case !ok:
+						entry.Unresolved = "no command metadata for " + suite + "/" + hash
+					case env.PythonVersion == "" || invocation.Command == "":
+						entry.Unresolved = "incomplete command environment " + suite + "/" + hash
+					case forwardErr != nil:
+						entry.Unresolved = forwardErr.Error()
+					default:
+						entry.PythonVersion, entry.Packages = env.PythonVersion, env.Packages
+						entry.Configurations = maps.Clone(env.Configurations)
+						if entry.Configurations == nil {
+							for _, key := range []string{"DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RUNTIME_TAGS"} {
+								if value := variables[key]; value != "" {
+									if err := json.Unmarshal([]byte(value), &entry.Configurations); err != nil {
+										entry.Unresolved = "invalid declared worker runtime tags"
+									}
+									break
+								}
+							}
+						}
+						argv, err := shellquote.Split(strings.ReplaceAll(invocation.Command, "{cmdargs}", shellquote.Join(forwarded...)))
 						if err == nil {
-							entry.CandidateTestFiles, entry.TestRoots, err = framework.NewPytest(nil).CandidateFiles(ctx, roots)
+							argv, err = framework.PytestCommandArguments(argv, variables["PYTEST_ADDOPTS"])
+						}
+						entry.Argv = argv
+						if err == nil {
+							var roots []string
+							roots, err = framework.NewPytest(nil).CommandRoots(argv)
+							if err == nil {
+								entry.CandidateTestFiles, entry.TestRoots, err = framework.NewPytest(nil).CandidateFiles(ctx, roots)
+							}
+						}
+						if err != nil {
+							entry.Unresolved = err.Error()
+						}
+						if value, exists := variables["_DD_CIVISIBILITY_ITR_SUITE_MODE"]; exists && !strings.EqualFold(value, "true") && value != "1" {
+							entry.TestLevel = "test"
 						}
 					}
-					if err != nil {
-						entry.Unresolved = err.Error()
-					}
+					described.Commands = append(described.Commands, entry)
 				}
 				seen[hash] = true
-				described.Commands = append(described.Commands, entry)
 			}
 		}
 		result.Jobs = append(result.Jobs, described)
 	}
 	return result, nil
-}
-
-func ciPytestRoots(argv []string) ([]string, error) {
-	start := 1
-	if filepath.Base(argv[0]) != "pytest" {
-		start = 3
-	}
-	roots := []string{}
-	for i := start; i < len(argv); i++ {
-		arg := argv[i]
-		if slices.Contains([]string{"--ddtrace", "--no-ddtrace", "-q", "-v", "-vv", "-x"}, arg) {
-			continue
-		}
-		if slices.Contains([]string{"-k", "-m", "--maxfail", "--import-mode"}, arg) {
-			i++
-			if i >= len(argv) {
-				return nil, fmt.Errorf("missing value for %s", arg)
-			}
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			return nil, fmt.Errorf("unsupported catalog argument %s", arg)
-		}
-		roots = append(roots, arg)
-	}
-	if len(roots) == 0 {
-		return nil, fmt.Errorf("catalog discovery requires explicit test directories")
-	}
-	return roots, nil
 }

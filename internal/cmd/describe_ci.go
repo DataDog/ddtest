@@ -9,11 +9,12 @@ import (
 	"fmt"
 
 	"github.com/DataDog/ddtest/internal/onboard"
+	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/spf13/cobra"
 )
 
-func describeCI(cmd *cobra.Command, provider, file, metadataFile string) (onboard.PythonCICommandCatalog, error) {
+func describeCI(cmd *cobra.Command, provider, file string) (onboard.PythonCICommandCatalog, error) {
 	if provider != "gitlab" {
 		return onboard.PythonCICommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports --ci-provider gitlab")
 	}
@@ -30,7 +31,14 @@ func describeCI(cmd *cobra.Command, provider, file, metadataFile string) (onboar
 	if err != nil {
 		return onboard.PythonCICommandCatalog{}, err
 	}
-	catalog, err := onboard.DescribePythonGitLabCatalog(cmd.Context(), checkout.SourceRoot, file, metadataFile)
+	catalog, err := onboard.DescribePythonGitLabCatalog(cmd.Context(), checkout.SourceRoot, file)
 	catalog.RepositoryURL, catalog.SHA = checkout.RepositoryURL, checkout.CommitSha
+	for i := range catalog.Jobs {
+		for j := range catalog.Jobs[i].Commands {
+			if catalog.Jobs[i].Commands[j].Service == "" {
+				catalog.Jobs[i].Commands[j].Service = runmetadata.ServiceNameFromRepositoryURL(checkout.RepositoryURL)
+			}
+		}
+	}
 	return catalog, err
 }

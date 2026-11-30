@@ -55,6 +55,7 @@ support:
 	data, err := json.Marshal(metadata)
 	require.NoError(t, err)
 	describeTestFile(t, "environments.json", string(data))
+	writeListingRunner(t, "environments.json")
 	sentinel := ".testoptimization/cache/http/settings.json"
 	describeTestFile(t, sentinel, "existing cache")
 	describeTestFile(t, ".testoptimization/runner/test-files.txt", "existing worker plan")
@@ -108,7 +109,7 @@ support:
 	command := catalogTestCommand()
 	var output bytes.Buffer
 	command.SetOut(&output)
-	command.SetArgs([]string{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--command-environments", "environments.json", "--output", "selection.json"})
+	command.SetArgs([]string{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--output", "selection.json"})
 	require.NoError(t, command.Execute())
 	var result catalogSelection
 	require.NoError(t, json.Unmarshal(output.Bytes(), &result))
@@ -142,7 +143,7 @@ support:
 	command = catalogTestCommand()
 	output.Reset()
 	command.SetOut(&output)
-	command.SetArgs([]string{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--command-environments", "environments.json", "--output", "selection.json"})
+	command.SetArgs([]string{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--output", "selection.json"})
 	require.NoError(t, command.Execute())
 	require.NoError(t, json.Unmarshal(output.Bytes(), &result))
 	require.Equal(t, "skip", result.Jobs[0].Decision)

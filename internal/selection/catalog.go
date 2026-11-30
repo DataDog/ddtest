@@ -34,6 +34,7 @@ type CatalogCommand struct {
 	DiscoveredTests []testoptimization.Test `json:"discovered_tests,omitempty"`
 	CommandInvocation
 	Framework          string            `json:"framework"`
+	Variables          map[string]string `json:"variables,omitempty"`
 	Service            string            `json:"service"`
 	Env                string            `json:"env"`
 	TestLevel          string            `json:"test_level"`

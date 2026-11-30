@@ -6,8 +6,8 @@
 package onboard
 
 import (
-	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -39,7 +39,7 @@ support:
  {"hash":"env-a","python_version":"3.12","packages":"dependency==1","command":"pytest {cmdargs} tests/feature/"},
  {"hash":"env-b","python_version":"3.13","packages":"dependency==2","command":"pytest {cmdargs} tests/feature/"}
  ]}]}`)
-	catalog, err := DescribePythonGitLabCatalog(context.Background(), root, "generated.yml", "environments.json")
+	catalog, err := readCatalogFixture(t, root, "generated.yml", "environments.json")
 	require.NoError(t, err)
 	require.Equal(t, "suite", catalog.TestLevel)
 	require.Len(t, catalog.Jobs, 2)
@@ -60,6 +60,13 @@ support:
 	require.NoError(t, err)
 	require.False(t, strings.Contains(string(data), "os.platform"))
 	writeFile(t, root, "environments.json", `{"suites":[{"name":"feature-suite","venvs":[{"hash":"env-a"},{"hash":"env-a"}]}]}`)
-	_, err = DescribePythonGitLabCatalog(context.Background(), root, "generated.yml", "environments.json")
+	_, err = readCatalogFixture(t, root, "generated.yml", "environments.json")
 	require.ErrorContains(t, err, "duplicate environment")
+}
+
+func readCatalogFixture(t *testing.T, root, file, metadata string) (PythonCICommandCatalog, error) {
+	t.Helper()
+	data, err := os.ReadFile(metadata)
+	require.NoError(t, err)
+	return describePythonGitLabCatalog(t.Context(), root, file, data)
 }

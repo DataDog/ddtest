@@ -30,12 +30,13 @@ func TestDescribeGitLabCatalogWithoutWorkerRuntime(t *testing.T) {
 	describeTestFile(t, "ci.yml", "feature:\n  script: [scripts/run-tests -- --ddtrace]\n  variables:\n    TEST_SUITE: feature\n    TEST_ENVIRONMENTS_1: fixed\n")
 	describeTestFile(t, "envs.json", "{\"suites\":[{\"name\":\"feature\",\"venvs\":[{\"hash\":\"fixed\",\"python_version\":\"3.12\",\"command\":\"pytest {cmdargs} tests\"}]}]}")
 	describeTestFile(t, ".testoptimization/runner/parallel-runners.txt", "saved plan")
+	writeListingRunner(t, "envs.json")
 	t.Setenv("PYTEST_ADDOPTS", "--unknown-host-option")
 	root := &cobra.Command{Use: "ddtest"}
 	root.AddCommand(newDescribeCommand())
 	var output bytes.Buffer
 	root.SetOut(&output)
-	root.SetArgs([]string{"describe", "--ci-provider", "gitlab", "--ci-config", "ci.yml", "--command-environments", "envs.json", "--output", "catalog.json"})
+	root.SetArgs([]string{"describe", "--ci-provider", "gitlab", "--ci-config", "ci.yml", "--output", "catalog.json"})
 	require.NoError(t, root.Execute())
 	var catalog onboard.PythonCICommandCatalog
 	require.NoError(t, json.Unmarshal(output.Bytes(), &catalog))
@@ -61,14 +62,20 @@ func TestDescribeRejectsIncompleteOrMixedCIFlags(t *testing.T) {
 		{"--ci-provider", "gitlab"},
 		{"--ci-config", "ci.yml"},
 		{"--command-environments", "envs.json"},
-		{"--ci-config", "ci.yml", "--command-environments", "envs.json", "--id", "manual"},
-		{"--ci-config", "ci.yml", "--command-environments", "envs.json", "--python", "python"},
-		{"--ci-config", "ci.yml", "--command-environments", "envs.json", "--", "pytest", "tests"},
-		{"--ci-config", "ci.yml", "--command-environments", "envs.json", "--ci-provider", "other"},
+		{"--ci-config", "ci.yml", "--id", "manual"},
+		{"--ci-provider", "gitlab", "--ci-config", "ci.yml", "--python", "python"},
+		{"--ci-config", "ci.yml", "--", "pytest", "tests"},
+		{"--ci-config", "ci.yml", "--ci-provider", "other"},
 	} {
 		root := &cobra.Command{Use: "ddtest", SilenceUsage: true, SilenceErrors: true}
 		root.AddCommand(newDescribeCommand())
 		root.SetArgs(append([]string{"describe"}, args...))
 		require.Error(t, root.Execute(), args)
 	}
+}
+
+func writeListingRunner(t *testing.T, metadata string) {
+	t.Helper()
+	describeTestFile(t, "scripts/run-tests", "#!/bin/sh\n[ \"$1 $2\" = \"--list --all-suites\" ] || exit 97\n/bin/cat "+metadata+"\n")
+	require.NoError(t, os.Chmod("scripts/run-tests", 0755))
 }
