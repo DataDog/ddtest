@@ -187,3 +187,23 @@ func TestDescribeRejectsDiscoveryOverrides(t *testing.T) {
 	_, err := framework.PytestCommandArguments([]string{"pytest", "tests"}, "-o python_files=check_*.py")
 	require.ErrorContains(t, err, "unsupported pytest discovery override")
 }
+
+func TestDescribeRetainsWorkerControls(t *testing.T) {
+	describeRepositoryFixture(t)
+	describeTestSettings(t)
+	describeTestFile(t, "pytest.ini", "[pytest]\ntestpaths=tests\n")
+	describeTestFile(t, "tests/test_one.py", "raise AssertionError('must not import')\n")
+	t.Setenv("DD_CIVISIBILITY_ITR_ENABLED", "false")
+	t.Setenv("_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "1")
+	t.Setenv("DD_TAGS", "test.configuration.variant:host")
+	t.Setenv("_CI_DD_TAGS", "test.configuration.variant:worker")
+	command := newDescribeCommand()
+	var output bytes.Buffer
+	command.SetOut(&output)
+	require.NoError(t, command.Execute())
+	var catalog onboard.PythonCICommandCatalog
+	require.NoError(t, json.Unmarshal(output.Bytes(), &catalog))
+	require.Equal(t, "false", catalog.Jobs[0].Variables["DD_CIVISIBILITY_ITR_ENABLED"])
+	require.Equal(t, "1", catalog.Jobs[0].Variables["_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"])
+	require.Equal(t, "worker", catalog.Jobs[0].Commands[0].Configurations["test.configuration.variant"])
+}

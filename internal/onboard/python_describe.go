@@ -7,7 +7,6 @@ import (
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
-	"os"
 	"strings"
 )
 
@@ -73,5 +72,5 @@ func DiscoverPythonCommand(ctx context.Context, options PythonCommandOptions, re
 	entry := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: id, Argv: argv, Cwd: ".", TestRoots: roots, TestsLocation: settings.GetTestsLocation()},
 		Service: service, Env: env, TestLevel: python.CommandTestSkippingLevel(options.TestLevel).String(),
 		Configurations: tags, PythonVersion: version, CandidateTestFiles: files, Unresolved: gap}
-	return PythonCIJob{CICommandJob: CICommandJob{Name: id, Variables: map[string]string{"DD_SERVICE": service, "DD_ENV": env, "DD_TAGS": os.Getenv("DD_TAGS")}}, Commands: []PythonCICommand{entry}}, nil
+	return PythonCIJob{CICommandJob: CICommandJob{Name: id, Variables: python.CommandVariables(service)}, Commands: []PythonCICommand{entry}}, nil
 }
