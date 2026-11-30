@@ -100,7 +100,7 @@ printf '%s' '{"suites":[{"name":"unit","venvs":[{"hash":"py312","python_version"
 }
 
 func TestAutomaticRunnerDiscoveryKeepsListingFailuresVisible(t *testing.T) {
-	for _, source := range []string{"#!/bin/sh\nexit 42\n", "#!/bin/sh\nprintf invalid-json\n"} {
+	for _, source := range []string{"#!/bin/sh\n# --list --all-suites\nexit 42\n", "#!/bin/sh\n# --list --all-suites\nprintf invalid-json\n"} {
 		t.Run(source, func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
@@ -114,4 +114,16 @@ func TestAutomaticRunnerDiscoveryKeepsListingFailuresVisible(t *testing.T) {
 			require.Empty(t, result.Jobs[0].Commands[0].Configurations)
 		})
 	}
+}
+
+func TestAutomaticDiscoveryDoesNotExecuteUnknownRunner(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	writeFile(t, root, "generated.yml", "unit:\n  script: [scripts/run-tests]\n  variables:\n    TEST_SUITE: unit\n    TEST_ENVIRONMENTS_1: py312\n")
+	writeFile(t, root, "scripts/run-tests", "#!/bin/sh\nprintf executed > test-command-executed\n")
+	require.NoError(t, os.Chmod("scripts/run-tests", 0755))
+	result, err := DescribePythonGitLabCatalog(t.Context(), root, "generated.yml")
+	require.NoError(t, err)
+	require.Contains(t, result.Jobs[0].Commands[0].Unresolved, "unsupported runner interface")
+	require.NoFileExists(t, "test-command-executed")
 }

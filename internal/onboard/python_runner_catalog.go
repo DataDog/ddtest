@@ -53,6 +53,8 @@ func discoverPythonRunner(ctx context.Context, root string, jobs []CICommandJob)
 		}
 		executable = filepath.Join(root, "scripts/uv-run-script")
 		args = []string{script}
+	} else if !bytes.Contains(source, []byte("--list")) || !bytes.Contains(source, []byte("--all-suites")) {
+		return nil, fmt.Errorf("runner listing unavailable: unsupported runner interface")
 	}
 	bounded, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
