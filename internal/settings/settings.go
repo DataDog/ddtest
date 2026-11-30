@@ -382,17 +382,25 @@ func GetReportEnabled() bool {
 }
 
 // GetRuntimeTagsMap parses the runtime_tags setting as JSON and returns it as a map.
+// Values are trimmed and blank values are dropped, as the libraries in the test processes do.
 // Returns nil if runtime_tags is empty or not set.
 // Returns an error if the JSON is invalid.
 func GetRuntimeTagsMap() (map[string]string, error) {
 	runtimeTags := GetRuntimeTags()
-	if runtimeTags == "" {
+	if strings.TrimSpace(runtimeTags) == "" {
 		return nil, nil
 	}
 
 	var tagsMap map[string]string
 	if err := json.Unmarshal([]byte(runtimeTags), &tagsMap); err != nil {
 		return nil, fmt.Errorf("failed to parse runtime-tags as JSON: %w. The runtime tags value was: %s", err, runtimeTags)
+	}
+	for key, value := range tagsMap {
+		if value = strings.TrimSpace(value); value == "" {
+			delete(tagsMap, key)
+		} else {
+			tagsMap[key] = value
+		}
 	}
 	return tagsMap, nil
 }
