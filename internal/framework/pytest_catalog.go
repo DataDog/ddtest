@@ -58,6 +58,9 @@ func PytestCommandArguments(args []string, addopts string) ([]string, error) {
 
 // CandidateFiles discovers files under explicit roots without collecting tests.
 func (p *PyTest) CandidateFiles(ctx context.Context, roots []string) ([]string, []string, error) {
+	if _, err := PytestCommandArguments([]string{"pytest"}, loadPytestConfig().Addopts); err != nil {
+		return nil, nil, err
+	}
 	var normalizedRoots []string
 	for _, root := range roots {
 		if root == "" || !filepath.IsLocal(root) {

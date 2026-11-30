@@ -207,3 +207,19 @@ func TestDescribeRetainsWorkerControls(t *testing.T) {
 	require.Equal(t, "1", catalog.Jobs[0].Variables["_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"])
 	require.Equal(t, "worker", catalog.Jobs[0].Commands[0].Configurations["test.configuration.variant"])
 }
+
+func TestDescribeRejectsConfiguredDiscoveryOverrides(t *testing.T) {
+	for _, config := range []struct{ name, body string }{
+		{"pytest.ini", "[pytest]\naddopts = -o python_files=check_*.py\n"},
+		{"pyproject.toml", "[tool.pytest.ini_options]\naddopts = ['-o', 'python_files=check_*.py']\n"},
+	} {
+		t.Run(config.name, func(t *testing.T) {
+			describeRepositoryFixture(t)
+			describeTestSettings(t)
+			describeTestFile(t, config.name, config.body)
+			describeTestFile(t, "tests/test_one.py", "raise AssertionError('must not import')\n")
+			command := newDescribeCommand()
+			require.ErrorContains(t, command.Execute(), "unsupported pytest discovery override")
+		})
+	}
+}
