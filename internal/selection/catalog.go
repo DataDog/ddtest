@@ -31,7 +31,11 @@ type CatalogJob struct {
 	Commands []CatalogCommand `json:"commands"`
 }
 type CatalogCommand struct {
-	DiscoveredTests []testoptimization.Test `json:"discovered_tests,omitempty"`
+	DiscoveredTests  []testoptimization.Test `json:"discovered_tests,omitempty"`
+	DiscoveryArgv    []string                `json:"discovery_argv,omitempty"`
+	RunnerSuite      string                  `json:"-"`
+	RunnerInvocation int                     `json:"-"`
+	RunnerArguments  []string                `json:"-"`
 	CommandInvocation
 	Framework          string            `json:"framework"`
 	Variables          map[string]string `json:"variables,omitempty"`

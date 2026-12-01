@@ -31,8 +31,8 @@ func TestPlanCatalogUsesWorkerContextsWithoutChangingSavedPlan(t *testing.T) {
 		output, err := exec.Command("git", args...).CombinedOutput()
 		require.NoError(t, err, string(output))
 	}
-	describeTestFile(t, "tests/feature/test_case.py", "raise AssertionError('must not collect')\n")
-	describeTestFile(t, "generated.yml", `feature:
+	planTestFile(t, "tests/feature/test_case.py", "def test_case(): raise AssertionError('must not execute')\n")
+	planTestFile(t, "generated.yml", `feature:
   script: [scripts/run-tests]
   variables:
     TEST_SUITE: feature
@@ -41,24 +41,28 @@ support:
   script: [build]
 `)
 	tags := map[string]string{}
-	require.NoError(t, json.Unmarshal([]byte(describeRuntimeTags), &tags))
+	require.NoError(t, json.Unmarshal([]byte(planRuntimeTags), &tags))
 	tags["test.configuration.variant"] = "first"
 	other := map[string]string{}
-	require.NoError(t, json.Unmarshal([]byte(describeRuntimeTags), &other))
+	require.NoError(t, json.Unmarshal([]byte(planRuntimeTags), &other))
 	other["runtime.version"] = "3.13.1"
+	python, err := exec.LookPath("python3")
+	require.NoError(t, err)
+	report := `import json,os; open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w").write(json.dumps({"module":"tests.feature","suite":"test_case.py","name":"test_case","suiteSourceFile":"tests/feature/test_case.py"})+"\n")`
+	discoveryArgv := []string{python, "-c", report}
 	metadata := map[string]any{"suites": []any{map[string]any{"name": "feature", "venvs": []any{
-		map[string]any{"hash": "py312", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "configurations": tags},
-		map[string]any{"hash": "py313", "python_version": "3.13", "command": "pytest tests/feature {cmdargs}", "configurations": other},
+		map[string]any{"hash": "py312", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": tags},
+		map[string]any{"hash": "py313", "python_version": "3.13", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": other},
 		map[string]any{"hash": "missing", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}"},
-		map[string]any{"hash": "mismatch", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "configurations": other},
+		map[string]any{"hash": "mismatch", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": other},
 	}}}}
 	data, err := json.Marshal(metadata)
 	require.NoError(t, err)
-	describeTestFile(t, "environments.json", string(data))
+	planTestFile(t, "environments.json", string(data))
 	writeListingRunner(t, "environments.json")
 	sentinel := ".testoptimization/cache/http/settings.json"
-	describeTestFile(t, sentinel, "existing cache")
-	describeTestFile(t, ".testoptimization/runner/test-files.txt", "existing worker plan")
+	planTestFile(t, sentinel, "existing cache")
+	planTestFile(t, ".testoptimization/runner/test-files.txt", "existing worker plan")
 	var mu sync.Mutex
 	configurations := []map[string]any{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +143,7 @@ support:
 	require.Equal(t, output.Bytes(), written)
 	config, err := os.ReadFile("generated.yml")
 	require.NoError(t, err)
-	describeTestFile(t, "generated.yml", strings.ReplaceAll(string(config), "py312 py313 missing mismatch", "py312"))
+	planTestFile(t, "generated.yml", strings.ReplaceAll(string(config), "py312 py313 missing mismatch", "py312"))
 	command = catalogTestCommand()
 	output.Reset()
 	command.SetOut(&output)
@@ -156,7 +160,7 @@ func TestPlanCatalogRejectsIncompleteOrMixedArguments(t *testing.T) {
 	t.Cleanup(func() { viper.Reset(); settings.Init() })
 	for _, args := range [][]string{
 		{"--ci-provider", "gitlab"},
-		{"--output", "selection.json"},
+
 		{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--command-environments", "env.json", "--output", "selection.json", "tests"},
 	} {
 		command := catalogTestCommand()

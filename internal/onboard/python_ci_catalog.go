@@ -15,11 +15,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/kballard/go-shellquote"
 )
 
 type ciEnvironment struct {
+	DiscoveryArgv  []string          `json:"discovery_argv,omitempty"`
 	Configurations map[string]string `json:"configurations,omitempty"`
 	Hash           string            `json:"hash"`
 	PythonVersion  string            `json:"python_version"`
@@ -29,13 +29,16 @@ type ciEnvironment struct {
 }
 
 type ciInvocation struct {
-	Command        string                       `json:"command"`
-	Variables      map[string]string            `json:"variables,omitempty"`
-	VariablesByJob map[string]map[string]string `json:"variables_by_job,omitempty"`
+	DiscoveryArgv    []string                     `json:"discovery_argv,omitempty"`
+	RunnerSuite      string                       `json:"runner_suite,omitempty"`
+	RunnerInvocation int                          `json:"runner_invocation,omitempty"`
+	Command          string                       `json:"command"`
+	Variables        map[string]string            `json:"variables,omitempty"`
+	VariablesByJob   map[string]map[string]string `json:"variables_by_job,omitempty"`
 }
 
-// DescribePythonGitLabCatalog discovers jobs and asks the repository runner for its invocations.
-func DescribePythonGitLabCatalog(ctx context.Context, root, file string) (PythonCICommandCatalog, error) {
+// DiscoverPythonGitLabCatalog discovers jobs and asks the repository runner for its invocations.
+func DiscoverPythonGitLabCatalog(ctx context.Context, root, file string) (PythonCICommandCatalog, error) {
 	jobs, _, err := ReadGitLabCommandJobs(root, file)
 	if err != nil {
 		return PythonCICommandCatalog{}, err
@@ -49,10 +52,10 @@ func DescribePythonGitLabCatalog(ctx context.Context, root, file string) (Python
 		gap = err.Error()
 		data = []byte(`{"suites":[]}`)
 	}
-	result, err := describePythonGitLabCatalog(ctx, root, file, data)
+	result, err := discoverPythonGitLabCatalog(ctx, root, file, data)
 	if err != nil && strings.HasPrefix(err.Error(), "read command environments:") {
 		gap = err.Error()
-		result, err = describePythonGitLabCatalog(ctx, root, file, []byte(`{"suites":[]}`))
+		result, err = discoverPythonGitLabCatalog(ctx, root, file, []byte(`{"suites":[]}`))
 	}
 	if gap != "" {
 		result.Unresolved = append(result.Unresolved, gap)
@@ -65,7 +68,7 @@ func DescribePythonGitLabCatalog(ctx context.Context, root, file string) (Python
 	return result, err
 }
 
-func describePythonGitLabCatalog(ctx context.Context, root, file string, data []byte) (PythonCICommandCatalog, error) {
+func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []byte) (PythonCICommandCatalog, error) {
 	result := PythonCICommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, CIProvider: "gitlab", Source: file, TestLevel: "suite", Jobs: []PythonCIJob{}}
 	jobs, gaps, err := ReadGitLabCommandJobs(root, file)
 	if err != nil {
@@ -119,7 +122,7 @@ func describePythonGitLabCatalog(ctx context.Context, root, file string, data []
 				env, ok := environments[suite][hash]
 				invocations := env.Invocations
 				if len(invocations) == 0 {
-					invocations = []ciInvocation{{Command: env.Command}}
+					invocations = []ciInvocation{{Command: env.Command, DiscoveryArgv: env.DiscoveryArgv}}
 				}
 				for index, invocation := range invocations {
 					id := job.Name + "/" + hash
@@ -168,17 +171,10 @@ func describePythonGitLabCatalog(ctx context.Context, root, file string, data []
 							}
 						}
 						argv, err := shellquote.Split(strings.ReplaceAll(invocation.Command, "{cmdargs}", shellquote.Join(forwarded...)))
-						if err == nil {
-							argv, err = framework.PytestCommandArguments(argv, variables["PYTEST_ADDOPTS"])
-						}
 						entry.Argv = argv
-						if err == nil {
-							var roots []string
-							roots, err = framework.NewPytest(nil).CommandRoots(argv)
-							if err == nil {
-								entry.CandidateTestFiles, entry.TestRoots, err = framework.NewPytest(nil).CandidateFiles(ctx, roots)
-							}
-						}
+						entry.DiscoveryArgv = slices.Clone(invocation.DiscoveryArgv)
+						entry.RunnerSuite, entry.RunnerInvocation = invocation.RunnerSuite, invocation.RunnerInvocation
+						entry.RunnerArguments = slices.Clone(forwarded)
 						if err != nil {
 							entry.Unresolved = err.Error()
 						}
@@ -199,7 +195,7 @@ func describePythonGitLabCatalog(ctx context.Context, root, file string, data []
 // catalogExecutionVariables retains selection inputs without exporting unrelated runner secrets.
 func catalogExecutionVariables(variables map[string]string) map[string]string {
 	result := map[string]string{}
-	for _, key := range []string{"DD_SERVICE", "DD_ENV", "_CI_DD_ENV", "DD_TAGS", "_CI_DD_TAGS",
+	for _, key := range []string{"DD_SERVICE", "DD_ENV", "_CI_DD_ENV", "DD_TAGS", "_CI_DD_TAGS", "PYTEST_ADDOPTS",
 		"DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "_DD_CIVISIBILITY_ITR_SUITE_MODE",
 		"DD_TEST_MANAGEMENT_ENABLED", "DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RUNTIME_TAGS"} {
 		if value, exists := variables[key]; exists {

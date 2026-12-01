@@ -16,9 +16,8 @@ for name, environments in runner.environments.items():
     variants = []
     for environment in environments:
         invocations = []
-        base = dict(environment.runs[0].environment) if environment.runs else {}
-        for run in environment.runs:
-            variables = dict(base, **run.environment)
+        for index, run in enumerate(environment.runs):
+            variables = dict(run.environment)
             by_job = {}
             for job in jobs:
                 if job.get("variables", {}).get("TEST_SUITE") != name:
@@ -28,7 +27,8 @@ for name, environments in runner.environments.items():
                 if configure is not None:
                     configure(effective, environment.python, environment.hash)
                 by_job[job["name"]] = effective
-            invocations.append({"command": run.command, "variables": variables, "variables_by_job": by_job})
+            invocations.append({"command": run.command, "variables": variables, "variables_by_job": by_job,
+                                "runner_suite": name, "runner_invocation": index})
         variants.append({"hash": environment.hash, "python_version": environment.python,
                          "packages": ", ".join(environment.direct_dependencies),
                          "invocations": invocations})

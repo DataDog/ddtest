@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func describeCI(cmd *cobra.Command, provider, file string) (onboard.PythonCICommandCatalog, error) {
+func discoverCI(cmd *cobra.Command, provider, file string) (onboard.PythonCICommandCatalog, error) {
 	if provider != "gitlab" {
 		return onboard.PythonCICommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports --ci-provider gitlab")
 	}
@@ -27,11 +27,11 @@ func describeCI(cmd *cobra.Command, provider, file string) (onboard.PythonCIComm
 	if settings.GetRuntimeTags() != "" {
 		return onboard.PythonCICommandCatalog{}, fmt.Errorf("CI catalogs retain declared environments; do not supply host runtime tags")
 	}
-	checkout, err := describeCheckout()
+	checkout, err := planCheckout()
 	if err != nil {
 		return onboard.PythonCICommandCatalog{}, err
 	}
-	catalog, err := onboard.DescribePythonGitLabCatalog(cmd.Context(), checkout.SourceRoot, file)
+	catalog, err := onboard.DiscoverPythonGitLabCatalog(cmd.Context(), checkout.SourceRoot, file)
 	catalog.RepositoryURL, catalog.SHA = checkout.RepositoryURL, checkout.CommitSha
 	for i := range catalog.Jobs {
 		for j := range catalog.Jobs[i].Commands {
