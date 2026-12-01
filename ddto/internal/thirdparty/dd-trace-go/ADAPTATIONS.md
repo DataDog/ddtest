@@ -2795,8 +2795,8 @@ as the PR reports them (`withPortedEmptySession`).
 
 ## Runtime tag overrides
 
-dd-trace-go PR #5982 (`8de8a5441`, open when ported) is ported; `feature_ports`
-records its revision of each file. `createCITagsMap` replaces the detected OS
+dd-trace-go PR #5982 (`1c1465e4d`) is ported; `feature_ports` records its
+revision of each file. `createCITagsMap` replaces the detected OS
 and runtime tags with the values set in `DD_TEST_OPTIMIZATION_RUNTIME_TAGS`, a
 JSON object keyed by tag name, so every event and every backend request
 `configurations` carries them. Unsupported keys, non-string values and blank

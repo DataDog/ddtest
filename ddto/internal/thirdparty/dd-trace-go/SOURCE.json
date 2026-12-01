@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "e65630f866428fbb1786ef40aa554a3aaedda7c1396f7136681aaa48aa4c2f41",
+      "sha256": "616869c85b474738f87ceec8a85593633ad56a44de5cba8cd538fc82aa112a29",
       "role": "local"
     },
     {
@@ -2783,9 +2783,9 @@
     {
       "name": "runtime-tags-overrides",
       "pr": "https://github.com/DataDog/dd-trace-go/pull/5982",
-      "commit": "8de8a5441034ea16000a3bc439d710377f1839f3",
-      "base_commit": "5c733d5900d79178e6b71c36764a70fbabc10aa8",
-      "scope": "Ported while the PR is open, at its head commit. DD_TEST_OPTIMIZATION_RUNTIME_TAGS parsing in createCITagsMap only: Mini applies DD_TAGS before a span's options, so the PR's reapplication of the overrides after each span starts does not apply.",
+      "commit": "1c1465e4ddfae71688d48d9b6d176a74458ac44e",
+      "base_commit": "03f07ef92421fdf364d0086dcac733929c852b78",
+      "scope": "DD_TEST_OPTIMIZATION_RUNTIME_TAGS parsing in createCITagsMap only: Mini applies DD_TAGS before a span's options, so the PR's reapplication of the overrides after each span starts does not apply.",
       "files": [
         {
           "path": "civisibility/constants/env.go",
