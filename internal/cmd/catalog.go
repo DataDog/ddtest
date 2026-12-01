@@ -3,13 +3,15 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/git"
 	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
 )
 
-func describeCheckout() (git.LocalGitData, error) {
+func planCheckout() (git.LocalGitData, error) {
 	metadata, err := git.GetLocalGitData()
 	if err != nil {
 		return git.LocalGitData{}, fmt.Errorf("read checkout metadata: %w", err)
@@ -27,14 +29,17 @@ func describeCheckout() (git.LocalGitData, error) {
 		return git.LocalGitData{}, err
 	}
 	if cwd != sourceRoot {
-		return git.LocalGitData{}, fmt.Errorf("run describe from the repository root")
+		return git.LocalGitData{}, fmt.Errorf("run plan from the repository root")
 	}
 
+	selected := environment.GetGitCheckoutTags()
+	metadata.RepositoryURL = selected[constants.GitRepositoryURL]
+	metadata.CommitSha = selected[constants.GitCommitSHA]
 	return metadata, nil
 }
 
-func writeDescription(cmd *cobra.Command, output string, description any) error {
-	data, err := json.MarshalIndent(description, "", "  ")
+func writeSelection(cmd *cobra.Command, output string, selection any) error {
+	data, err := json.MarshalIndent(selection, "", "  ")
 	if err != nil {
 		return err
 	}

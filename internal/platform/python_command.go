@@ -91,7 +91,7 @@ func (p *Python) CommandConfigurations(ctx context.Context, interpreter string, 
 	configurations := map[string]string{}
 	for _, key := range []string{"runtime.name", "runtime.version", "os.platform", "os.architecture", "os.version"} {
 		if tags[key] == "" && gap == "" {
-			return nil, "", fmt.Errorf("describe requires a complete runtime configuration: missing %s", key)
+			return nil, "", fmt.Errorf("planning requires a complete runtime configuration: missing %s", key)
 		}
 		if tags[key] != "" {
 			configurations[key] = tags[key]

@@ -20,3 +20,8 @@ type Framework interface {
 	SourceFileForSuite(suite string) (string, bool)
 	HasUnskippableMarker(testFile string) bool
 }
+
+// CommandDiscoverer collects the tests selected by an unchanged framework command.
+type CommandDiscoverer interface {
+	DiscoverCommand(context.Context, []string, RuntimeOptions) ([]testoptimization.Test, error)
+}

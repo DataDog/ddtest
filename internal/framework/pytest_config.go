@@ -13,7 +13,6 @@ import (
 type pytestConfig struct {
 	Testpaths   []string
 	PythonFiles []string
-	Addopts     string
 }
 
 // loadPytestConfig reads testpaths and python_files from the first pytest config
@@ -58,8 +57,6 @@ func parsePytestIni(data []byte, section string) (pytestConfig, bool) {
 			cfg.Testpaths = currentValues
 		case "python_files":
 			cfg.PythonFiles = currentValues
-		case "addopts":
-			cfg.Addopts = strings.Join(currentValues, " ")
 		}
 		currentKey = ""
 		currentValues = nil
@@ -97,7 +94,7 @@ func parsePytestIni(data []byte, section string) (pytestConfig, bool) {
 		flush()
 		key := strings.TrimSpace(trimmed[:idx])
 		value := strings.TrimSpace(trimmed[idx+1:])
-		if key == "testpaths" || key == "python_files" || key == "addopts" {
+		if key == "testpaths" || key == "python_files" {
 			currentKey = key
 			if value != "" {
 				currentValues = strings.Fields(value)
@@ -106,7 +103,7 @@ func parsePytestIni(data []byte, section string) (pytestConfig, bool) {
 	}
 	flush()
 
-	return cfg, len(cfg.Testpaths) > 0 || len(cfg.PythonFiles) > 0 || cfg.Addopts != ""
+	return cfg, len(cfg.Testpaths) > 0 || len(cfg.PythonFiles) > 0
 }
 
 type pyprojectTomlFile struct {
@@ -115,7 +112,6 @@ type pyprojectTomlFile struct {
 			IniOptions struct {
 				Testpaths   []string `toml:"testpaths"`
 				PythonFiles []string `toml:"python_files"`
-				Addopts     any      `toml:"addopts"`
 			} `toml:"ini_options"`
 		} `toml:"pytest"`
 	} `toml:"tool"`
@@ -127,27 +123,11 @@ func parsePyprojectToml(data []byte) (pytestConfig, bool) {
 		return pytestConfig{}, false
 	}
 	opts := parsed.Tool.Pytest.IniOptions
-	var addopts string
-	switch value := opts.Addopts.(type) {
-	case string:
-		addopts = value
-	case []any:
-		parts := []string{}
-		for _, part := range value {
-			text, ok := part.(string)
-			if !ok {
-				return pytestConfig{}, false
-			}
-			parts = append(parts, text)
-		}
-		addopts = strings.Join(parts, " ")
-	}
-	if len(opts.Testpaths) == 0 && len(opts.PythonFiles) == 0 && addopts == "" {
+	if len(opts.Testpaths) == 0 && len(opts.PythonFiles) == 0 {
 		return pytestConfig{}, false
 	}
 	return pytestConfig{
 		Testpaths:   opts.Testpaths,
 		PythonFiles: opts.PythonFiles,
-		Addopts:     addopts,
 	}, true
 }

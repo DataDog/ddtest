@@ -6,17 +6,19 @@ import (
 	"testing"
 
 	"github.com/DataDog/ddtest/internal/environment"
+	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
-func describeRepositoryFixture(t *testing.T) string {
+func planRepositoryFixture(t *testing.T) string {
 	t.Chdir(t.TempDir())
 	viper.Reset()
 	settings.Init()
 	environment.ResetCITags()
-	t.Cleanup(func() { viper.Reset(); settings.Init(); environment.ResetCITags() })
+	git.ResetCheckout()
+	t.Cleanup(func() { viper.Reset(); settings.Init(); environment.ResetCITags(); git.ResetCheckout() })
 	for _, args := range [][]string{
 		{"init", "-q"}, {"remote", "add", "origin", "https://example.com/org/repo.git"},
 		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "initial"},

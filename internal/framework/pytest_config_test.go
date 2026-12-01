@@ -134,14 +134,14 @@ line-length = 88
 	}
 }
 
-func TestParsePyprojectToml_AddoptsOnly(t *testing.T) {
+func TestParsePyprojectToml_EmptyIniOptions(t *testing.T) {
 	data := []byte(`
 [tool.pytest.ini_options]
 addopts = "-v"
 `)
 	_, ok := parsePyprojectToml(data)
-	if !ok {
-		t.Error("expected pytest addopts to be retained for discovery validation")
+	if ok {
+		t.Error("expected no config when testpaths/python_files are absent")
 	}
 }
 

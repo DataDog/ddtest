@@ -1,0 +1,95 @@
+package compatibility
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPyTestCommandDiscovery(t *testing.T) {
+	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
+	resetSettingsAfterTest(t)
+	for _, scenario := range []struct {
+		name, config, toml string
+		args               []string
+		partialErrors      bool
+		noTracer           bool
+	}{
+		{name: "alternate config", args: []string{"--config-file=alternate.ini"}},
+		{name: "bundled override", args: []string{"-qo", "python_files=check_*.py", "checks"}},
+		{name: "file selector", args: []string{"checks/check_case.py"}},
+		{name: "node selector", args: []string{"checks/check_case.py::test_case"}},
+		{name: "configured positional selector", config: "[pytest]\naddopts=checks\ntestpaths=tests/unit\npython_files=check_*.py\n"},
+		{name: "configured wildcard", config: "[pytest]\ntestpaths=checks/*\npython_files=check_*.py\n"},
+		{name: "TOML argument boundary", toml: "[tool.pytest.ini_options]\ntestpaths=[\"checks\"]\npython_files=[\"check_*.py\"]\naddopts=[\"--junitxml=reports/O'Reilly.xml\"]\n"},
+		{name: "partial collection errors", config: "[pytest]\npython_files=check_*.py\n", args: []string{"--continue-on-collection-errors", "--maxfail=0", "checks"}, partialErrors: true},
+		{name: "missing instrumentation", args: []string{"checks/check_case.py"}, noTracer: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "checks/check_case.py", "def test_case():\n    raise AssertionError('test body executed during discovery')\n")
+			writeFixture(t, root, "tests/unit/test_unit.py", "def test_unit():\n    raise AssertionError('unselected test executed')\n")
+			writeFixture(t, root, "alternate.ini", "[pytest]\ntestpaths=checks\npython_files=check_*.py\n")
+			if scenario.toml != "" {
+				writeFixture(t, root, "pyproject.toml", scenario.toml)
+			} else {
+				config := scenario.config
+				if config == "" {
+					config = "[pytest]\ntestpaths=tests/unit\n"
+				}
+				writeFixture(t, root, "pytest.ini", config)
+			}
+			if scenario.partialErrors {
+				writeFixture(t, root, "checks/check_broken.py", "import missing_package_for_collection_guard\n")
+			}
+			writeFixture(t, root, ".testoptimization/runner/parallel-runners.txt", "saved worker plan")
+			writeFixture(t, root, ".testoptimization/tests-discovery/tests.json", "saved discovery report")
+			t.Chdir(root)
+			pytest := framework.NewPytest(platform.NewPython())
+			options := framework.RuntimeOptions{Env: map[string]string{
+				"PYTEST_ADDOPTS":                       "--ddtrace --maxfail=1 --import-mode=importlib",
+				"PYTEST_PLUGINS":                       "",
+				"DD_INSTRUMENTATION_TELEMETRY_ENABLED": "false",
+			}}
+			if scenario.noTracer {
+				options.Env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+				options.Env["PYTEST_ADDOPTS"] = "--import-mode=importlib"
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			argv := append([]string{python, "-m", "pytest"}, scenario.args...)
+			tests, err := pytest.DiscoverCommand(ctx, argv, options)
+			switch {
+			case scenario.partialErrors:
+				requirePytestExitCode(t, err, 2)
+				require.Nil(t, tests)
+			case scenario.noTracer:
+				requirePytestExitCode(t, err, 3)
+				require.Nil(t, tests)
+			default:
+				require.NoError(t, err)
+				requireTestSources(t, tests, []string{"checks/check_case.py"})
+				require.Equal(t, "check_case.py", tests[0].Suite)
+			}
+			for _, file := range []struct{ path, contents string }{
+				{".testoptimization/runner/parallel-runners.txt", "saved worker plan"},
+				{".testoptimization/tests-discovery/tests.json", "saved discovery report"},
+			} {
+				contents, readErr := os.ReadFile(file.path)
+				require.NoError(t, readErr)
+				require.Equal(t, file.contents, string(contents))
+			}
+			for _, pattern := range []string{".testoptimization/command-discovery-*", ".testoptimization/pytest-discovery-*"} {
+				files, globErr := filepath.Glob(pattern)
+				require.NoError(t, globErr)
+				require.Empty(t, files)
+			}
+		})
+	}
+}
