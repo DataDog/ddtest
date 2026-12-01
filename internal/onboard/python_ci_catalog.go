@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"maps"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/kballard/go-shellquote"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 type ciEnvironment struct {
@@ -101,6 +103,9 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 		}
 	}
 	for _, job := range jobs {
+		if value, ok := job.Variables["DD_GIT_REPOSITORY_URL"]; ok {
+			job.Variables["DD_GIT_REPOSITORY_URL"] = git.FilterSensitiveInfo(value)
+		}
 		described := PythonCIJob{CICommandJob: job, Commands: []PythonCICommand{}}
 		suite := job.Variables["TEST_SUITE"]
 		var hashKeys []string
@@ -170,7 +175,7 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 								}
 							}
 						}
-						argv, err := shellquote.Split(strings.ReplaceAll(invocation.Command, "{cmdargs}", shellquote.Join(forwarded...)))
+						argv, err := literalRunnerCommand(strings.ReplaceAll(invocation.Command, "{cmdargs}", shellquote.Join(forwarded...)))
 						entry.Argv = argv
 						entry.DiscoveryArgv = slices.Clone(invocation.DiscoveryArgv)
 						entry.RunnerSuite, entry.RunnerInvocation = invocation.RunnerSuite, invocation.RunnerInvocation
@@ -197,10 +202,41 @@ func catalogExecutionVariables(variables map[string]string) map[string]string {
 	result := map[string]string{}
 	for _, key := range []string{"DD_SERVICE", "DD_ENV", "_CI_DD_ENV", "DD_TAGS", "_CI_DD_TAGS", "PYTEST_ADDOPTS",
 		"DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "_DD_CIVISIBILITY_ITR_SUITE_MODE",
-		"DD_TEST_MANAGEMENT_ENABLED", "DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RUNTIME_TAGS"} {
+		"DD_TEST_MANAGEMENT_ENABLED", "DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RUNTIME_TAGS",
+		"DD_GIT_BRANCH", "DD_GIT_TAG", "DD_GIT_REPOSITORY_URL", "DD_GIT_COMMIT_SHA", "DD_GIT_COMMIT_MESSAGE",
+		"DD_GIT_COMMIT_AUTHOR_NAME", "DD_GIT_COMMIT_AUTHOR_EMAIL", "DD_GIT_COMMIT_AUTHOR_DATE",
+		"DD_GIT_COMMIT_COMMITTER_NAME", "DD_GIT_COMMIT_COMMITTER_EMAIL", "DD_GIT_COMMIT_COMMITTER_DATE",
+		"DD_GIT_PULL_REQUEST_BASE_BRANCH", "DD_GIT_PULL_REQUEST_BASE_BRANCH_SHA", "DD_GIT_COMMIT_HEAD_SHA"} {
 		if value, exists := variables[key]; exists {
+			if key == "DD_GIT_REPOSITORY_URL" {
+				value = git.FilterSensitiveInfo(value)
+			}
 			result[key] = value
 		}
 	}
 	return result
+}
+
+func literalRunnerCommand(command string) ([]string, error) {
+	parsed, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, fmt.Errorf("parse runner command: %w", err)
+	}
+	if len(parsed.Stmts) != 1 {
+		return nil, fmt.Errorf("runner discovery requires one literal command")
+	}
+	statement := parsed.Stmts[0]
+	call, ok := statement.Cmd.(*syntax.CallExpr)
+	if !ok || statement.Background || statement.Negated || statement.Coprocess || statement.Disown || len(statement.Redirs) > 0 || len(call.Assigns) > 0 {
+		return nil, fmt.Errorf("runner discovery requires one literal command")
+	}
+	arguments := make([]string, 0, len(call.Args))
+	for _, word := range call.Args {
+		value, err := literalShellWord(word)
+		if err != nil {
+			return nil, fmt.Errorf("runner command requires shell expansion: %w", err)
+		}
+		arguments = append(arguments, value)
+	}
+	return arguments, nil
 }

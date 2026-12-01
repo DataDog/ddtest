@@ -8,6 +8,8 @@ import json
 import runpy
 import sys
 
+from ddtest_runner_environment import invocation_environment
+
 namespace = runpy.run_path("scripts/run-tests")
 runner = namespace["TestRunner"]()
 jobs = json.load(sys.stdin)
@@ -17,14 +19,14 @@ for name, environments in runner.environments.items():
     for environment in environments:
         invocations = []
         for index, run in enumerate(environment.runs):
-            variables = dict(run.environment)
+            variables = invocation_environment(runner, name, run, {})
             by_job = {}
             for job in jobs:
                 if job.get("variables", {}).get("TEST_SUITE") != name:
                     continue
-                effective = dict(job.get("variables", {}), **variables)
+                effective = invocation_environment(runner, name, run, job.get("variables", {}))
                 configure = namespace.get("_configure_ci_itr_environment")
-                if configure is not None:
+                if configure is not None and getattr(runner, "in_ci", False):
                     configure(effective, environment.python, environment.hash)
                 by_job[job["name"]] = effective
             invocations.append({"command": run.command, "variables": variables, "variables_by_job": by_job,

@@ -11,6 +11,8 @@ import runpy
 import shlex
 import sys
 
+from ddtest_runner_environment import invocation_environment
+
 with open(sys.argv[1]) as stream:
     selection = json.load(stream)
 
@@ -20,6 +22,7 @@ protocol = {
         "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED",
         "DD_TEST_OPTIMIZATION_DISCOVERY_FILE",
         "DD_TEST_OPTIMIZATION_DISCOVERY_PYTHONPATH",
+        "DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE",
         "DD_CIVISIBILITY_ENABLED",
         "DD_CIVISIBILITY_AGENTLESS_ENABLED",
         "DD_API_KEY",
@@ -36,8 +39,7 @@ environment = next(
     if item.hash == selection["environment"]
 )
 run = environment.runs[selection["invocation"]]
-variables = dict(selection["variables"])
-variables.update(run.environment)
+variables = invocation_environment(runner, selection["suite"], run, selection["variables"])
 
 # Keep the worker's plugin and import configuration when loading the collection guard.
 guard = os.environ.get("DD_TEST_OPTIMIZATION_DISCOVERY_PYTHONPATH", "")
@@ -51,6 +53,7 @@ variables["PYTEST_PLUGINS"] = ",".join(
 for key in (
     "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED",
     "DD_TEST_OPTIMIZATION_DISCOVERY_FILE",
+    "DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE",
     "DD_CIVISIBILITY_ENABLED",
     "DD_CIVISIBILITY_AGENTLESS_ENABLED",
     "DD_API_KEY",
@@ -60,6 +63,8 @@ for key in (
 
 probe = """
 import json, os, platform, sys
+with open(sys.argv[1]) as stream:
+    selection = json.load(stream)
 tags = {
     "runtime.name": platform.python_implementation(),
     "runtime.version": platform.python_version(),
@@ -71,21 +76,23 @@ for key in ("DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RU
     if os.environ.get(key):
         tags.update(json.loads(os.environ[key]))
         break
-with open(sys.argv[1], "w") as stream:
+with open(sys.argv[2], "w") as stream:
     json.dump(tags, stream)
+argv = selection["argv"]
+os.execvpe(argv[0], argv, os.environ)
 """
 command = (
     shlex.quote(selection["interpreter"])
     + " -c "
     + shlex.quote(probe)
     + " "
+    + shlex.quote(sys.argv[1])
+    + " "
     + shlex.quote(selection["runtime_file"])
-    + " && "
-    + run.command
 )
 selected = replace(
     environment,
     runs=(replace(run, command=command, env=tuple(variables.items())),),
 )
-if not runner.run_tests([selected], test_args=selection["arguments"]):
+if not runner.run_tests([selected], test_args=[]):
     raise SystemExit(1)

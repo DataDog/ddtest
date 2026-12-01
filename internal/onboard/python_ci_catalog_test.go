@@ -146,3 +146,22 @@ func TestCICatalogPreservesPytestArgumentsWithoutInferringFiles(t *testing.T) {
 	require.Equal(t, 2, command.RunnerInvocation)
 	require.Equal(t, []string{"--maxfail=1"}, command.RunnerArguments)
 }
+
+func TestCatalogExecutionVariablesRetainsSanitizedGitIdentity(t *testing.T) {
+	variables := catalogExecutionVariables(map[string]string{"DD_GIT_REPOSITORY_URL": "https://user:credential@example.com/org/repo.git", "DD_GIT_COMMIT_SHA": "selected-sha", "DD_GIT_BRANCH": "selected-branch", "DD_API_KEY": "credential", "UNRELATED_TOKEN": "credential"})
+	require.Equal(t, "https://example.com/org/repo.git", variables["DD_GIT_REPOSITORY_URL"])
+	require.Equal(t, "selected-sha", variables["DD_GIT_COMMIT_SHA"])
+	require.Equal(t, "selected-branch", variables["DD_GIT_BRANCH"])
+	require.NotContains(t, variables, "DD_API_KEY")
+	require.NotContains(t, variables, "UNRELATED_TOKEN")
+}
+
+func TestRunnerCommandRejectsExecutableShellSyntax(t *testing.T) {
+	for _, source := range []string{"pytest tests;touch body", "pytest tests\ntouch body", "pytest $(touch body)", "pytest tests && touch body", "pytest $TEST_ROOT"} {
+		_, err := literalRunnerCommand(source)
+		require.Error(t, err, source)
+	}
+	argv, err := literalRunnerCommand("pytest -k 'quoted;value' 'tests/literal$(value).py'")
+	require.NoError(t, err)
+	require.Equal(t, []string{"pytest", "-k", "quoted;value", "tests/literal$(value).py"}, argv)
+}

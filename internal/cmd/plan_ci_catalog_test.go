@@ -48,7 +48,7 @@ support:
 	other["runtime.version"] = "3.13.1"
 	python, err := exec.LookPath("python3")
 	require.NoError(t, err)
-	report := `import json,os; open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w").write(json.dumps({"module":"tests.feature","suite":"test_case.py","name":"test_case","suiteSourceFile":"tests/feature/test_case.py"})+"\n")`
+	report := `import json,os; open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w").write(json.dumps({"module":"tests.feature","suite":"test_case.py","name":"test_case","suiteSourceFile":"tests/feature/test_case.py"})+"\n"); open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE"],"w").write(` + "'" + planRuntimeTags + "')"
 	discoveryArgv := []string{python, "-c", report}
 	metadata := map[string]any{"suites": []any{map[string]any{"name": "feature", "venvs": []any{
 		map[string]any{"hash": "py312", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": tags},
@@ -123,7 +123,7 @@ support:
 	require.NotNil(t, result.Commands[0].RunnableFiles)
 	require.Equal(t, "run", result.Commands[1].Decision)
 	require.Equal(t, []string{"tests/feature/test_case.py"}, result.Commands[1].RunnableFiles)
-	require.Contains(t, result.Commands[2].Reason, "missing worker configuration")
+	require.Contains(t, result.Commands[2].Reason, "runner did not declare a collection command")
 	require.Contains(t, result.Commands[3].Reason, "worker Python version differs")
 	require.Equal(t, "run", result.Jobs[0].Decision)
 	require.Equal(t, "run", result.Jobs[1].Decision)

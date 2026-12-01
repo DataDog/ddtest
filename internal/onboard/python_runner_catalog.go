@@ -16,6 +16,9 @@ import (
 //go:embed scripts/python_runner_catalog.py
 var pythonRunnerCatalog string
 
+//go:embed scripts/python_runner_environment.py
+var pythonRunnerEnvironment string
+
 type catalogOutput struct {
 	bytes.Buffer
 	limit     int
@@ -47,6 +50,9 @@ func discoverPythonRunner(ctx context.Context, root string, jobs []CICommandJob)
 			return nil, err
 		}
 		defer func() { _ = os.RemoveAll(directory) }()
+		if err := os.WriteFile(filepath.Join(directory, "ddtest_runner_environment.py"), []byte(pythonRunnerEnvironment), 0600); err != nil {
+			return nil, err
+		}
 		script := filepath.Join(directory, "catalog.py")
 		if err := os.WriteFile(script, []byte(pythonRunnerCatalog), 0600); err != nil {
 			return nil, err

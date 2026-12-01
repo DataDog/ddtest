@@ -63,12 +63,15 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 			Suite       string            `json:"suite"`
 			Environment string            `json:"environment"`
 			Invocation  int               `json:"invocation"`
-			Arguments   []string          `json:"arguments"`
+			Argv        []string          `json:"argv"`
 			Variables   map[string]string `json:"variables"`
 			RuntimeFile string            `json:"runtime_file"`
 			Interpreter string            `json:"interpreter"`
-		}{command.RunnerSuite, command.EnvironmentHash, command.RunnerInvocation, command.RunnerArguments, variables, filepath.ToSlash(runtimeFile), interpreter})
+		}{command.RunnerSuite, command.EnvironmentHash, command.RunnerInvocation, command.Argv, variables, filepath.ToSlash(runtimeFile), interpreter})
 		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(directory, "ddtest_runner_environment.py"), []byte(pythonRunnerEnvironment), 0600); err != nil {
 			return err
 		}
 		if err = os.WriteFile(filepath.Join(root, script), []byte(pythonRunnerCollection), 0600); err != nil {
@@ -81,10 +84,12 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 	} else if len(argv) == 0 {
 		return fmt.Errorf("runner did not declare a collection command for its environment")
 	}
-	tests, err := framework.NewPytest(platform.NewPython()).DiscoverCommand(ctx, argv, framework.RuntimeOptions{Env: variables})
+	declared := maps.Clone(command.Configurations)
+	collected, err := framework.NewPytest(platform.NewPython()).DiscoverCommand(ctx, argv, framework.RuntimeOptions{Env: variables})
 	if err != nil {
 		return err
 	}
+	tests := collected.Tests
 	if len(tests) == 0 {
 		return fmt.Errorf("full discovery returned no tests")
 	}
@@ -93,15 +98,22 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 		if err != nil {
 			return fmt.Errorf("read collected worker runtime: %w", err)
 		}
-		observed := map[string]string{}
-		if err = json.Unmarshal(data, &observed); err != nil {
+		probe := map[string]string{}
+		if err = json.Unmarshal(data, &probe); err != nil {
 			return fmt.Errorf("read collected worker runtime: %w", err)
 		}
-		version := observed["runtime.version"]
-		if command.PythonVersion != "" && version != command.PythonVersion && !strings.HasPrefix(version, command.PythonVersion+".") {
-			return fmt.Errorf("collected Python version differs from the declared environment: %s", command.PythonVersion)
+	}
+	command.Configurations = maps.Clone(collected.Configurations)
+	if command.Configurations == nil {
+		command.Configurations = map[string]string{}
+	}
+	maps.Copy(command.Configurations, declared)
+	if runtimeFile != "" {
+		for _, version := range []string{collected.Configurations["runtime.version"], command.Configurations["runtime.version"]} {
+			if command.PythonVersion != "" && version != command.PythonVersion && !strings.HasPrefix(version, command.PythonVersion+".") {
+				return fmt.Errorf("collected Python version differs from the declared environment: %s", command.PythonVersion)
+			}
 		}
-		command.Configurations = observed
 	}
 	custom := variables["DD_TAGS"]
 	if inherited, ok := variables["_CI_DD_TAGS"]; ok {
