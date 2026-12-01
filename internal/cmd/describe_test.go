@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/DataDog/ddtest/internal/framework"
@@ -120,6 +121,7 @@ func TestDescribeDiscoversProjectCatalog(t *testing.T) {
 func TestDescribeOverridesAndIdentityDefaults(t *testing.T) {
 	describeRepositoryFixture(t)
 	describeTestSettings(t)
+	describeTestFile(t, "pytest.ini", "[pytest]\n")
 	describeTestFile(t, "tests/test_one.py", "raise AssertionError('must not import')\n")
 	t.Setenv("DD_SERVICE", "")
 	t.Setenv("DD_ENV", "")
@@ -220,6 +222,74 @@ func TestDescribeRejectsConfiguredDiscoveryOverrides(t *testing.T) {
 			describeTestFile(t, "tests/test_one.py", "raise AssertionError('must not import')\n")
 			command := newDescribeCommand()
 			require.ErrorContains(t, command.Execute(), "unsupported pytest discovery override")
+		})
+	}
+}
+
+func TestDescribeRejectsUnsupportedPlatforms(t *testing.T) {
+	for _, project := range []struct{ name, manifest, body string }{
+		{"javascript", "package.json", `{}`},
+		{"ruby", "Gemfile", "source 'https://rubygems.org'\n"},
+		{"java", "pom.xml", "<project/>"},
+	} {
+		t.Run(project.name, func(t *testing.T) {
+			describeRepositoryFixture(t)
+			describeTestSettings(t)
+			describeTestFile(t, project.manifest, project.body)
+			describeTestFile(t, "tests/test_one.py", "raise AssertionError('must not import')\n")
+			describeTestFile(t, "catalog.json", "existing catalog")
+			for _, override := range [][]string{nil, {"--", "pytest", "tests"}} {
+				command := newDescribeCommand()
+				command.SilenceUsage = true
+				command.SetArgs(append([]string{"--output", "catalog.json"}, override...))
+				var output bytes.Buffer
+				command.SetOut(&output)
+				require.ErrorContains(t, command.Execute(), "describe does not support platform "+strconv.Quote(project.name))
+				require.Empty(t, output.String())
+				written, err := os.ReadFile("catalog.json")
+				require.NoError(t, err)
+				require.Equal(t, "existing catalog", string(written))
+			}
+		})
+	}
+}
+
+func TestDescribeUsesSharedPlatformDetection(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		manifests map[string]string
+		platform  string
+		framework string
+		wantError string
+	}{
+		{name: "no platform", wantError: "could not detect a supported platform"},
+		{name: "ambiguous platforms", manifests: map[string]string{"pytest.ini": "[pytest]\n", "Gemfile": ""}, wantError: "found multiple platforms"},
+		{name: "explicit Python", platform: "python"},
+		{name: "framework identifies Python", framework: "pytest"},
+		{name: "Python resolves ambiguity", manifests: map[string]string{"pytest.ini": "[pytest]\n", "Gemfile": ""}, platform: "python"},
+		{name: "explicit Ruby", manifests: map[string]string{"pytest.ini": "[pytest]\n"}, platform: "ruby", wantError: `describe does not support platform "ruby"`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			describeRepositoryFixture(t)
+			describeTestSettings(t)
+			for name, body := range scenario.manifests {
+				describeTestFile(t, name, body)
+			}
+			describeTestFile(t, "tests/test_one.py", "raise AssertionError('must not import')\n")
+			viper.Set("platform", scenario.platform)
+			viper.Set("framework", scenario.framework)
+			settings.Init()
+			command := newDescribeCommand()
+			var output bytes.Buffer
+			command.SetOut(&output)
+			if scenario.wantError != "" {
+				require.ErrorContains(t, command.Execute(), scenario.wantError)
+				return
+			}
+			require.NoError(t, command.Execute())
+			var catalog onboard.PythonCICommandCatalog
+			require.NoError(t, json.Unmarshal(output.Bytes(), &catalog))
+			require.Equal(t, []string{"tests/test_one.py"}, catalog.Jobs[0].Commands[0].CandidateTestFiles)
 		})
 	}
 }

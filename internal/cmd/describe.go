@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"github.com/DataDog/ddtest/internal/onboard"
+	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/spf13/cobra"
 )
@@ -11,9 +12,9 @@ func newDescribeCommand() *cobra.Command {
 	var options onboard.PythonCommandOptions
 	var output string
 	command := &cobra.Command{
-		Use:   "describe [options] [-- pytest arguments ...]",
+		Use:   "describe [options] [-- command arguments ...]",
 		Short: "Discover test commands, candidate suites, and execution identities",
-		Long:  "Inspects a Python project and exports a command catalog as JSON. Available Python interpreters can be probed. It does not run tests, contact Datadog, install test environments, or change saved plans.",
+		Long:  "Detects the project platform and exports a command catalog as JSON. Command discovery currently supports Python with pytest. It can probe available runtimes. It does not run tests, contact Datadog, install test environments, or change saved plans.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 0 && cmd.ArgsLenAtDash() != 0 {
 				return fmt.Errorf("supply a command override after --")
@@ -21,6 +22,14 @@ func newDescribeCommand() *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			selected, err := detectPlatform()
+			if err != nil {
+				return fmt.Errorf("failed to detect platform: %w", err)
+			}
+			python, ok := selected.(*platform.Python)
+			if !ok {
+				return fmt.Errorf("describe does not support platform %q. Supported platforms: python", selected.Name())
+			}
 			checkout, err := describeCheckout()
 			if err != nil {
 				return err
@@ -29,7 +38,7 @@ func newDescribeCommand() *cobra.Command {
 			if cmd.Flags().Changed("test-skipping-mode") {
 				options.TestLevel = settings.GetTestSkippingLevel()
 			}
-			job, err := onboard.DiscoverPythonCommand(cmd.Context(), options, checkout.RepositoryURL)
+			job, err := onboard.DiscoverPythonCommand(cmd.Context(), python, options, checkout.RepositoryURL)
 			if err != nil {
 				return err
 			}

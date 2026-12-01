@@ -19,22 +19,11 @@ type PythonCommandOptions struct {
 }
 
 // DiscoverPythonCommand inspects a project without importing its test modules.
-func DiscoverPythonCommand(ctx context.Context, options PythonCommandOptions, repository string) (PythonCIJob, error) {
-	if hint := settings.GetPlatform(); hint != "" && hint != "python" {
-		return PythonCIJob{}, fmt.Errorf("describe currently supports Python only")
-	}
+func DiscoverPythonCommand(ctx context.Context, python *platform.Python, options PythonCommandOptions, repository string) (PythonCIJob, error) {
 	if hint := settings.GetFramework(); hint != "" && hint != "pytest" {
 		return PythonCIJob{}, fmt.Errorf("describe currently supports pytest only")
 	}
-	python := platform.NewPython()
 	if len(options.Args) == 0 {
-		found, err := python.Detect(".")
-		if err != nil {
-			return PythonCIJob{}, err
-		}
-		if !found && settings.GetPlatform() != "python" {
-			return PythonCIJob{}, fmt.Errorf("could not discover a Python project; supply --platform python or a command override")
-		}
 		options.Args = []string{"pytest"}
 	}
 	pytest := framework.NewPytest(python)

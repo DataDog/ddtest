@@ -941,6 +941,10 @@ Run discovery from the repository root:
 ddtest describe --output commands.json
 ```
 
+Discovery uses the same platform detection as `run`.
+It honors `--platform` and `--framework` hints.
+Currently, `describe` supports Python with pytest and returns an error for other platforms.
+
 For Python projects, discovery reads pytest configuration to find test directories and candidate files.
 It discovers a default pytest invocation and a stable command ID.
 An available Python interpreter supplies runtime and OS metadata.
