@@ -2806,12 +2806,15 @@ The PR also sets the overrides again on each span after it starts, because
 dd-trace-go applies `DD_TAGS` after a span's options. Mini sets `DD_TAGS` first,
 in `startSpan`, and the CI tags afterwards as span options, so the overrides
 already take precedence and that part is not ported. ddto's own test session
-reports the test processes' runtime version and architecture; local
-`cli_session_owner.go` keeps an overridden value instead. Checks:
+and its Git worker's request clients report the test processes' runtime version
+and architecture; local `cli_session_owner.go` and `CLITestProcessClients` in
+`utils/net/client.go` keep an overridden value instead. Checks:
 `TestParseRuntimeTagsOverrides` and `TestGetCITagsAppliesRuntimeTagsOverrides`
-in local `utils/environmentTags_runtime_tags_test.go`, and
+in local `utils/environmentTags_runtime_tags_test.go`,
 `TestCLISessionRuntimeTagsKeepOverrides` in local
-`integrations/cli_session_runtime_tags_test.go`.
+`integrations/cli_session_runtime_tags_test.go`, and
+`TestCLITestProcessClientsKeepsRuntimeTagOverrides` in local
+`utils/net/cli_test_process_test.go`.
 
 ## Debug lines for reporting decisions
 

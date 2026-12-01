@@ -331,6 +331,13 @@ func CLITestProcessClients(c Client, goVersion, goarch string, dirs []string) []
 	if !ok {
 		return nil
 	}
+	overrides := utils.GetRuntimeTagsOverrides()
+	if _, overridden := overrides[constants.RuntimeVersion]; overridden {
+		goVersion = ""
+	}
+	if _, overridden := overrides[constants.OSArchitecture]; overridden {
+		goarch = ""
+	}
 	copyFor := func(service string) Client {
 		copied := *cc
 		if goVersion != "" {

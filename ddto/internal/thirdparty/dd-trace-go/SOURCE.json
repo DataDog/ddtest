@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "616869c85b474738f87ceec8a85593633ad56a44de5cba8cd538fc82aa112a29",
+      "sha256": "1ab1c853c2facad0944392db1d4c0cc5508048a3c6d2193a666a0b459e685d33",
       "role": "local"
     },
     {
@@ -1520,12 +1520,12 @@
     },
     {
       "path": "civisibility/utils/net/cli_test_process_test.go",
-      "sha256": "93864c35376eab39b3c10115dd7a2c8438528b445921d68013365752b03d2d3a",
+      "sha256": "a4f93c0bd5ff1ed2baf51d53f201e05b49eaaaba05bfc8361f094ae5271d0c9d",
       "role": "local"
     },
     {
       "path": "civisibility/utils/net/client.go",
-      "sha256": "d6c8819b1e964c151b1a27eaa60d0c76676d41ba358d3c003ec619d03602dbb7",
+      "sha256": "ee1943c5a2f18b27b13b7cbfdb0355988dd66640c8e4c6e6ba18558c0382e46f",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/net/client.go",
       "source_sha256": "bae03f2398dd7c75141e1b6b8f07e89676eb39e0884ab88b9af95211e797ec8b"

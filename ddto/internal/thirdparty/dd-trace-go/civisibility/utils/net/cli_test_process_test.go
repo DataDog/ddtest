@@ -92,6 +92,45 @@ func TestCLITestProcessClients(t *testing.T) {
 	require.Equal(t, "named", clients[0].(*client).serviceName)
 }
 
+func TestCLITestProcessClientsKeepsRuntimeTagOverrides(t *testing.T) {
+	origEnv := saveEnv()
+	defer restoreEnv(origEnv)
+	civisibilityutils.ResetCITags()
+	t.Cleanup(civisibilityutils.ResetCITags)
+	setCiVisibilityEnv(os.Getenv("PATH"), "https://custom.agentless.url")
+	t.Setenv(constants.CIVisibilityRuntimeTagsEnvironmentVariable, `{"runtime.version":"go1.24.0-override"}`)
+
+	process, ok := NewClient().(*client)
+	require.True(t, ok)
+	worker, ok := NewClient().(*client)
+	require.True(t, ok)
+	worker.testConfigurations.OsArchitecture = "ddto-arch"
+
+	clients := CLITestProcessClients(worker, "go1.26.0-detected", process.testConfigurations.OsArchitecture, nil)
+	require.Len(t, clients, 1)
+	copied, ok := clients[0].(*client)
+	require.True(t, ok)
+	require.Equal(t, "go1.24.0-override", copied.testConfigurations.RuntimeVersion)
+	require.Equal(t, process.testConfigurations.OsArchitecture, copied.testConfigurations.OsArchitecture)
+	require.Equal(t, process.readCacheBaseScope(), copied.readCacheBaseScope())
+
+	civisibilityutils.ResetCITags()
+	t.Setenv(constants.CIVisibilityRuntimeTagsEnvironmentVariable, `{"os.architecture":"override-arch"}`)
+	process, ok = NewClient().(*client)
+	require.True(t, ok)
+	worker, ok = NewClient().(*client)
+	require.True(t, ok)
+	worker.testConfigurations.RuntimeVersion = "go1.0-ddto"
+
+	clients = CLITestProcessClients(worker, process.testConfigurations.RuntimeVersion, "detected-arch", nil)
+	require.Len(t, clients, 1)
+	copied, ok = clients[0].(*client)
+	require.True(t, ok)
+	require.Equal(t, process.testConfigurations.RuntimeVersion, copied.testConfigurations.RuntimeVersion)
+	require.Equal(t, "override-arch", copied.testConfigurations.OsArchitecture)
+	require.Equal(t, process.readCacheBaseScope(), copied.readCacheBaseScope())
+}
+
 // The invocation's entries outlast the local TTL, as a long build does, and
 // live in the invocation's own directory, which ddto removes afterwards.
 func TestCLIReadCacheLastsTheInvocation(t *testing.T) {
