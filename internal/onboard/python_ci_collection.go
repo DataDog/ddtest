@@ -55,6 +55,10 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 		script := filepath.Join(relative, "collect.py")
 		input := filepath.Join(relative, "selection.json")
 		runtimeFile = filepath.Join(relative, "runtime.json")
+		interpreter := "python"
+		if strings.HasPrefix(strings.ToLower(filepath.Base(command.Argv[0])), "python") {
+			interpreter = command.Argv[0]
+		}
 		data, err := json.Marshal(struct {
 			Suite       string            `json:"suite"`
 			Environment string            `json:"environment"`
@@ -62,7 +66,8 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 			Arguments   []string          `json:"arguments"`
 			Variables   map[string]string `json:"variables"`
 			RuntimeFile string            `json:"runtime_file"`
-		}{command.RunnerSuite, command.EnvironmentHash, command.RunnerInvocation, command.RunnerArguments, variables, filepath.ToSlash(runtimeFile)})
+			Interpreter string            `json:"interpreter"`
+		}{command.RunnerSuite, command.EnvironmentHash, command.RunnerInvocation, command.RunnerArguments, variables, filepath.ToSlash(runtimeFile), interpreter})
 		if err != nil {
 			return err
 		}

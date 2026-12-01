@@ -75,7 +75,8 @@ with open(sys.argv[1], "w") as stream:
     json.dump(tags, stream)
 """
 command = (
-    "python -c "
+    shlex.quote(selection["interpreter"])
+    + " -c "
     + shlex.quote(probe)
     + " "
     + shlex.quote(selection["runtime_file"])

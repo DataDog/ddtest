@@ -54,9 +54,10 @@ with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
     json.dump({"module":"checks","suite":"second.py","name":"test_case","suiteSourceFile":"checks/second.py"},stream)
 `)
 	require.NoError(t, os.Chmod("bin/pytest", 0755))
-	require.NoError(t, os.Symlink(python, "bin/python"))
+	writeFile(t, root, "bin/python", "#!/bin/sh\nexit 91\n")
+	require.NoError(t, os.Chmod("bin/python", 0755))
 	writeFile(t, root, "collection.py", pythonRunnerCollection)
-	selection := map[string]any{"suite": "feature", "environment": "fixed", "invocation": 1, "arguments": []string{"-k", "selected case"}, "variables": map[string]string{"PYTHONPATH": "wrong-host-path"}, "runtime_file": "runtime.json"}
+	selection := map[string]any{"suite": "feature", "environment": "fixed", "invocation": 1, "arguments": []string{"-k", "selected case"}, "variables": map[string]string{"PYTHONPATH": "wrong-host-path"}, "runtime_file": "runtime.json", "interpreter": python}
 	data, err := json.Marshal(selection)
 	require.NoError(t, err)
 	writeFile(t, root, "selection.json", string(data))
