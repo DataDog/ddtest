@@ -29,6 +29,7 @@ func TestDiscoverGitLabCommandsWithoutWorkerRuntime(t *testing.T) {
 	planTestFile(t, ".testoptimization/runner/parallel-runners.txt", "saved plan")
 	writeListingRunner(t, "envs.json")
 	command := catalogTestCommand()
+	command.SetContext(t.Context())
 	var output bytes.Buffer
 	command.SetOut(&output)
 	catalog, err := discoverCI(command, "gitlab", "ci.yml")
