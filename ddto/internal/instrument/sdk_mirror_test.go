@@ -22,6 +22,8 @@ var sdkMirrorBehavior string
 func TestSDKMirrorCosmeticChanges(t *testing.T) {
 	variants := map[string]string{
 		"unchanged":            sdkMirrorSource,
+		"pooled_context":       pooledSDKMirrorSource(),
+		"pooled_locals":        renameSDKLocal(renameSDKLocal(pooledSDKMirrorSource(), "spanStart", "span", "created"), "spanStart", "context", "parent"),
 		"receiver":             renameSDKLocal(sdkMirrorSource, "finish", "s", "receiver"),
 		"creation_locals":      renameSDKLocal(renameSDKLocal(renameSDKLocal(sdkMirrorSource, "spanStart", "span", "created"), "spanStart", "context", "parent"), "spanStart", "pprofContext", "base"),
 		"operation":            renameSDKLocal(sdkMirrorSource, "spanStart", "operationName", "operation"),
@@ -139,5 +141,32 @@ func TestSDKMirrorAPIDrift(t *testing.T) {
 	}
 	if _, _, err := TransformSDKMirror("sdk.go", got); !errors.Is(err, ErrUnsupportedAPI) {
 		t.Fatal("double instrumentation accepted", err)
+	}
+}
+
+func pooledSDKMirrorSource() string {
+	source := strings.Replace(sdkMirrorSource, "span.context = newSpanContext(span, context)", "span.context = initSpanContext(nil, nil, span, context)", 1)
+	return source + `
+func initSpanContext(storage *SpanContext, trace any, span *Span, parent *SpanContext) *SpanContext {
+	return newSpanContext(span, parent)
+}
+`
+}
+
+func TestSDKMirrorPooledContextDrift(t *testing.T) {
+	for name, replacement := range map[string]string{
+		"missing_storage":    "initSpanContext(nil, span, context)",
+		"extra_argument":     "initSpanContext(nil, nil, span, context, nil)",
+		"missing_parent":     "initSpanContext(nil, nil, span, nil)",
+		"different_span":     "initSpanContext(nil, nil, other, context)",
+		"duplicate_init":     "initSpanContext(nil, nil, span, context); span.context = initSpanContext(nil, nil, span, context)",
+		"mixed_constructors": "initSpanContext(nil, nil, span, context); span.context = newSpanContext(span, context)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := strings.Replace(pooledSDKMirrorSource(), "initSpanContext(nil, nil, span, context)", replacement, 1)
+			if _, _, err := TransformSDKMirror("sdk.go", []byte(source)); !errors.Is(err, ErrUnsupportedAPI) {
+				t.Fatalf("unsafe pooled context change accepted: %v", err)
+			}
+		})
 	}
 }
