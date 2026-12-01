@@ -32,13 +32,18 @@ func TestPyTestDiscoverCommandPreservesSelectionAndEnvironment(t *testing.T) {
 		require.True(t, filepath.IsLocal(guardDirectory))
 		require.FileExists(t, filepath.Join(guardDirectory, "ddtest_pytest_discovery_guard.py"))
 		report = env["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"]
-		require.NoError(t, os.WriteFile(report, []byte(`{"module":"checks","suite":"case.py","name":"test_case","suiteSourceFile":"checks/case.py"}`), 0644))
+		require.NoError(t, os.WriteFile(report, []byte(`{"module":"checks","suite":"case.py","name":"test_case","suiteSourceFile":"checks/case.py","unskippable":true}`), 0644))
+		require.NoError(t, os.WriteFile(env["DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE"], []byte(`{"runtime.name":"CPython","runtime.version":"3.12.9","os.platform":"Linux","os.architecture":"arm64","os.version":"worker"}`), 0644))
 	}
 	pytest := &PyTest{platform: platform, executor: executor}
-	tests, err := pytest.DiscoverCommand(t.Context(), argv, options)
+	collected, err := pytest.DiscoverCommand(t.Context(), argv, options)
+	tests := collected.Tests
 	require.NoError(t, err)
 	require.Len(t, tests, 1)
 	require.Equal(t, "checks/case.py", tests[0].SuiteSourceFile)
+	require.True(t, tests[0].Unskippable)
+	require.Equal(t, "3.12.9", collected.Configurations["runtime.version"])
+	require.Equal(t, "worker", collected.Configurations["os.version"])
 	require.Equal(t, options, platform.discoveryOptions)
 	require.Equal(t, map[string]string{"CUSTOM_WORKER": "selected"}, options.Env)
 	require.Equal(t, "project-path", platform.env["PYTHONPATH"])
@@ -78,5 +83,33 @@ func TestIsPytestCommand(t *testing.T) {
 		{"python.py", "-m", "pytest"}, {"python", "-m", "other_module"},
 	} {
 		require.False(t, IsPytestCommand(argv), argv)
+	}
+}
+
+func TestPyTestDiscoverCommandRequiresTheCollectedRuntime(t *testing.T) {
+	for _, runtime := range []struct{ name, contents string }{
+		{name: "missing report"},
+		{name: "invalid report", contents: "invalid"},
+		{name: "incomplete report", contents: `{"runtime.name":"CPython"}`},
+	} {
+		t.Run(runtime.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			executor := &jestCommandExecutor{}
+			executor.onExecution = func(string, []string) {
+				env := executor.capturedEnvMap
+				require.NoError(t, os.WriteFile(env["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"], []byte(`{"module":"tests","suite":"case.py","name":"case","suiteSourceFile":"tests/case.py"}`), 0644))
+				if runtime.contents != "" {
+					require.NoError(t, os.WriteFile(env["DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE"], []byte(runtime.contents), 0644))
+				}
+			}
+			pytest := &PyTest{platform: &testPlatform{}, executor: executor}
+			collected, err := pytest.DiscoverCommand(t.Context(), []string{"python", "-m", "pytest"}, RuntimeOptions{})
+			require.Error(t, err)
+			require.Empty(t, collected.Tests)
+			require.Empty(t, collected.Configurations)
+			paths, err := filepath.Glob(".testoptimization/*-discovery-*")
+			require.NoError(t, err)
+			require.Empty(t, paths)
+		})
 	}
 }

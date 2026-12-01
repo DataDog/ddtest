@@ -2,7 +2,9 @@ package compatibility
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,16 +17,24 @@ import (
 func TestPyTestCommandDiscovery(t *testing.T) {
 	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
 	resetSettingsAfterTest(t)
+	runtimeOutput, err := exec.Command(python, "-c", `import json,platform; print(json.dumps({"runtime.name":platform.python_implementation(),"runtime.version":platform.python_version(),"os.platform":platform.system(),"os.architecture":platform.machine(),"os.version":platform.release()}))`).Output()
+	require.NoError(t, err)
+	var actualRuntime map[string]string
+	require.NoError(t, json.Unmarshal(runtimeOutput, &actualRuntime))
 	for _, scenario := range []struct {
 		name, config, toml string
 		args               []string
 		partialErrors      bool
 		noTracer           bool
+		entryPoint         bool
+		unskippable        bool
 	}{
 		{name: "alternate config", args: []string{"--config-file=alternate.ini"}},
 		{name: "bundled override", args: []string{"-qo", "python_files=check_*.py", "checks"}},
 		{name: "file selector", args: []string{"checks/check_case.py"}},
 		{name: "node selector", args: []string{"checks/check_case.py::test_case"}},
+		{name: "pytest entry point", args: []string{"checks/check_case.py"}, entryPoint: true},
+		{name: "dynamic unskippable marker", config: "[pytest]\npython_files=check_*.py\n", args: []string{"checks"}, unskippable: true},
 		{name: "configured positional selector", config: "[pytest]\naddopts=checks\ntestpaths=tests/unit\npython_files=check_*.py\n"},
 		{name: "configured wildcard", config: "[pytest]\ntestpaths=checks/*\npython_files=check_*.py\n"},
 		{name: "TOML argument boundary", toml: "[tool.pytest.ini_options]\ntestpaths=[\"checks\"]\npython_files=[\"check_*.py\"]\naddopts=[\"--junitxml=reports/O'Reilly.xml\"]\n"},
@@ -45,6 +55,16 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 				}
 				writeFixture(t, root, "pytest.ini", config)
 			}
+			if scenario.unskippable {
+				writeFixture(t, root, "checks/check_other.py", "def test_other():\n    raise AssertionError('test body executed during discovery')\n")
+				writeFixture(t, root, "checks/conftest.py", `import pytest
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if item.path.name == "check_case.py":
+            item.add_marker(getattr(pytest.mark, "datadog_itr_" + "unskippable"))
+`)
+			}
 			if scenario.partialErrors {
 				writeFixture(t, root, "checks/check_broken.py", "import missing_package_for_collection_guard\n")
 			}
@@ -53,6 +73,7 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 			t.Chdir(root)
 			pytest := framework.NewPytest(platform.NewPython())
 			options := framework.RuntimeOptions{Env: map[string]string{
+				"DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS": `{"runtime.version":"0.0.0","os.platform":"not-the-worker"}`,
 				"PYTEST_ADDOPTS":                       "--ddtrace --maxfail=1 --import-mode=importlib",
 				"PYTEST_PLUGINS":                       "",
 				"DD_INSTRUMENTATION_TELEMETRY_ENABLED": "false",
@@ -64,7 +85,11 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			argv := append([]string{python, "-m", "pytest"}, scenario.args...)
-			tests, err := pytest.DiscoverCommand(ctx, argv, options)
+			if scenario.entryPoint {
+				argv = append([]string{filepath.Join(filepath.Dir(python), "pytest")}, scenario.args...)
+			}
+			collected, err := pytest.DiscoverCommand(ctx, argv, options)
+			tests := collected.Tests
 			switch {
 			case scenario.partialErrors:
 				requirePytestExitCode(t, err, 2)
@@ -74,8 +99,16 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 				require.Nil(t, tests)
 			default:
 				require.NoError(t, err)
-				requireTestSources(t, tests, []string{"checks/check_case.py"})
-				require.Equal(t, "check_case.py", tests[0].Suite)
+				expected := []string{"checks/check_case.py"}
+				if scenario.unskippable {
+					expected = append(expected, "checks/check_other.py")
+				}
+				requireTestSources(t, tests, expected)
+				for _, test := range tests {
+					require.Equal(t, filepath.Base(test.SuiteSourceFile), test.Suite)
+					require.Equal(t, scenario.unskippable && test.SuiteSourceFile == "checks/check_case.py", test.Unskippable)
+				}
+				require.Equal(t, actualRuntime, collected.Configurations)
 			}
 			for _, file := range []struct{ path, contents string }{
 				{".testoptimization/runner/parallel-runners.txt", "saved worker plan"},
