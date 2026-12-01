@@ -17,6 +17,8 @@ import (
 var selectRootFlags = []string{"platform", "framework", "command", "test-skipping-mode", "strict-discovery", "runtime-tags"}
 
 func addSelectFlags(cmd *cobra.Command) {
+	cmd.Flags().String("ci-provider", "", "CI provider whose test jobs to select (gitlab)")
+	cmd.Flags().String("ci-config", "", "Expanded CI configuration inside this repository")
 	cmd.Flags().String("output", "", "Write CI command decisions as JSON")
 	// The root's help and usage functions render the command they are given.
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
@@ -68,6 +70,16 @@ func validateSelectArguments(cmd *cobra.Command, args []string) error {
 	if len(unsupported) > 0 {
 		return fmt.Errorf("select does not use %s", strings.Join(unsupported, ", "))
 	}
+	if selectFlag(cmd, "ci-provider") != "" || selectFlag(cmd, "ci-config") != "" {
+		for _, name := range []string{"ci-provider", "ci-config"} {
+			if selectFlag(cmd, name) == "" {
+				return fmt.Errorf("CI selection requires --%s", name)
+			}
+		}
+		if settings.GetCommand() != "" {
+			return fmt.Errorf("CI selection cannot be combined with --command")
+		}
+	}
 	if len(args) != 0 || settings.GetTestsLocation() != "" || settings.GetTestDiscoveryCache() != "" {
 		return fmt.Errorf("select takes test selection from the command arguments")
 	}
@@ -78,11 +90,16 @@ func validateSelectArguments(cmd *cobra.Command, args []string) error {
 }
 
 func runSelection(cmd *cobra.Command, telemetryClient telemetry.Client) error {
+	options := selection.Options{Output: selectFlag(cmd, "output"),
+		CIProvider: selectFlag(cmd, "ci-provider"), CIConfig: selectFlag(cmd, "ci-config")}
+	if options.CIConfig != "" {
+		// CI selection discovers each job's environment itself.
+		return selection.New(nil, nil, telemetryClient).Select(commandContext(cmd), options, cmd.OutOrStdout())
+	}
 	p, fw, err := resolveTestEnvironment(errcode.SelectPlatformDetectionFailed, errcode.SelectFrameworkDetectionFailed)
 	if err != nil {
 		return err
 	}
-	options := selection.Options{Output: selectFlag(cmd, "output")}
 	if cmd.Flags().Changed("test-skipping-mode") {
 		options.TestSkippingLevel = settings.GetTestSkippingLevel()
 	}

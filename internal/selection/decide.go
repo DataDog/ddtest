@@ -9,7 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/telemetry"
@@ -19,7 +22,7 @@ import (
 // whether skipping can happen. Selection compares the workers' declared values with these.
 func plannerEnvironment() map[string]string {
 	environment := map[string]string{}
-	for _, key := range []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
+	for _, key := range []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "DD_TEST_MANAGEMENT_ENABLED"} {
 		if value, exists := os.LookupEnv(key); exists {
 			environment[key] = value
 		}
@@ -45,14 +48,20 @@ func selectCatalogCommands(ctx context.Context, catalog CommandCatalog, plannerE
 	for _, job := range catalog.Jobs {
 		planned := jobSelection{CICommandJob: job.CICommandJob, Decision: "run",
 			Reason: "job contains unresolved commands", Commands: []string{}}
-		allSkip := len(job.Commands) > 0 && len(job.Unresolved) == 0
+		allSkip := len(job.Commands) > 0 && len(job.Unresolved) == 0 && len(catalog.Unresolved) == 0
 		for _, command := range job.Commands {
 			if err := ctx.Err(); err != nil {
 				return catalogSelection{}, err
 			}
 			decision := commandSelection{CatalogCommand: command, Job: job.Name, Decision: "run",
 				RunnableFiles: slices.Clone(command.CandidateTestFiles)}
-			decision.Reason = commandPlanningGap(job, command, catalog.RepositoryURL, plannerEnv)
+			effectiveJob := job
+			effectiveJob.Variables = maps.Clone(job.Variables)
+			if effectiveJob.Variables == nil {
+				effectiveJob.Variables = map[string]string{}
+			}
+			maps.Copy(effectiveJob.Variables, command.Variables)
+			decision.Reason = commandPlanningGap(effectiveJob, command, catalog.RepositoryURL, plannerEnv)
 			if decision.Reason == "" {
 				base, _ := decisionFramework(command.Framework)
 				fw := planner.WithUnskippableFiles(base, command.UnskippableFiles)
@@ -97,6 +106,9 @@ func commandPlanningGap(job CatalogJob, command CatalogCommand, repositoryURL st
 	}
 	if _, ok := decisionFramework(command.Framework); !ok {
 		return "select does not support framework " + strconv.Quote(command.Framework)
+	}
+	if reason := workerPlanningContextGap(job.Variables, repositoryURL, plannerEnv); reason != "" {
+		return reason
 	}
 	if command.Cwd != "." || len(command.DiscoveredTests) == 0 {
 		return "no supported suite inventory"
@@ -172,4 +184,53 @@ func planningIdentityValue(key, value, repositoryURL string) string {
 
 func suitePlanningPolicy(variables map[string]string) string {
 	return planner.SkippingControlReason(variables)
+}
+
+func workerPlanningContextGap(variables map[string]string, repositoryURL string, plannerEnv map[string]string) string {
+	tags := environment.GetGitCheckoutTags()
+	for _, identity := range []struct{ variable, tag string }{
+		{"DD_GIT_REPOSITORY_URL", constants.GitRepositoryURL},
+		{"DD_GIT_COMMIT_SHA", constants.GitCommitSHA},
+		{"DD_GIT_BRANCH", constants.GitBranch},
+		{"DD_GIT_TAG", constants.GitTag},
+		{"DD_GIT_COMMIT_HEAD_SHA", constants.GitHeadCommit},
+		{"DD_GIT_PULL_REQUEST_BASE_BRANCH", constants.GitPrBaseBranch},
+		{"DD_GIT_PULL_REQUEST_BASE_BRANCH_SHA", constants.GitPrBaseCommit},
+		{"DD_GIT_COMMIT_MESSAGE", constants.GitCommitMessage},
+	} {
+		variable, tag := identity.variable, identity.tag
+		value, declared := variables[variable]
+		if !declared || strings.TrimSpace(value) == "" {
+			continue
+		}
+		selected := tags[tag]
+		if tag == constants.GitRepositoryURL {
+			value = git.FilterSensitiveInfo(value)
+			selected = repositoryURL
+		}
+		if strings.Contains(variable, "SHA") {
+			value = strings.ToLower(value)
+			selected = strings.ToLower(selected)
+		}
+		if value != selected {
+			return "worker Git override requires separate planning: " + variable
+		}
+	}
+	if value, declared := variables["DD_TEST_MANAGEMENT_ENABLED"]; declared {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil || enabled != plannerTestManagementEnabled(plannerEnv) {
+			return "worker Test Management override requires separate planning"
+		}
+	}
+	return ""
+}
+
+// plannerTestManagementEnabled reads DD_TEST_MANAGEMENT_ENABLED from the planner's values, enabled by default.
+func plannerTestManagementEnabled(plannerEnv map[string]string) bool {
+	value, exists := plannerEnv["DD_TEST_MANAGEMENT_ENABLED"]
+	if !exists {
+		return true
+	}
+	enabled, err := strconv.ParseBool(value)
+	return err != nil || enabled
 }

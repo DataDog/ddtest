@@ -72,3 +72,17 @@ func TestCatalogKeepsCommandsOfUnsupportedFrameworksRunnable(t *testing.T) {
 	command := CatalogCommand{CommandInvocation: CommandInvocation{Cwd: "."}, Framework: "rspec", CandidateTestFiles: []string{"spec/case_spec.rb"}, DiscoveredTests: []testoptimization.Test{{Name: "case", Suite: "Case", SuiteSourceFile: "spec/case_spec.rb"}}}
 	require.Equal(t, `select does not support framework "rspec"`, commandPlanningGap(CatalogJob{}, command, "https://example.com/org/repo.git", map[string]string{}))
 }
+
+func TestCatalogGuardsWorkerGitAndManagementContext(t *testing.T) {
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	t.Setenv("DD_TEST_MANAGEMENT_ENABLED", "false")
+	for _, variables := range []map[string]string{
+		{"DD_GIT_REPOSITORY_URL": "https://example.com/other/repo.git"},
+		{"DD_GIT_COMMIT_SHA": "1111111111111111111111111111111111111111"},
+		{"DD_TEST_MANAGEMENT_ENABLED": "true"},
+	} {
+		require.NotEmpty(t, workerPlanningContextGap(variables, "https://example.com/org/repo.git", plannerEnvironment()))
+	}
+	require.Empty(t, workerPlanningContextGap(map[string]string{"DD_GIT_REPOSITORY_URL": "https://example.com/org/repo.git", "DD_TEST_MANAGEMENT_ENABLED": "0"}, "https://example.com/org/repo.git", plannerEnvironment()))
+}

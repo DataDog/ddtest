@@ -970,9 +970,31 @@ With `--strict-discovery`, collection failures stop planning without replacing a
 Unskippable markers and Attempt to Fix tests also require execution.
 
 `select` accepts the root flags `--platform`, `--framework`, `--command`, `--test-skipping-mode`, `--strict-discovery`, and `--runtime-tags`.
+With `--ci-provider` and `--ci-config`, it cannot be combined with `--command`.
 The other root flags configure `plan` and `run`, and `select` rejects them.
 
 Full collection requires the test environment during selection.
 The selected jobs can avoid test execution, but selection does not promise to avoid dependency setup.
 Existing saved worker plans and response caches remain unchanged.
 `ddtest plan` keeps its existing behavior.
+
+### Select GitLab CI jobs
+
+Expand repository-owned GitLab job definitions first, then select from the generated configuration:
+
+```sh
+ddtest select --ci-provider gitlab --ci-config .gitlab/tests-gen.yml \
+  --output selection.json
+```
+
+The supported repository runner provides each invocation and its environment.
+Selection collects each supported pytest command through that runner.
+The runner prepares dependencies when needed.
+It selects one invocation at a time and reads runtime tags inside the selected environment.
+The original pytest arguments remain unchanged.
+Other scripts remain runnable without being executed during discovery.
+
+A repository-owned generator consumes `jobs[].decision` to create the selected pipeline.
+A job can skip only when every command can skip and its configuration has no unresolved entries.
+Missing runner metadata, collection failures, and incompatible contexts retain the affected work.
+CI selection does not accept a host runtime override or a separate catalog input file.

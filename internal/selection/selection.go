@@ -48,6 +48,9 @@ type Options struct {
 	Output string
 	// TestSkippingLevel is an explicit skipping level, or empty to use the command's environment.
 	TestSkippingLevel settings.TestSkippingLevel
+	// CIProvider and CIConfig select the jobs of an expanded CI configuration instead of the project command.
+	CIProvider string
+	CIConfig   string
 }
 
 // Selector decides which commands of a project can skip.
@@ -57,16 +60,27 @@ type Selector struct {
 	telemetryClient telemetry.Client
 }
 
-// New returns a Selector for the selected platform and framework.
+// New returns a Selector for the selected platform and framework. CI selection finds its own
+// environments and takes nil for both.
 func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.Client) *Selector {
 	return &Selector{platform: p, framework: fw, telemetryClient: telemetryClient}
 }
 
-// Select collects the project's test command, decides whether it can skip, and writes the
-// decisions to options.Output and to out. A failure leaves an existing output file unchanged.
+// Select collects the project's test command, or the CI configuration's commands, decides which
+// can skip, and writes the decisions to options.Output and to out. A failure leaves an existing
+// output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
 	plannerEnv := plannerEnvironment()
-	catalog, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	var catalog PythonCICommandCatalog
+	var err error
+	if options.CIConfig != "" {
+		catalog, err = discoverCI(ctx, options.CIProvider, options.CIConfig)
+		if err == nil {
+			err = collectCICommands(ctx, &catalog, plannerEnv)
+		}
+	} else {
+		catalog, err = s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	}
 	if err != nil {
 		return err
 	}
