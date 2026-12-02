@@ -932,3 +932,40 @@ for a fresh final response. `--report --detail plan` inspects resolved commands
 without running them. `onboard --apply --yes` adds recognized setup first. See
 [agent coordination](onboarding.md#agent-coordination-and-fresh-results) for
 bounded resume, setup facts, services, exclusions and freshness guarantees.
+
+## Plan command decisions
+
+Run command planning from the repository root in an environment that contains pytest, its plugins, project dependencies, and ddtrace with discovery support.
+Configure Datadog credentials as for normal planning.
+
+```sh
+ddtest plan --output selection.json
+```
+
+This mode currently supports Python with pytest.
+It detects the platform and framework, collects the actual command, and requests suite-level TIA decisions.
+Collection imports project modules and runs collection hooks, but it does not execute test bodies.
+Pytest receives the original arguments, configuration, and inherited options.
+
+Use the existing command override to select another invocation:
+
+```sh
+ddtest plan --command '.venv/bin/python -m pytest --maxfail=1 tests/unit' \
+  --output selection.json
+```
+
+Runtime configuration uses the selected Python interpreter or explicit `--runtime-tags`.
+For a `pytest` entry point, provide complete runtime tags or use `python -m pytest` so the interpreter is explicit.
+The planner uses its existing source checks for unskippable markers.
+
+The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
+It records a decision and reason for each command and job.
+A command can skip only when every collected suite can skip.
+Discovery failures, empty inventories, incomplete identities, and disabled skipping keep the command runnable.
+With `--strict-discovery`, collection failures stop planning without replacing an existing selection file.
+Unskippable markers and Attempt to Fix tests also require execution.
+
+Full collection requires the test environment during planning.
+The selected jobs can avoid test execution, but planning does not promise to avoid dependency setup.
+Existing saved worker plans and response caches remain unchanged.
+Without `--output`, normal planning retains its existing behavior.

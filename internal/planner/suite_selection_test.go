@@ -1,0 +1,134 @@
+package planner
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/testoptimization"
+	"github.com/DataDog/ddtest/internal/testoptimization/api"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSuiteSelectionKeepsNewAndUnskippableFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("tests", 0755))
+	for _, name := range []string{"test_old.py", "test_new.py", "test_marked.py"} {
+		content := "raise AssertionError('must not import')\n"
+		if name == "test_marked.py" {
+			content += "# datadog_itr_unskippable\n"
+		}
+		require.NoError(t, os.WriteFile("tests/"+name, []byte(content), 0644))
+	}
+	client := &MockTestOptimizationClient{
+		Settings: testOptimizationSettings(true, true, false),
+		Skippables: api.Skippables{Suites: api.SkippableSuites{
+			{Module: "tests", Suite: "test_old.py"}:     true,
+			{Module: "tests", Suite: "test_marked.py"}:  true,
+			{Module: "tests", Suite: "test_deleted.py"}: true,
+		}},
+		Durations: map[string]map[string]api.TestSuiteDurationInfo{"tests": {
+			"test_old.py":     {SourceFile: "tests/test_old.py"},
+			"test_marked.py":  {SourceFile: "tests/test_marked.py"},
+			"test_deleted.py": {SourceFile: "tests/test_deleted.py"},
+		}},
+	}
+	fw := &collectionCountingPytest{Framework: framework.NewPytest(nil)}
+	selected, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_old.py", "tests/test_new.py", "tests/test_marked.py"), fw, client)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tests/test_marked.py", "tests/test_new.py"}, selected.RunnableFiles)
+	require.Equal(t, 1, selected.UnskippableSuites)
+	require.Zero(t, fw.collections.Load())
+	require.NoDirExists(t, ".testoptimization")
+}
+
+func TestSuiteSelectionWithoutSettingsRunsAllFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll("tests", 0755))
+	require.NoError(t, os.WriteFile("tests/test_new.py", []byte(""), 0644))
+	files := []string{"tests/test_new.py"}
+	result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), &MockTestOptimizationClient{})
+	require.NoError(t, err)
+	require.Equal(t, files, result.RunnableFiles)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = selectSuiteTests(ctx, suiteTestRecords(files...), framework.NewPytest(nil), nil)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSuiteSelectionHonorsSkippingControls(t *testing.T) {
+	for _, control := range []struct{ key, value string }{
+		{"DD_CIVISIBILITY_ITR_ENABLED", "false"},
+		{"DD_CIVISIBILITY_ITR_ENABLED", "0"},
+		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "true"},
+		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "1"},
+		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "unresolved"},
+	} {
+		t.Run(control.key+control.value, func(t *testing.T) {
+			t.Setenv(control.key, control.value)
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.MkdirAll("tests", 0755))
+			require.NoError(t, os.WriteFile("tests/test_case.py", []byte(""), 0644))
+			files := []string{"tests/test_case.py"}
+			result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), nil)
+			require.NoError(t, err)
+			require.Equal(t, files, result.RunnableFiles)
+		})
+	}
+}
+
+func TestSuiteSelectionRetainsAttemptToFixSuites(t *testing.T) {
+	for _, mode := range []string{"atf", "ordinary", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.Mkdir("tests", 0755))
+			require.NoError(t, os.WriteFile("tests/test_case.py", []byte("raise AssertionError('must not import')\n"), 0644))
+			client := &MockTestOptimizationClient{
+				Settings:   testOptimizationSettings(true, true, true),
+				Skippables: api.Skippables{Suites: api.SkippableSuites{{Module: "tests", Suite: "test_case.py"}: true}},
+				Durations:  map[string]map[string]api.TestSuiteDurationInfo{"tests": {"test_case.py": {SourceFile: "tests/test_case.py"}}},
+			}
+			if mode != "unavailable" {
+				client.TestManagementTests = &api.TestManagementTestsResponseDataModules{Modules: map[string]api.TestManagementTestsResponseDataSuites{
+					"tests": {Suites: map[string]api.TestManagementTestsResponseDataTests{"test_case.py": {Tests: map[string]api.TestManagementTestsResponseDataTestProperties{
+						"test_case": {Properties: api.TestManagementTestsResponseDataTestPropertiesAttributes{AttemptToFix: mode == "atf"}},
+					}}}},
+				}}
+			}
+			result, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_case.py"), framework.NewPytest(nil), client)
+			require.NoError(t, err)
+			if mode == "ordinary" {
+				require.Empty(t, result.RunnableFiles)
+			} else {
+				require.Equal(t, []string{"tests/test_case.py"}, result.RunnableFiles)
+			}
+			require.Len(t, client.Skippables.Suites, 1)
+		})
+	}
+}
+
+func suiteTestRecords(files ...string) []testoptimization.Test {
+	tests := make([]testoptimization.Test, 0, len(files))
+	for _, file := range files {
+		tests = append(tests, testoptimization.Test{Module: "tests", Suite: filepath.Base(file), Name: "test_case", SuiteSourceFile: file})
+	}
+	return tests
+}
+
+func TestSuiteSelectionUsesCollectedIdentity(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll("tests", 0755))
+	require.NoError(t, os.WriteFile("tests/check_custom.py", []byte(""), 0644))
+	tests := []testoptimization.Test{{Module: "actual.module", Suite: "actual-suite", Name: "parametrized-case", SuiteSourceFile: "tests/check_custom.py"}}
+	client := &MockTestOptimizationClient{Settings: testOptimizationSettings(true, true, false), Skippables: api.Skippables{Suites: api.SkippableSuites{{Module: "guessed.module", Suite: "check_custom.py"}: true}}, Durations: map[string]map[string]api.TestSuiteDurationInfo{"guessed.module": {"check_custom.py": {SourceFile: "tests/check_custom.py"}}}}
+	result, err := selectSuiteTests(t.Context(), tests, framework.NewPytest(nil), client)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tests/check_custom.py"}, result.RunnableFiles)
+	client.Skippables.Suites = api.SkippableSuites{{Module: "actual.module", Suite: "actual-suite"}: true}
+	client.Durations = map[string]map[string]api.TestSuiteDurationInfo{"actual.module": {"actual-suite": {SourceFile: "tests/check_custom.py"}}}
+	result, err = selectSuiteTests(t.Context(), tests, framework.NewPytest(nil), client)
+	require.NoError(t, err)
+	require.Empty(t, result.RunnableFiles)
+}
