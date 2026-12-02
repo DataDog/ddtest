@@ -42,6 +42,11 @@ func (r *RSpec) Name() string {
 	return "rspec"
 }
 
+// DiscoverCommand returns the SDK discovery records for the supplied Ruby command.
+func (r *RSpec) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
+	return discoverCommand(ctx, r.platform, r.executor, argv, options)
+}
+
 func (r *RSpec) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
 	discovery.Cleanup()
 

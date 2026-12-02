@@ -289,7 +289,7 @@ jobs:
         run: |
           DDTEST_RSPEC_VERSION="${{ steps.dependencies.outputs.rspec }}" \
             DDTEST_DATADOG_CI_VERSION="${{ steps.dependencies.outputs.datadog_ci }}" \
-            ddtest instrument go test -v ./internal/compatibility -run '^TestRSpecAdapterIntegration$'
+            ddtest instrument go test -v ./internal/compatibility -run '^TestRSpec(AdapterIntegration|CommandDiscovery)$'
           DDTEST_RUBY_PLATFORM_VERSION="${{ steps.dependencies.outputs.datadog_ci }}" \
             ddtest instrument go test -v ./internal/compatibility -run '^TestRubyPlatformIntegration$'
 
@@ -343,7 +343,7 @@ jobs:
         run: |
           DDTEST_MINITEST_VERSION="${{ steps.dependencies.outputs.minitest }}" \
             DDTEST_DATADOG_CI_VERSION="${{ steps.dependencies.outputs.datadog_ci }}" \
-            ddtest instrument go test -v ./internal/compatibility -run '^TestMinitestAdapterIntegration$'
+            ddtest instrument go test -v ./internal/compatibility -run '^TestMinitest(AdapterIntegration|CommandDiscovery)$'
 
   pytest-compatibility:
     needs: test-binary

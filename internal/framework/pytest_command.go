@@ -2,25 +2,16 @@ package framework
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
 // DiscoverCommand lets pytest interpret the original arguments and configuration.
 func (p *PyTest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
-	if len(argv) == 0 || argv[0] == "" {
-		return nil, fmt.Errorf("test discovery requires a command")
-	}
-	env, err := p.platform.DiscoveryEnv(ctx, FullDiscovery, options)
-	if err != nil {
-		return nil, err
-	}
-	return discovery.DiscoverCommand(ctx, p.executor, argv[0], argv[1:], env)
+	return discoverCommand(ctx, p.platform, p.executor, argv, options)
 }
 
 var pytestPythonExecutable = regexp.MustCompile(`^python([0-9]+(\.[0-9]+)*t?)?$`)
