@@ -8,7 +8,6 @@ type Test struct {
 	Module          string `json:"module"`
 	Parameters      string `json:"parameters"`
 	SuiteSourceFile string `json:"suiteSourceFile"`
-	Unskippable     bool   `json:"unskippable,omitempty"`
 }
 
 // FQN returns the parameter-free test identity used for Test Management matching.

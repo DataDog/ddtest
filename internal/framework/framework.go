@@ -21,13 +21,7 @@ type Framework interface {
 	HasUnskippableMarker(testFile string) bool
 }
 
-// CommandDiscovery contains test identities and runtime tags from the collection process.
-type CommandDiscovery struct {
-	Tests          []testoptimization.Test
-	Configurations map[string]string
-}
-
 // CommandDiscoverer collects the tests selected by an unchanged framework command.
 type CommandDiscoverer interface {
-	DiscoverCommand(context.Context, []string, RuntimeOptions) (CommandDiscovery, error)
+	DiscoverCommand(context.Context, []string, RuntimeOptions) ([]testoptimization.Test, error)
 }

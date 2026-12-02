@@ -1,16 +1,11 @@
 package platform
 
 import (
-	"context"
-	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization/api"
-	"os/exec"
 )
 
 // InheritedTestSkippingLevel reads the tracer mode for an existing command.
@@ -34,17 +29,6 @@ func (p *Python) CommandEnvironmentName() string {
 	return runmetadata.EnvironmentName(os.Getenv("DD_ENV"))
 }
 
-// CreateTagsMapForCommand probes an explicit interpreter or the command interpreter.
-func (p *Python) CreateTagsMapForCommand(ctx context.Context, interpreter string, argv []string) (map[string]string, error) {
-	if interpreter == "" {
-		if len(argv) == 0 || filepath.Base(argv[0]) == "pytest" {
-			return nil, fmt.Errorf("supply --python or complete --runtime-tags for a pytest entry point")
-		}
-		interpreter = argv[0]
-	}
-	return p.CreateTagsMapForInterpreter(ctx, interpreter)
-}
-
 // CommandTestSkippingLevel resolves an explicit mode or the tracer environment.
 func (p *Python) CommandTestSkippingLevel(override settings.TestSkippingLevel) settings.TestSkippingLevel {
 	if override != "" {
@@ -54,62 +38,6 @@ func (p *Python) CommandTestSkippingLevel(override settings.TestSkippingLevel) s
 		return p.InheritedTestSkippingLevel()
 	}
 	return settings.TestSkippingLevelSuite
-}
-
-// CommandConfigurations discovers runtime tags unless complete worker tags are supplied.
-func (p *Python) CommandConfigurations(ctx context.Context, interpreter string, argv []string) (map[string]string, string, error) {
-	tags, err := settings.GetRuntimeTagsMap()
-	if err != nil {
-		return nil, "", err
-	}
-	var gap string
-	if settings.GetRuntimeTags() == "" {
-		if interpreter == "" {
-			if len(argv) > 0 && filepath.Base(argv[0]) != "pytest" {
-				interpreter = argv[0]
-			} else {
-				for _, candidate := range []string{filepath.Join(".venv", "bin", "python"), filepath.Join(".venv", "Scripts", "python.exe"), "python", "python3"} {
-					if _, lookupErr := exec.LookPath(candidate); lookupErr == nil {
-						interpreter = candidate
-						break
-					}
-				}
-			}
-		}
-		if interpreter == "" {
-			gap = "Python interpreter unavailable"
-		} else {
-			tags, err = p.CreateTagsMapForInterpreter(ctx, interpreter)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, "", ctx.Err()
-				}
-				gap = "Python runtime discovery unavailable: " + err.Error()
-			}
-		}
-	}
-	configurations := map[string]string{}
-	for _, key := range []string{"runtime.name", "runtime.version", "os.platform", "os.architecture", "os.version"} {
-		if tags[key] == "" && gap == "" {
-			return nil, "", fmt.Errorf("planning requires a complete runtime configuration: missing %s", key)
-		}
-		if tags[key] != "" {
-			configurations[key] = tags[key]
-		}
-	}
-	customTags := os.Getenv("DD_TAGS")
-	if inherited, exists := os.LookupEnv("_CI_DD_TAGS"); exists {
-		customTags = inherited
-	}
-	for key, value := range api.CustomConfigurationsFromTags(customTags) {
-		configurations["test.configuration."+key] = value
-	}
-	for key, value := range tags {
-		if strings.HasPrefix(key, "test.configuration.") || key == "runtime.architecture" || key == "test.bundle" {
-			configurations[key] = value
-		}
-	}
-	return configurations, gap, nil
 }
 
 // CommandVariables retains identity and execution controls for later planning.
