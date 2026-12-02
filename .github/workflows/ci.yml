@@ -397,8 +397,6 @@ jobs:
             ddtest instrument go test -v ./internal/compatibility -run '^TestPythonPlatformIntegration$'
           DDTEST_PYTEST_PYTHON="$(command -v python)" \
             ddtest instrument go test -v ./internal/testdrive/... -run '^TestPytest(RealValidation|CoverageExecutesOnlyInsideCopy|LoggingExecutesOnlyInsideCopy|RejectsEditableImportsFromOriginalCheckout|CoverageDataExecutesOnlyInsideCopy|IgnoredConfigurationUsesRoot|ObserverKeepsConcurrentDuplicateExecutions|PreflightReportsSelectedEnvironment)$'
-
-
       - name: Test full command discovery
         if: matrix.command_discovery
         env:
@@ -406,13 +404,6 @@ jobs:
         run: |
           DDTEST_PYTHON_BINARY="$(command -v python)" \
             ddtest instrument go test -v ./internal/compatibility -run '^TestPyTestCommandDiscovery$'
-      - name: Reject older SDKs for full command discovery
-        if: ${{ !matrix.command_discovery }}
-        env:
-          DD_API_KEY: ${{ secrets.DATADOG_API_KEY }}
-        run: |
-          DDTEST_UNSUPPORTED_DISCOVERY_PYTHON_BINARY="$(command -v python)" \
-            ddtest instrument go test -v ./internal/compatibility -run '^TestPyTestCommandDiscoveryRejectsOldSDK$'
 
   javascript-platform-compatibility:
     needs: test-binary

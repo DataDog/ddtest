@@ -32,7 +32,6 @@ func discoverCommand(ctx context.Context, platform PlatformEnvironment, executor
 	if len(argv) == 0 || argv[0] == "" {
 		return nil, fmt.Errorf("test discovery requires a command")
 	}
-	options.Command = argv
 	env, err := platform.DiscoveryEnv(ctx, FullDiscovery, options)
 	if err != nil {
 		return nil, err

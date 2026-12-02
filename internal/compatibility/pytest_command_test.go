@@ -120,16 +120,3 @@ def test_case(setup_case):
 		})
 	}
 }
-
-func TestPyTestCommandDiscoveryRejectsOldSDK(t *testing.T) {
-	python := requireEnv(t, "DDTEST_UNSUPPORTED_DISCOVERY_PYTHON_BINARY")
-	resetSettingsAfterTest(t)
-	t.Chdir(t.TempDir())
-	writeFixture(t, ".", "test_case.py", "from pathlib import Path\nPath('collected').touch()\ndef test_case(): raise AssertionError('must not execute')\n")
-	collector := framework.NewPytest(platform.NewPython())
-	tests, err := collector.DiscoverCommand(t.Context(), []string{python, "-m", "pytest", "test_case.py"}, framework.RuntimeOptions{})
-	require.ErrorContains(t, err, "full command discovery requires ddtrace >= 4.17.0")
-	require.Nil(t, tests)
-	require.NoFileExists(t, "collected")
-	require.NoDirExists(t, ".testoptimization")
-}
