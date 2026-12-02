@@ -60,7 +60,9 @@ func TestRubyCommandDiscovery(t *testing.T) {
 					require.Len(t, tests, 1)
 					require.Equal(t, "checks/selected.rb", tests[0].SuiteSourceFile)
 					require.NoDirExists(t, filepath.Dir(report))
-					require.Equal(t, options, p.discoveryOptions)
+					expected := options
+					expected.Command = scenario.argv
+					require.Equal(t, expected, p.discoveryOptions)
 					require.Equal(t, map[string]string{"CUSTOM_WORKER": "selected"}, options.Env)
 					require.Equal(t, map[string]string{"RUBYOPT": "-rproject_loader", "TEST": "customer-selection"}, p.env)
 				})

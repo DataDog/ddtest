@@ -34,7 +34,9 @@ func TestPyTestDiscoverCommandPreservesSelectionAndEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tests, 1)
 	require.Equal(t, "checks/case.py", tests[0].SuiteSourceFile)
-	require.Equal(t, options, platform.discoveryOptions)
+	expected := options
+	expected.Command = argv
+	require.Equal(t, expected, platform.discoveryOptions)
 	require.Equal(t, map[string]string{"CUSTOM_WORKER": "selected"}, options.Env)
 	require.Equal(t, "project-path", platform.env["PYTHONPATH"])
 	require.NoDirExists(t, filepath.Dir(report))

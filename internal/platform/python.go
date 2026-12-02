@@ -43,6 +43,9 @@ const (
 	pytestDefaultAddOpts   = "--ddtrace"
 )
 
+// PythonCommandDiscoveryMinVersion includes SDK collection-error reporting.
+const PythonCommandDiscoveryMinVersion = "4.17.0"
+
 type Python struct {
 	frameworkEnv      map[string]string
 	executor          commandExecutor
@@ -161,21 +164,26 @@ func (p *Python) SanityCheck(ctx context.Context) error {
 		return fmt.Errorf("ddtrace is not installed")
 	}
 
-	versionStr := normalizePyVersion(output)
-	pkgVersion, err := version.Parse(versionStr)
-	if err != nil {
-		return fmt.Errorf("failed to parse %s version %q: %w", requiredPackageName, versionStr, err)
-	}
+	return validatePythonTracerVersion(output, requiredPackageVersion)
+}
 
-	requiredVersion, err := version.Parse(requiredPackageVersion)
-	if err != nil {
-		return err
+// ValidatePythonCommandDiscoveryVersion checks the SDK used by a collected command.
+func ValidatePythonCommandDiscoveryVersion(value string) error {
+	if err := validatePythonTracerVersion(value, PythonCommandDiscoveryMinVersion); err != nil {
+		return fmt.Errorf("full command discovery requires ddtrace >= %s: %w", PythonCommandDiscoveryMinVersion, err)
 	}
+	return nil
+}
 
+func validatePythonTracerVersion(value, minimum string) error {
+	pkgVersion, err := version.Parse(normalizePyVersion(value))
+	if err != nil {
+		return fmt.Errorf("failed to parse %s version %q: %w", requiredPackageName, value, err)
+	}
+	requiredVersion := version.MustParse(minimum)
 	if pkgVersion.Compare(requiredVersion) < 0 {
 		return fmt.Errorf("%s version %s is lower than required >= %s", requiredPackageName, pkgVersion.String(), requiredVersion.String())
 	}
-
 	return nil
 }
 
@@ -199,6 +207,11 @@ func pythonInterpreter(command string, args []string) (string, []string) {
 			prefix = append(prefix, "--no-sync")
 		}
 		return command, append(prefix, "python")
+	}
+	if strings.HasPrefix(base, "pytest") && filepath.Dir(command) == "." {
+		if resolved, err := exec.LookPath(command); err == nil {
+			command = resolved
+		}
 	}
 	if strings.HasPrefix(base, "pytest") && filepath.Dir(command) != "." {
 		interpreter := filepath.Join(filepath.Dir(command), "python")
@@ -296,11 +309,21 @@ func (p *Python) RunEnv(options framework.RuntimeOptions) (map[string]string, er
 	return env, nil
 }
 
-func (p *Python) DiscoveryEnv(_ context.Context, kind framework.DiscoveryKind, options framework.RuntimeOptions) (map[string]string, error) {
+func (p *Python) DiscoveryEnv(ctx context.Context, kind framework.DiscoveryKind, options framework.RuntimeOptions) (map[string]string, error) {
 	switch kind {
 	case framework.FileDiscovery:
 		return maps.Clone(options.Env), nil
 	case framework.FullDiscovery:
+		// Repository launchers validate the SDK inside their selected environment.
+		if framework.IsPytestCommand(options.Command) {
+			installed, err := p.DetectTracer(ctx, TracerOptions{Command: options.Command[0], Args: options.Command[1:], Environment: options.Env})
+			if err != nil {
+				return nil, fmt.Errorf("detect command discovery SDK: %w", err)
+			}
+			if err := ValidatePythonCommandDiscoveryVersion(installed); err != nil {
+				return nil, err
+			}
+		}
 		env, err := p.RunEnv(options)
 		if err != nil {
 			return nil, err
