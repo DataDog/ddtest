@@ -51,6 +51,7 @@ for key in (
 
 probe = """
 import json, os, platform, sys
+from importlib.metadata import version
 with open(sys.argv[1]) as stream:
     selection = json.load(stream)
 tags = {
@@ -64,8 +65,10 @@ for key in ("DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RU
     if os.environ.get(key):
         tags.update(json.loads(os.environ[key]))
         break
+tags["_ddtest.ddtrace_version"] = version("ddtrace")
 with open(sys.argv[2], "w") as stream:
     json.dump(tags, stream)
+os.environ["PYTEST_ADDOPTS"] = (os.environ.get("PYTEST_ADDOPTS", "") + " --collect-only").strip()
 argv = selection["argv"]
 os.execvpe(argv[0], argv, os.environ)
 """

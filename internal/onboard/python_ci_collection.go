@@ -56,8 +56,13 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 		input := filepath.Join(relative, "selection.json")
 		runtimeFile = filepath.Join(relative, "runtime.json")
 		interpreter := "python"
-		if strings.HasPrefix(strings.ToLower(filepath.Base(command.Argv[0])), "python") {
+		if platform.IsPythonExecutable(command.Argv[0]) {
 			interpreter = command.Argv[0]
+		} else if filepath.Dir(command.Argv[0]) != "." {
+			interpreter = filepath.Join(filepath.Dir(command.Argv[0]), "python")
+			if strings.HasSuffix(strings.ToLower(command.Argv[0]), ".exe") {
+				interpreter += ".exe"
+			}
 		}
 		data, err := json.Marshal(struct {
 			Suite       string            `json:"suite"`
@@ -83,6 +88,8 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 		argv = []string{filepath.Join(root, "scripts/uv-run-script"), script, input}
 	} else if len(argv) == 0 {
 		return fmt.Errorf("runner did not declare a collection command for its environment")
+	} else if !framework.IsPytestCommand(argv) {
+		return fmt.Errorf("runner collection command does not identify a supported pytest interpreter")
 	}
 	declared := maps.Clone(command.Configurations)
 	tests, err := framework.NewPytest(platform.NewPython()).DiscoverCommand(ctx, argv, framework.RuntimeOptions{Env: variables})
@@ -101,6 +108,10 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 		if err = json.Unmarshal(data, &probe); err != nil {
 			return fmt.Errorf("read collected worker runtime: %w", err)
 		}
+		if err := platform.ValidatePythonCommandDiscoveryVersion(probe["_ddtest.ddtrace_version"]); err != nil {
+			return err
+		}
+		delete(probe, "_ddtest.ddtrace_version")
 	}
 	command.Configurations = maps.Clone(probe)
 	if command.Configurations == nil {
