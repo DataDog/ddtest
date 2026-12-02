@@ -49,9 +49,7 @@ support:
 	python, err := exec.LookPath("python3")
 	require.NoError(t, err)
 	report := `import json,os; open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w").write(json.dumps({"module":"tests.feature","suite":"test_case.py","name":"test_case","suiteSourceFile":"tests/feature/test_case.py"})+"\n")`
-	collector := filepath.Join(t.TempDir(), "python")
-	require.NoError(t, os.WriteFile(collector, []byte("#!"+python+"\nimport sys\nfrom pathlib import Path\nif sys.argv[1] == '-c':\n    Path(sys.argv[-1]).write_text('4.17.0')\n    raise SystemExit(0)\n"+report+"\n"), 0755))
-	discoveryArgv := []string{collector, "-m", "pytest"}
+	discoveryArgv := []string{python, "-c", report}
 	metadata := map[string]any{"suites": []any{map[string]any{"name": "feature", "venvs": []any{
 		map[string]any{"hash": "py312", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": tags},
 		map[string]any{"hash": "py313", "python_version": "3.13", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": other},

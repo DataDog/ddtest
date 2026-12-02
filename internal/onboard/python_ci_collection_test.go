@@ -19,7 +19,6 @@ func TestRunnerCollectionSelectsOneInvocationAndForwardsDiscovery(t *testing.T) 
 	root := t.TempDir()
 	t.Chdir(root)
 	writeFile(t, root, "scripts/run-tests", nativeCollectionRunner)
-	writeFile(t, root, "worker-imports/ddtrace.dist-info/METADATA", "Metadata-Version: 2.1\nName: ddtrace\nVersion: 4.17.0\n")
 	writeFile(t, root, "bin/pytest", "#!"+python+` 
 import json,os,sys
 assert "checks/first" not in sys.argv
@@ -77,7 +76,7 @@ with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
 }
 
 func TestCollectCICommandDoesNotExecuteUnsupportedCommands(t *testing.T) {
-	for _, argv := range [][]string{{"python", "script.py"}, {"pytest", "tests", "&&", "publish"}, {"pytest", "tests"}} {
+	for _, argv := range [][]string{{"python", "script.py"}, {"pytest", "tests", "&&", "publish"}} {
 		command := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{Argv: argv}, DiscoveryArgv: []string{"must-not-execute"}}
 		err := CollectPythonCICommand(t.Context(), t.TempDir(), PythonCIJob{}, &command)
 		require.Error(t, err)
@@ -175,35 +174,4 @@ assert invocation_environment(Runner(),"feature",Run(),{})["DD_ENV"]=="host-env"
 `
 	output, err := exec.Command(python, "-c", source).CombinedOutput()
 	require.NoError(t, err, string(output))
-}
-
-func TestCollectPythonCICommandChecksWorkerSDK(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python 3 is required")
-	}
-	for _, sdk := range []string{"4.14.0", "4.17.0"} {
-		t.Run(sdk, func(t *testing.T) {
-			root := t.TempDir()
-			t.Chdir(root)
-			writeFile(t, root, "scripts/run-tests", nativeCollectionRunner)
-			writeFile(t, root, "scripts/uv-run-script", "#!/bin/sh\nexec "+python+" \"$@\"\n")
-			require.NoError(t, os.Chmod("scripts/uv-run-script", 0755))
-			writeFile(t, root, "worker-imports/ddtrace.dist-info/METADATA", "Metadata-Version: 2.1\nName: ddtrace\nVersion: "+sdk+"\n")
-			writeFile(t, root, "worker-imports/pytest.py", `import json, os
-with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"], "w") as stream:
-    json.dump({"module":"checks","suite":"second.py","name":"test_case","suiteSourceFile":"checks/second.py"}, stream)
-`)
-			command := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{Argv: []string{python, "-m", "pytest", "checks/second.py"}}, RunnerSuite: "feature", RunnerInvocation: 1, EnvironmentHash: "fixed"}
-			err := CollectPythonCICommand(t.Context(), root, PythonCIJob{}, &command)
-			if sdk == "4.14.0" {
-				require.ErrorContains(t, err, "full command discovery requires ddtrace >= 4.17.0")
-				require.Empty(t, command.DiscoveredTests)
-			} else {
-				require.NoError(t, err)
-				require.Len(t, command.DiscoveredTests, 1)
-				require.NotContains(t, command.Configurations, "_ddtest.ddtrace_version")
-			}
-		})
-	}
 }
