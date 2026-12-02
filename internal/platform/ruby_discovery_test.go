@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/DataDog/ddtest/internal/discovery"
@@ -15,13 +16,14 @@ type rubyPrerequisiteExecutor struct {
 	t      *testing.T
 	output string
 	err    error
+	env    map[string]string
 }
 
 func (e *rubyPrerequisiteExecutor) CombinedOutput(_ context.Context, name string, args []string, env map[string]string) ([]byte, error) {
 	e.t.Helper()
 	require.Equal(e.t, "bundle", name, "the test command must not start")
 	require.Equal(e.t, []string{"info", "datadog-ci"}, args)
-	require.Nil(e.t, env, "the probe must inherit the project environment without adding instrumentation")
+	require.Equal(e.t, e.env, env, "the probe must use the selected environment without adding instrumentation")
 	return []byte(e.output), e.err
 }
 
@@ -66,4 +68,33 @@ func TestRubyFullDiscoveryRequiresCompatibleTracer(t *testing.T) {
 func (e *rubyPrerequisiteExecutor) Output(ctx context.Context, name string, args []string, env map[string]string) ([]byte, []byte, error) {
 	output, err := e.CombinedOutput(ctx, name, args, env)
 	return output, nil, err
+}
+
+func TestRubyFullDiscoveryUsesWorkerEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, want string
+		err                error
+	}{
+		{name: "compatible", output: "  * datadog-ci (1.31.0)"},
+		{name: "outdated", output: "  * datadog-ci (1.30.9)", want: "lower than required >= 1.31.0"},
+		{name: "missing", output: "Could not find gem 'datadog-ci'", err: errors.New("bundle failed"), want: "Could not find gem"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := map[string]string{"BUNDLE_GEMFILE": "gemfiles/worker.gemfile", "BUNDLE_PATH": "vendor/worker", "RUBYOPT": "-rproject_loader"}
+			original := maps.Clone(input)
+			ruby := newTestRuby()
+			ruby.executor = &rubyPrerequisiteExecutor{t: t, output: tc.output, err: tc.err, env: original}
+			env, err := ruby.DiscoveryEnv(t.Context(), framework.FullDiscovery, framework.RuntimeOptions{Env: input})
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				require.Nil(t, env)
+			} else {
+				require.NoError(t, err)
+				for key, value := range input {
+					require.Equal(t, value, env[key])
+				}
+			}
+			require.Equal(t, original, input)
+		})
+	}
 }

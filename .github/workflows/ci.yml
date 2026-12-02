@@ -289,7 +289,7 @@ jobs:
         run: |
           DDTEST_RSPEC_VERSION="${{ steps.dependencies.outputs.rspec }}" \
             DDTEST_DATADOG_CI_VERSION="${{ steps.dependencies.outputs.datadog_ci }}" \
-            ddtest instrument go test -v ./internal/compatibility -run '^TestRSpecAdapterIntegration$'
+            ddtest instrument go test -v ./internal/compatibility -run '^Test(RSpec(AdapterIntegration|CommandDiscovery)|RubyExecutionUsesWorkerBundle)$'
           DDTEST_RUBY_PLATFORM_VERSION="${{ steps.dependencies.outputs.datadog_ci }}" \
             ddtest instrument go test -v ./internal/compatibility -run '^TestRubyPlatformIntegration$'
 
@@ -343,7 +343,7 @@ jobs:
         run: |
           DDTEST_MINITEST_VERSION="${{ steps.dependencies.outputs.minitest }}" \
             DDTEST_DATADOG_CI_VERSION="${{ steps.dependencies.outputs.datadog_ci }}" \
-            ddtest instrument go test -v ./internal/compatibility -run '^TestMinitestAdapterIntegration$'
+            ddtest instrument go test -v ./internal/compatibility -run '^Test(Minitest(AdapterIntegration|CommandDiscovery)|RubyExecutionUsesWorkerBundle)$'
 
   pytest-compatibility:
     needs: test-binary
@@ -354,8 +354,16 @@ jobs:
         include:
           - pytest: "8.4.2"
             ddtrace: "4.11.0"
+            command_discovery: false
           - pytest: "9.1.1"
             ddtrace: "4.14.0"
+            command_discovery: false
+          - pytest: "8.4.2"
+            ddtrace: "4.17.0"
+            command_discovery: true
+          - pytest: "9.1.1"
+            ddtrace: "4.17.2"
+            command_discovery: true
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -389,6 +397,13 @@ jobs:
             ddtest instrument go test -v ./internal/compatibility -run '^TestPythonPlatformIntegration$'
           DDTEST_PYTEST_PYTHON="$(command -v python)" \
             ddtest instrument go test -v ./internal/testdrive/... -run '^TestPytest(RealValidation|CoverageExecutesOnlyInsideCopy|LoggingExecutesOnlyInsideCopy|RejectsEditableImportsFromOriginalCheckout|CoverageDataExecutesOnlyInsideCopy|IgnoredConfigurationUsesRoot|ObserverKeepsConcurrentDuplicateExecutions|PreflightReportsSelectedEnvironment)$'
+      - name: Test full command discovery
+        if: matrix.command_discovery
+        env:
+          DD_API_KEY: ${{ secrets.DATADOG_API_KEY }}
+        run: |
+          DDTEST_PYTHON_BINARY="$(command -v python)" \
+            ddtest instrument go test -v ./internal/compatibility -run '^TestPyTestCommandDiscovery$'
 
   javascript-platform-compatibility:
     needs: test-binary

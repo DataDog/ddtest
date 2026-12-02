@@ -84,7 +84,7 @@ func TestPython_SanityCheck_SuccessWithPreRelease(t *testing.T) {
 	}
 	python := NewPython()
 	python.executor = mockExecutor
-	if err := python.SanityCheck(context.Background()); err != nil {
+	if err := python.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error for pre-release version: %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestPython_SanityCheck_Success(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	if err := python.SanityCheck(context.Background()); err != nil {
+	if err := python.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error: %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestPython_SanityCheck_NotInstalled(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	err := python.SanityCheck(context.Background())
+	err := python.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error when package is not installed")
 	}
@@ -137,7 +137,7 @@ func TestPython_SanityCheck_VersionTooOld(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	err := python.SanityCheck(context.Background())
+	err := python.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error for outdated ddtrace version")
 	}
@@ -157,7 +157,7 @@ func TestPython_SanityCheck_InvalidVersion(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	err := python.SanityCheck(context.Background())
+	err := python.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error for unparseable version")
 	}

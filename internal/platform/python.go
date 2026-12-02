@@ -152,8 +152,8 @@ func (p *Python) CreateTagsMap(ctx context.Context) (map[string]string, error) {
 	return tags, nil
 }
 
-func (p *Python) SanityCheck(ctx context.Context) error {
-	output, err := p.DetectTracer(ctx, TracerOptions{Command: "python"})
+func (p *Python) SanityCheck(ctx context.Context, env map[string]string) error {
+	output, err := p.DetectTracer(ctx, TracerOptions{Command: "python", Environment: env})
 	if err != nil {
 		return fmt.Errorf("detect ddtrace: %w", err)
 	}
@@ -301,7 +301,13 @@ func (p *Python) DiscoveryEnv(_ context.Context, kind framework.DiscoveryKind, o
 	case framework.FileDiscovery:
 		return maps.Clone(options.Env), nil
 	case framework.FullDiscovery:
-		return p.RunEnv(options)
+		env, err := p.RunEnv(options)
+		if err != nil {
+			return nil, err
+		}
+		// Collect without running fixtures or tests, even when the SDK plugin is disabled.
+		env[pytestAddOptsEnvVar] = strings.TrimSpace(env[pytestAddOptsEnvVar] + " --collect-only")
+		return env, nil
 	default:
 		return nil, fmt.Errorf("unknown discovery kind: %d", kind)
 	}

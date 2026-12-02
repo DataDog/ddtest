@@ -93,4 +93,4 @@ documentation-only changes, describe the manual documentation/usage review.
 - `Runner`: Main entrypoint for this tool
 - `Platform`: Handles platform-specific test discovery and tagging
 - `TestOptimizationClient`: Manages Datadog API communication for skippable tests
-- Commands resolve the platform/framework and check prerequisites before constructing a planner or runner; both receive the selected instances.
+- Commands resolve the platform and framework before constructing a planner or runner. Workers check prerequisites after resolving their environment overrides. Discovery checks use the selected environment where required.

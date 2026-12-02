@@ -2,9 +2,15 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"testing"
+
+	"github.com/DataDog/ddtest/internal/errcode"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadTestBatch_EmptyFile(t *testing.T) {
@@ -88,5 +94,41 @@ func TestRunBatch(t *testing.T) {
 
 	if call.EnvMap["STATIC"] != "value" {
 		t.Errorf("Expected STATIC=value, got %s", call.EnvMap["STATIC"])
+	}
+}
+
+func TestRunBatchChecksPrerequisitesBeforeExecution(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprint(fails), func(t *testing.T) {
+			failure := errors.New("selected bundle has no tracer")
+			checked := false
+			fw := &MockFramework{}
+			fw.ExecutionPlatform = &MockPlatform{SanityCheckFunc: func(ctx context.Context, env map[string]string) error {
+				require.Equal(t, "gemfiles/worker_2_3.gemfile", env["BUNDLE_GEMFILE"])
+				require.Equal(t, "vendor/worker_3", env["BUNDLE_PATH"])
+				require.Equal(t, "-rproject_loader", env["RUBYOPT"])
+				require.Equal(t, t.Context(), ctx)
+				require.Zero(t, fw.GetRunTestsCallsCount())
+				checked = true
+				if fails {
+					return failure
+				}
+				return nil
+			}}
+			input := map[string]string{"BUNDLE_GEMFILE": "gemfiles/worker_{{nodeIndex}}_{{workerIndex}}.gemfile", "BUNDLE_PATH": "vendor/worker_{{workerIndex}}", "RUBYOPT": "-rproject_loader"}
+			original := maps.Clone(input)
+			err := newTestExecutor(t.Context(), fw, input, roundRobinTestPlanner{}).runBatch([]string{"test.rb"}, 2, 3)
+			require.True(t, checked)
+			require.Equal(t, original, input)
+			if fails {
+				require.ErrorIs(t, err, failure)
+				require.Equal(t, errcode.RunPlatformDetectionFailed, errcode.CodeOf(err))
+				require.Zero(t, fw.GetRunTestsCallsCount())
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, 1, fw.GetRunTestsCallsCount())
+				require.Equal(t, "gemfiles/worker_2_3.gemfile", fw.GetRunTestsCalls()[0].EnvMap["BUNDLE_GEMFILE"])
+			}
+		})
 	}
 }

@@ -30,11 +30,12 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 
 type MockPlatform struct {
 	platform.Platform
-	PlatformName string
-	Tags         map[string]string
-	TagsErr      error
-	Framework    framework.Framework
-	TestLevel    settings.TestSkippingLevel
+	PlatformName    string
+	Tags            map[string]string
+	TagsErr         error
+	Framework       framework.Framework
+	TestLevel       settings.TestSkippingLevel
+	SanityCheckFunc func(context.Context, map[string]string) error
 }
 
 func (m *MockPlatform) Name() string {
@@ -53,8 +54,11 @@ func (m *MockPlatform) DetectFramework() (framework.Framework, error) {
 	panic("framework must be selected before planning or execution")
 }
 
-func (m *MockPlatform) SanityCheck(ctx context.Context) error {
-	panic("prerequisites must be checked at command startup")
+func (m *MockPlatform) SanityCheck(ctx context.Context, env map[string]string) error {
+	if m.SanityCheckFunc != nil {
+		return m.SanityCheckFunc(ctx, env)
+	}
+	return nil
 }
 
 func (m *MockPlatform) TestSkippingLevel() settings.TestSkippingLevel {
@@ -65,6 +69,7 @@ func (m *MockPlatform) TestSkippingLevel() settings.TestSkippingLevel {
 }
 
 type MockFramework struct {
+	ExecutionPlatform        framework.PlatformEnvironment
 	FrameworkName            string
 	TestPatternValue         string
 	Tests                    []testoptimization.Test
@@ -123,7 +128,12 @@ func (m *MockFramework) RunTests(ctx context.Context, testFiles []string, envMap
 	return m.Err
 }
 
-func (m *MockFramework) Platform() framework.PlatformEnvironment { return nil }
+func (m *MockFramework) Platform() framework.PlatformEnvironment {
+	if m.ExecutionPlatform != nil {
+		return m.ExecutionPlatform
+	}
+	return &MockPlatform{}
+}
 
 func (m *MockFramework) SupportsFullTestDiscovery() bool {
 	return !m.FullDiscoveryUnsupported

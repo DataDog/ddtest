@@ -62,9 +62,6 @@ var (
 		if err != nil {
 			return nil, err
 		}
-		if err := p.SanityCheck(ctx); err != nil {
-			return nil, errcode.WithCode(errcode.RunPlatformDetectionFailed, fmt.Errorf("sanity check failed for platform %s: %w", p.Name(), err))
-		}
 		return runner.NewWithTelemetry(p, fw, telemetryClient), nil
 	}
 	detectPlatform     = platform.DetectPlatform

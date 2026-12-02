@@ -162,7 +162,7 @@ func TestJavaScript_DetectTracer_RejectsInvalidActionPreload(t *testing.T) {
 	preload := filepath.Join(t.TempDir(), "dd-trace", "ci", "init.js")
 	t.Setenv(nodeOptionsEnvVar, "-r "+strconv.Quote(preload))
 
-	err := NewJavaScript().SanityCheck(t.Context())
+	err := NewJavaScript().SanityCheck(t.Context(), nil)
 	require.ErrorContains(t, err, "failed to resolve")
 	require.ErrorContains(t, err, preload)
 }
@@ -508,7 +508,7 @@ func TestJavaScript_SanityCheck_Passes(t *testing.T) {
 	}
 
 	javascript := &JavaScript{executor: mockExecutor}
-	if err := javascript.SanityCheck(context.Background()); err != nil {
+	if err := javascript.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error: %v", err)
 	}
 	if calls != 2 {
@@ -524,7 +524,7 @@ func TestJavaScript_SanityCheck_FailsWhenNodeMissing(t *testing.T) {
 		},
 	}
 
-	err := javascript.SanityCheck(context.Background())
+	err := javascript.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("expected sanity check error")
 	}
@@ -563,7 +563,7 @@ func TestJavaScript_SanityCheck_FailsWhenDDTraceMissing(t *testing.T) {
 	}
 
 	javascript := &JavaScript{executor: mockExecutor}
-	err := javascript.SanityCheck(context.Background())
+	err := javascript.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("expected sanity check error when dd-trace is missing")
 	}
@@ -621,7 +621,7 @@ func TestJavaScript_SanityCheck_NodeFailsEmptyOutput(t *testing.T) {
 		},
 	}
 
-	err := javascript.SanityCheck(context.Background())
+	err := javascript.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("expected sanity check error")
 	}
@@ -642,7 +642,7 @@ func TestJavaScript_SanityCheck_DDTraceFailsEmptyOutput(t *testing.T) {
 	}
 
 	javascript := &JavaScript{executor: mockExecutor}
-	err := javascript.SanityCheck(context.Background())
+	err := javascript.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("expected sanity check error when dd-trace resolve fails with empty output")
 	}

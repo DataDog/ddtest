@@ -102,7 +102,7 @@ func (m *MockPlatform) DetectFramework() (framework.Framework, error) {
 	panic("framework must be selected before planning or execution")
 }
 
-func (m *MockPlatform) SanityCheck(ctx context.Context) error {
+func (m *MockPlatform) SanityCheck(ctx context.Context, env map[string]string) error {
 	panic("planning must delegate discovery prerequisites to the framework")
 }
 
