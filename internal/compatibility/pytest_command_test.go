@@ -20,6 +20,7 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 		args               []string
 		collectionErrors   bool
 		noTracer           bool
+		noTracerOption     bool
 		entryPoint         bool
 	}{
 		{name: "alternate config", args: []string{"--config-file=alternate.ini"}},
@@ -32,10 +33,20 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 		{name: "TOML argument boundary", toml: "[tool.pytest.ini_options]\ntestpaths=[\"checks\"]\npython_files=[\"check_*.py\"]\naddopts=[\"--junitxml=reports/O'Reilly.xml\"]\n"},
 		{name: "collection errors", config: "[pytest]\npython_files=check_*.py\n", args: []string{"--maxfail=0", "checks"}, collectionErrors: true},
 		{name: "missing instrumentation", args: []string{"checks/check_case.py"}, noTracer: true},
+		{name: "disabled instrumentation", args: []string{"checks/check_case.py"}, noTracerOption: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFixture(t, root, "checks/check_case.py", "def test_case():\n    raise AssertionError('test body executed during discovery')\n")
+			writeFixture(t, root, "checks/check_case.py", `from pathlib import Path
+import pytest
+
+@pytest.fixture
+def setup_case():
+    Path("fixture-executed").touch()
+
+def test_case(setup_case):
+    Path("test-body-executed").touch()
+`)
 			writeFixture(t, root, "tests/unit/test_unit.py", "def test_unit():\n    raise AssertionError('unselected test executed')\n")
 			writeFixture(t, root, "alternate.ini", "[pytest]\ntestpaths=checks\npython_files=check_*.py\n")
 			if scenario.toml != "" {
@@ -59,9 +70,12 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 				"PYTEST_PLUGINS":                       "",
 				"DD_INSTRUMENTATION_TELEMETRY_ENABLED": "false",
 			}}
-			if scenario.noTracer {
+			if scenario.noTracer || scenario.noTracerOption {
 				options.Env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
 				options.Env["PYTEST_ADDOPTS"] = "--ddtrace --import-mode=importlib"
+				if scenario.noTracerOption {
+					options.Env["PYTEST_ADDOPTS"] = "-q"
+				}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -70,9 +84,14 @@ func TestPyTestCommandDiscovery(t *testing.T) {
 				argv = append([]string{filepath.Join(filepath.Dir(python), "pytest")}, scenario.args...)
 			}
 			tests, err := pytest.DiscoverCommand(ctx, argv, options)
+			require.NoFileExists(t, filepath.Join(root, "fixture-executed"))
+			require.NoFileExists(t, filepath.Join(root, "test-body-executed"))
 			switch {
 			case scenario.collectionErrors:
 				requirePytestExitCode(t, err, 2)
+				require.Nil(t, tests)
+			case scenario.noTracerOption:
+				require.ErrorIs(t, err, os.ErrNotExist)
 				require.Nil(t, tests)
 			case scenario.noTracer:
 				requirePytestExitCode(t, err, 4)

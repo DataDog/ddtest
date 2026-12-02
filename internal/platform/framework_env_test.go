@@ -167,3 +167,18 @@ func TestSelectedFrameworkKeepsCapturedEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonFullDiscoveryCollectsOnly(t *testing.T) {
+	p := &Python{executor: nil}
+	input := map[string]string{"PYTEST_ADDOPTS": "-q", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+	options := framework.RuntimeOptions{Env: input}
+	env, err := p.DiscoveryEnv(t.Context(), framework.FullDiscovery, options)
+	require.NoError(t, err)
+	require.Contains(t, env["PYTEST_ADDOPTS"], "--collect-only")
+	require.Contains(t, env["PYTEST_ADDOPTS"], "-q")
+	require.Equal(t, "1", env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"])
+	require.Equal(t, "-q", input["PYTEST_ADDOPTS"])
+	runEnv, err := p.RunEnv(options)
+	require.NoError(t, err)
+	require.Equal(t, "-q", runEnv["PYTEST_ADDOPTS"])
+}

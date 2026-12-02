@@ -301,7 +301,13 @@ func (p *Python) DiscoveryEnv(_ context.Context, kind framework.DiscoveryKind, o
 	case framework.FileDiscovery:
 		return maps.Clone(options.Env), nil
 	case framework.FullDiscovery:
-		return p.RunEnv(options)
+		env, err := p.RunEnv(options)
+		if err != nil {
+			return nil, err
+		}
+		// Collect without running fixtures or tests, even when the SDK plugin is disabled.
+		env[pytestAddOptsEnvVar] = strings.TrimSpace(env[pytestAddOptsEnvVar] + " --collect-only")
+		return env, nil
 	default:
 		return nil, fmt.Errorf("unknown discovery kind: %d", kind)
 	}
