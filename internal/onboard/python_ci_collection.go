@@ -85,31 +85,30 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 		return fmt.Errorf("runner did not declare a collection command for its environment")
 	}
 	declared := maps.Clone(command.Configurations)
-	collected, err := framework.NewPytest(platform.NewPython()).DiscoverCommand(ctx, argv, framework.RuntimeOptions{Env: variables})
+	tests, err := framework.NewPytest(platform.NewPython()).DiscoverCommand(ctx, argv, framework.RuntimeOptions{Env: variables})
 	if err != nil {
 		return err
 	}
-	tests := collected.Tests
 	if len(tests) == 0 {
 		return fmt.Errorf("full discovery returned no tests")
 	}
+	probe := map[string]string{}
 	if runtimeFile != "" {
 		data, err := os.ReadFile(filepath.Join(root, runtimeFile))
 		if err != nil {
 			return fmt.Errorf("read collected worker runtime: %w", err)
 		}
-		probe := map[string]string{}
 		if err = json.Unmarshal(data, &probe); err != nil {
 			return fmt.Errorf("read collected worker runtime: %w", err)
 		}
 	}
-	command.Configurations = maps.Clone(collected.Configurations)
+	command.Configurations = maps.Clone(probe)
 	if command.Configurations == nil {
 		command.Configurations = map[string]string{}
 	}
 	maps.Copy(command.Configurations, declared)
 	if runtimeFile != "" {
-		for _, version := range []string{collected.Configurations["runtime.version"], command.Configurations["runtime.version"]} {
+		for _, version := range []string{probe["runtime.version"], command.Configurations["runtime.version"]} {
 			if command.PythonVersion != "" && version != command.PythonVersion && !strings.HasPrefix(version, command.PythonVersion+".") {
 				return fmt.Errorf("collected Python version differs from the declared environment: %s", command.PythonVersion)
 			}
@@ -118,9 +117,6 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 	custom := variables["DD_TAGS"]
 	if inherited, ok := variables["_CI_DD_TAGS"]; ok {
 		custom = inherited
-	}
-	if command.Configurations == nil {
-		command.Configurations = map[string]string{}
 	}
 	for key, value := range api.CustomConfigurationsFromTags(custom) {
 		command.Configurations["test.configuration."+key] = value

@@ -34,18 +34,6 @@ def invocation_environment(runner, suite, run, overrides):
     variables = {key: os.environ[key] for key in IDENTITY_KEYS if in_ci and key in os.environ}
     if not in_ci:
         variables.update(DD_SERVICE="", DD_ENV="")
-    guard = os.environ.get("DD_TEST_OPTIMIZATION_DISCOVERY_PYTHONPATH", "")
-    if guard:
-        pythonpath = variables.get("PYTHONPATH", "")
-        if pythonpath == guard:
-            variables.pop("PYTHONPATH", None)
-        elif pythonpath.startswith(guard + os.pathsep):
-            variables["PYTHONPATH"] = pythonpath[len(guard) + 1:]
-        if "PYTEST_PLUGINS" in variables:
-            variables["PYTEST_PLUGINS"] = ",".join(
-                part for part in variables["PYTEST_PLUGINS"].split(",")
-                if part != "ddtest_pytest_discovery_guard"
-            )
     variables.update(overrides)
     config = getattr(runner, "suites", {}).get(suite, {})
     services = set(config.get("services", ()))

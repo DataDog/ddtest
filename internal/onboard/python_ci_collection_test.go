@@ -23,7 +23,6 @@ func TestRunnerCollectionSelectsOneInvocationAndForwardsDiscovery(t *testing.T) 
 import json,os,sys
 assert "checks/first" not in sys.argv
 with open("pytest-argv.json","w") as stream: json.dump(sys.argv[1:],stream)
-with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE"],"w") as stream: json.dump({"runtime.name":"CPython"},stream)
 with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
     json.dump({"module":"checks","suite":"second.py","name":"test_case","suiteSourceFile":"checks/second.py"},stream)
 `)
@@ -39,8 +38,6 @@ with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
 	t.Setenv("PATH", filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("DD_TEST_OPTIMIZATION_DISCOVERY_FILE", "tests.json")
 	t.Setenv("DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED", "1")
-	t.Setenv("DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE", "sdk-runtime.json")
-	t.Setenv("DD_TEST_OPTIMIZATION_DISCOVERY_PYTHONPATH", "collection-guard")
 	output, err := exec.Command(python, "collection.py", "selection.json").CombinedOutput()
 	require.NoError(t, err, string(output))
 	data, err = os.ReadFile("invocation.json")
@@ -53,8 +50,8 @@ with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
 	require.NoError(t, json.Unmarshal(data, &invocation))
 	require.Equal(t, "fixed", invocation.Environment)
 	require.Equal(t, "second", invocation.Run)
-	require.Equal(t, "collection-guard"+string(os.PathListSeparator)+"worker-imports", invocation.Pythonpath)
-	require.Equal(t, "ddtest_pytest_discovery_guard,project_plugin", invocation.Plugins)
+	require.Equal(t, "worker-imports", invocation.Pythonpath)
+	require.Equal(t, "project_plugin", invocation.Plugins)
 	require.Empty(t, invocation.Arguments)
 	require.NoFileExists(t, "body-run")
 	require.NoFileExists(t, "body-substitution")
@@ -76,8 +73,6 @@ with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
 	require.NotEmpty(t, tags["runtime.version"])
 	require.NotEmpty(t, tags["os.platform"])
 	require.FileExists(t, "tests.json")
-	require.FileExists(t, "sdk-runtime.json")
-	require.NoFileExists(t, "bad-worker-path")
 }
 
 func TestCollectCICommandDoesNotExecuteUnsupportedCommands(t *testing.T) {
@@ -109,7 +104,7 @@ class TestRunner:
         self.suites={"feature":{"env":{"DD_SERVICE":"suite-service","DD_ENV":"suite-env","DD_TAGS":"test.configuration.scope:suite","DD_GIT_REPOSITORY_URL":"https://suite/repo","DD_GIT_BRANCH":"suite-branch","DD_GIT_COMMIT_SHA":"suite-sha","PYTHONPATH":"suite-imports","PYTEST_PLUGINS":"suite_plugin"}}}
         self.environments={"feature": [Environment("fixed","3.12",(),(
             Run("pytest checks/first", (("RUN","first"),)),
-            Run("pytest {cmdargs} checks/second; touch body-run\n$(touch body-substitution)", (("RUN","second"),("PYTHONPATH","worker-imports"),("PYTEST_PLUGINS","project_plugin"),("DD_ENV","run-env"),("DD_TAGS","test.configuration.scope:run"),("DD_GIT_BRANCH","run-branch"),("DD_GIT_COMMIT_SHA","run-sha"),("DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE","bad-worker-path"))),
+            Run("pytest {cmdargs} checks/second; touch body-run\n$(touch body-substitution)", (("RUN","second"),("PYTHONPATH","worker-imports"),("PYTEST_PLUGINS","project_plugin"),("DD_ENV","run-env"),("DD_TAGS","test.configuration.scope:run"),("DD_GIT_BRANCH","run-branch"),("DD_GIT_COMMIT_SHA","run-sha"))),
         ))]}
     def run_tests(self,environments,test_args):
         assert len(environments)==1 and len(environments[0].runs)==1

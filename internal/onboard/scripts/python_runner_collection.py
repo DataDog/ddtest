@@ -21,8 +21,6 @@ protocol = {
     for key in (
         "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED",
         "DD_TEST_OPTIMIZATION_DISCOVERY_FILE",
-        "DD_TEST_OPTIMIZATION_DISCOVERY_PYTHONPATH",
-        "DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE",
         "DD_CIVISIBILITY_ENABLED",
         "DD_CIVISIBILITY_AGENTLESS_ENABLED",
         "DD_API_KEY",
@@ -41,19 +39,9 @@ environment = next(
 run = environment.runs[selection["invocation"]]
 variables = invocation_environment(runner, selection["suite"], run, selection["variables"])
 
-# Keep the worker's plugin and import configuration when loading the collection guard.
-guard = os.environ.get("DD_TEST_OPTIMIZATION_DISCOVERY_PYTHONPATH", "")
-if guard:
-    existing = variables.get("PYTHONPATH", "")
-    variables["PYTHONPATH"] = guard + (os.pathsep + existing if existing else "")
-plugins = variables.get("PYTEST_PLUGINS", "")
-variables["PYTEST_PLUGINS"] = ",".join(
-    part for part in ("ddtest_pytest_discovery_guard", plugins) if part
-)
 for key in (
     "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED",
     "DD_TEST_OPTIMIZATION_DISCOVERY_FILE",
-    "DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE",
     "DD_CIVISIBILITY_ENABLED",
     "DD_CIVISIBILITY_AGENTLESS_ENABLED",
     "DD_API_KEY",

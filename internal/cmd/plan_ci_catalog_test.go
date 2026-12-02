@@ -48,7 +48,7 @@ support:
 	other["runtime.version"] = "3.13.1"
 	python, err := exec.LookPath("python3")
 	require.NoError(t, err)
-	report := `import json,os; open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w").write(json.dumps({"module":"tests.feature","suite":"test_case.py","name":"test_case","suiteSourceFile":"tests/feature/test_case.py"})+"\n"); open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_RUNTIME_FILE"],"w").write(` + "'" + planRuntimeTags + "')"
+	report := `import json,os; open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w").write(json.dumps({"module":"tests.feature","suite":"test_case.py","name":"test_case","suiteSourceFile":"tests/feature/test_case.py"})+"\n")`
 	discoveryArgv := []string{python, "-c", report}
 	metadata := map[string]any{"suites": []any{map[string]any{"name": "feature", "venvs": []any{
 		map[string]any{"hash": "py312", "python_version": "3.12", "command": "pytest tests/feature {cmdargs}", "discovery_argv": discoveryArgv, "configurations": tags},
