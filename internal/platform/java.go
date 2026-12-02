@@ -93,8 +93,8 @@ func (j *Java) declaredFrameworks() ([]string, error) {
 
 func (j *Java) TestSkippingLevel() settings.TestSkippingLevel { return settings.TestSkippingLevelTest }
 
-func (j *Java) SanityCheck(ctx context.Context) error {
-	if output, err := j.executor.CombinedOutput(ctx, "java", []string{"-version"}, nil); err != nil {
+func (j *Java) SanityCheck(ctx context.Context, env map[string]string) error {
+	if output, err := j.executor.CombinedOutput(ctx, "java", []string{"-version"}, env); err != nil {
 		return runtimeTagProbeError("check Java runtime", output, err)
 	}
 	return nil

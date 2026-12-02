@@ -144,7 +144,7 @@ func TestRuby_SanityCheck_Passes(t *testing.T) {
 
 	ruby := newTestRuby()
 	ruby.executor = mockExecutor
-	if err := ruby.SanityCheck(context.Background()); err != nil {
+	if err := ruby.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error: %v", err)
 	}
 }
@@ -157,7 +157,7 @@ func TestRuby_SanityCheck_FailsWhenBundleInfoFails(t *testing.T) {
 
 	ruby := newTestRuby()
 	ruby.executor = mockExecutor
-	err := ruby.SanityCheck(context.Background())
+	err := ruby.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error when bundle info fails")
 	}
@@ -174,7 +174,7 @@ func TestRuby_SanityCheck_FailsWhenVersionTooLow(t *testing.T) {
 
 	ruby := newTestRuby()
 	ruby.executor = mockExecutor
-	err := ruby.SanityCheck(context.Background())
+	err := ruby.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error for outdated datadog-ci version")
 	}
@@ -194,7 +194,7 @@ func TestRuby_SanityCheck_FailsWhenVersionNotFound(t *testing.T) {
 
 	ruby := newTestRuby()
 	ruby.executor = mockExecutor
-	err := ruby.SanityCheck(context.Background())
+	err := ruby.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error when version is not found")
 	}
@@ -219,7 +219,7 @@ func TestRuby_SanityCheck_SucceedsWithDebugLogs(t *testing.T) {
 
 	ruby := newTestRuby()
 	ruby.executor = mockExecutor
-	if err := ruby.SanityCheck(context.Background()); err != nil {
+	if err := ruby.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error: %v", err)
 	}
 }

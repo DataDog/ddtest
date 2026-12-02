@@ -6,8 +6,8 @@ import "context"
 // Implementations live in package platform; this consumer interface avoids an import cycle.
 type PlatformEnvironment interface {
 	Name() string
-	SanityCheck(context.Context) error
-	// RunEnv prepares execution; the command layer calls SanityCheck before running.
+	SanityCheck(context.Context, map[string]string) error
+	// RunEnv prepares execution. Workers call SanityCheck with their resolved overrides.
 	RunEnv(RuntimeOptions) (map[string]string, error)
 	// DiscoveryEnv validates any tracer prerequisite before preparing discovery.
 	DiscoveryEnv(context.Context, DiscoveryKind, RuntimeOptions) (map[string]string, error)

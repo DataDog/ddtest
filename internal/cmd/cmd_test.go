@@ -940,7 +940,7 @@ func (p *selectionPlatform) DetectFramework() (framework.Framework, error) {
 	p.frameworkCalls++
 	return p.framework, p.frameworkErr
 }
-func (p *selectionPlatform) SanityCheck(ctx context.Context) error {
+func (p *selectionPlatform) SanityCheck(ctx context.Context, env map[string]string) error {
 	p.sanityCalls++
 	p.sanityContext = ctx
 	return p.sanityErr
@@ -966,10 +966,7 @@ func TestResolveTestEnvironment(t *testing.T) {
 
 func TestCommandsRejectSelectionErrorsBeforePlanningOrExecution(t *testing.T) {
 	for _, command := range []string{"plan", "run"} {
-		for _, stage := range []string{"platform", "framework", "prerequisites"} {
-			if command == "plan" && stage == "prerequisites" {
-				continue // Only execution requires tracer prerequisites.
-			}
+		for _, stage := range []string{"platform", "framework"} {
 			t.Run(command+"/"+stage, func(t *testing.T) {
 				original := detectPlatform
 				t.Cleanup(func() { detectPlatform = original })
@@ -983,9 +980,6 @@ func TestCommandsRejectSelectionErrorsBeforePlanningOrExecution(t *testing.T) {
 				}
 				if stage == "framework" {
 					p.frameworkErr = failure
-				}
-				if stage == "prerequisites" {
-					p.sanityErr = failure
 				}
 				var err error
 				code := errcode.PlanPlatformDetectionFailed
@@ -1031,9 +1025,8 @@ func TestPlanDoesNotCheckTracerPrerequisites(t *testing.T) {
 			require.Zero(t, p.sanityCalls)
 
 			_, err = newRunner(t.Context(), telemetry.NoopClient())
-			require.ErrorIs(t, err, p.sanityErr)
-			require.Equal(t, 1, p.sanityCalls)
-			require.Equal(t, t.Context(), p.sanityContext)
+			require.NoError(t, err)
+			require.Zero(t, p.sanityCalls, "worker overrides are not resolved during runner construction")
 		})
 	}
 }

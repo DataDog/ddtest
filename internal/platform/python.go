@@ -152,8 +152,8 @@ func (p *Python) CreateTagsMap(ctx context.Context) (map[string]string, error) {
 	return tags, nil
 }
 
-func (p *Python) SanityCheck(ctx context.Context) error {
-	output, err := p.DetectTracer(ctx, TracerOptions{Command: "python"})
+func (p *Python) SanityCheck(ctx context.Context, env map[string]string) error {
+	output, err := p.DetectTracer(ctx, TracerOptions{Command: "python", Environment: env})
 	if err != nil {
 		return fmt.Errorf("detect ddtrace: %w", err)
 	}

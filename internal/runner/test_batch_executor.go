@@ -2,11 +2,13 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/framework"
 )
 
@@ -47,6 +49,11 @@ func (r runExecutionReport) failure(err error) runExecutionResult {
 func (e testExecutor) runBatch(testFiles []string, nodeIndex int, workerIndex int) error {
 	workerEnv := createWorkerEnv(e.workerEnvMap, nodeIndex, workerIndex)
 	workerEnv[constants.TestParallelizationEnabledEnvVar] = "true"
+
+	p := e.framework.Platform()
+	if err := p.SanityCheck(e.ctx, workerEnv); err != nil {
+		return errcode.WithCode(errcode.RunPlatformDetectionFailed, fmt.Errorf("sanity check failed for platform %s: %w", p.Name(), err))
+	}
 
 	slog.Info("Running tests in worker", "nodeIndex", nodeIndex, "workerIndex", workerIndex, "testFilesCount", len(testFiles), "workerEnvKeys", workerEnvKeys(workerEnv))
 	return e.framework.RunTests(e.ctx, testFiles, workerEnv)

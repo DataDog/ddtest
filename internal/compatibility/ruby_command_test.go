@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/DataDog/ddtest/internal/runner"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/stretchr/testify/require"
 )
@@ -148,4 +151,75 @@ func verifyRubyCommandWorkerBundle(t *testing.T, root string, collector framewor
 		}}
 		verifyRubyCommand(t, root, collector, argv, options, source)
 	})
+}
+
+func TestRubyExecutionUsesWorkerBundle(t *testing.T) {
+	for _, name := range []string{"rspec", "minitest"} {
+		for _, workerHasTracer := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/worker-tracer=%t", name, workerHasTracer), func(t *testing.T) {
+				variable := "DDTEST_RSPEC_VERSION"
+				if name == "minitest" {
+					variable = "DDTEST_MINITEST_VERSION"
+				}
+				root := rubyCommandFixture(t, name, requireEnv(t, variable))
+				goodGemfile, err := os.ReadFile(filepath.Join(root, "Gemfile"))
+				require.NoError(t, err)
+				emptyGemfile := "source \"https://rubygems.org\"\n"
+				parentGemfile, workerGemfile := string(goodGemfile), emptyGemfile
+				if workerHasTracer {
+					parentGemfile, workerGemfile = emptyGemfile, string(goodGemfile)
+				}
+				writeFixture(t, root, "Gemfile.parent", parentGemfile)
+				writeFixture(t, root, "Gemfile.worker_0_0", workerGemfile)
+				t.Setenv("BUNDLE_GEMFILE", filepath.Join(root, "Gemfile.parent"))
+				t.Setenv("RUBYOPT", "-rbundler/setup")
+				t.Setenv("DD_CIVISIBILITY_ENABLED", "false")
+				t.Setenv("DD_TRACE_ENABLED", "false")
+				resetSettingsAfterTest(t)
+				configureFramework("", "")
+				settings.Get().WorkerEnv = "BUNDLE_GEMFILE=" + filepath.Join(root, "Gemfile.worker_{{nodeIndex}}_{{workerIndex}}") + ";RUBYOPT=-rbundler/setup"
+				writeFixture(t, root, constants.ParallelRunnersOutputPath, "1")
+				writeFixture(t, root, filepath.Join(constants.RunnerCacheDir, constants.TestOptimizationPlanCacheFile), "{}")
+				ruby := platform.NewRuby(settings.TestSkippingLevelTest)
+				var fw framework.Framework
+				source := "spec/selected_spec.rb"
+				if name == "rspec" {
+					fw = framework.NewRSpec(ruby)
+					writeFixture(t, root, source, `RSpec.describe "selected" do
+  it("runs in the selected bundle") { File.write("test-body-executed", ENV.fetch("BUNDLE_GEMFILE")) }
+end
+`)
+				} else {
+					writeFixture(t, root, "Rakefile", `require "rake/testtask"
+Rake::TestTask.new(:test) do |test|
+  test.pattern = "test/**/*_test.rb"
+end
+`)
+					fw = framework.NewMinitest(ruby)
+					source = "test/selected_test.rb"
+					writeFixture(t, root, source, `require "minitest/autorun"
+class SelectedTest < Minitest::Test
+  def test_runs_in_the_selected_bundle
+    File.write("test-body-executed", ENV.fetch("BUNDLE_GEMFILE"))
+  end
+end
+`)
+				}
+				writeFixture(t, root, constants.TestFilesOutputPath, source+"\n")
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				err = runner.New(ruby, fw).Run(ctx)
+				if workerHasTracer {
+					require.NoError(t, err)
+					body, err := os.ReadFile(filepath.Join(root, "test-body-executed"))
+					require.NoError(t, err)
+					require.Equal(t, filepath.Join(root, "Gemfile.worker_0_0"), string(body))
+				} else {
+					require.ErrorContains(t, err, "datadog-ci")
+					require.Equal(t, errcode.RunPlatformDetectionFailed, errcode.CodeOf(err))
+					require.NoFileExists(t, filepath.Join(root, "test-body-executed"))
+				}
+			})
+		}
+	}
 }
