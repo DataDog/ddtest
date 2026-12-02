@@ -42,6 +42,8 @@ end
 		verifyRubyCommand(t, root, collector, scenario.argv, scenario.options, "checks/selected_spec.rb")
 	}
 
+	verifyRubyCommandWorkerBundle(t, root, collector, []string{"bundle", "exec", "rspec", "checks/selected_spec.rb"}, "checks/selected_spec.rb")
+
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	_, err := collector.DiscoverCommand(ctx, []string{"bundle", "exec", "rspec", "--unknown-discovery-option"}, framework.RuntimeOptions{})
@@ -77,6 +79,8 @@ end
 	} {
 		verifyRubyCommand(t, root, collector, scenario.argv, scenario.options, "checks/selected_test.rb")
 	}
+	verifyRubyCommandWorkerBundle(t, root, collector, []string{"bundle", "exec", "ruby", "checks/selected_test.rb"}, "checks/selected_test.rb")
+
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	_, err := collector.DiscoverCommand(ctx, []string{"bundle", "exec", "ruby", "checks/missing_test.rb"}, framework.RuntimeOptions{})
@@ -130,4 +134,18 @@ func assertRubyCommandState(t *testing.T, root string) {
 	files, err := filepath.Glob(filepath.Join(root, ".testoptimization/command-discovery-*"))
 	require.NoError(t, err)
 	require.Empty(t, files)
+}
+
+func verifyRubyCommandWorkerBundle(t *testing.T, root string, collector framework.CommandDiscoverer, argv []string, source string) {
+	t.Helper()
+	t.Run("worker bundle", func(t *testing.T) {
+		writeFixture(t, root, "Gemfile.parent", "source \"https://rubygems.org\"\n")
+		t.Setenv("BUNDLE_GEMFILE", filepath.Join(root, "Gemfile.parent"))
+		t.Setenv("RUBYOPT", "-rbundler/setup")
+		options := framework.RuntimeOptions{Env: map[string]string{
+			"BUNDLE_GEMFILE": filepath.Join(root, "Gemfile"),
+			"RUBYOPT":        "-rbundler/setup -rdatadog/ci/auto_instrument",
+		}}
+		verifyRubyCommand(t, root, collector, argv, options, source)
+	})
 }
