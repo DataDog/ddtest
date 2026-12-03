@@ -8,8 +8,10 @@ import (
 	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -88,5 +90,34 @@ func TestSelectRejectsSelectionErrorsBeforeCollecting(t *testing.T) {
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, code, errcode.CodeOf(err))
 		})
+	}
+}
+
+func TestSelectRejectsIncompleteOrMixedCIFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"--ci-provider", "gitlab"},
+		{"--ci-config", "ci.yml"},
+		{"--ci-provider", "gitlab", "--ci-config", "ci.yml", "--command", "pytest"},
+		{"--ci-provider", "gitlab", "--ci-config", "ci.yml", "--output", "selection.json", "tests"},
+		{"--commands", "old.json", "--output", "selection.json"},
+	} {
+		command := selectTestCommand()
+		command.SetArgs(args)
+		require.Error(t, command.Execute(), args)
+	}
+}
+
+func TestSelectRejectsIncompleteOrMixedCIArguments(t *testing.T) {
+	viper.Reset()
+	settings.Init()
+	t.Cleanup(func() { viper.Reset(); settings.Init() })
+	for _, args := range [][]string{
+		{"--ci-provider", "gitlab"},
+
+		{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--command-environments", "env.json", "--output", "selection.json", "tests"},
+	} {
+		command := selectTestCommand()
+		command.SetArgs(args)
+		require.Error(t, command.Execute())
 	}
 }
