@@ -19,55 +19,75 @@ import (
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
-func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (PythonCICommandCatalog, error) {
-	python, ok := s.platform.(*platform.Python)
+// CommandPlatform is what a platform provides so select can collect its test commands: the environment name
+// and skipping level the command's workers report, the variables that decide skipping, and the runtime tags of
+// the interpreter the command runs. Python implements it; another platform joins select by implementing it.
+type CommandPlatform interface {
+	platform.Platform
+	CommandEnvironmentName() string
+	CommandTestSkippingLevel(override settings.TestSkippingLevel) settings.TestSkippingLevel
+	CommandVariables(service string) map[string]string
+	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
+}
+
+// CommandFramework is what a framework provides so select can collect its commands: it recognizes an
+// invocation of itself and collects the tests that invocation runs without running them. A framework that
+// implements it must also be listed in decisionFramework.
+type CommandFramework interface {
+	framework.Framework
+	framework.CommandDiscoverer
+	RecognizesCommand(argv []string) bool
+}
+
+func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (CommandCatalog, error) {
+	commandPlatform, ok := s.platform.(CommandPlatform)
 	if !ok {
-		return PythonCICommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
+		return CommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
+	}
+	collector, ok := s.framework.(CommandFramework)
+	if !ok {
+		return CommandCatalog{}, fmt.Errorf("select does not support framework %q", s.framework.Name())
 	}
 	fw := s.framework
-	collector, ok := fw.(framework.CommandDiscoverer)
-	if !ok {
-		return PythonCICommandCatalog{}, fmt.Errorf("framework %s does not support command discovery", fw.Name())
-	}
 	checkout, err := repositoryCheckout()
 	if err != nil {
-		return PythonCICommandCatalog{}, err
+		return CommandCatalog{}, err
 	}
 	executable, args := fw.Command()
 	argv := append([]string{executable}, args...)
 	service := runmetadata.ResolveServiceName(checkout.RepositoryURL)
-	command := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: fw.Name(), Argv: argv, Cwd: "."}, Service: service, Env: python.CommandEnvironmentName(), TestLevel: python.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
-	variables := python.CommandVariables(service)
-	if !framework.IsPytestCommand(argv) {
-		command.Unresolved = "command planning requires a pytest invocation"
+	command := CatalogCommand{CommandInvocation: CommandInvocation{ID: fw.Name(), Argv: argv, Cwd: "."}, Framework: fw.Name(), Service: service, Env: commandPlatform.CommandEnvironmentName(), TestLevel: commandPlatform.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
+	variables := commandPlatform.CommandVariables(service)
+	if !collector.RecognizesCommand(argv) {
+		command.Unresolved = "command planning requires a " + fw.Name() + " invocation"
 	} else if reason := suitePlanningPolicy(variables); reason != "" {
 		command.Unresolved = reason
 	} else {
 		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		if collectErr != nil {
 			if settings.GetStrictDiscovery() {
-				return PythonCICommandCatalog{}, fmt.Errorf("full discovery failed: %w", collectErr)
+				return CommandCatalog{}, fmt.Errorf("full discovery failed: %w", collectErr)
 			}
 			command.Unresolved = "full discovery failed: " + collectErr.Error()
 		} else {
-			tags, configErr := python.CommandConfigurations(ctx, argv)
+			tags, configErr := commandPlatform.CommandConfigurations(ctx, argv)
 			if configErr != nil {
 				command.Unresolved = "runtime configuration unavailable: " + configErr.Error()
 			}
 			command.Configurations = tags
-			command.PythonVersion = pythonMajorMinor(tags["runtime.version"])
+			command.RuntimeVersion = majorMinor(tags["runtime.version"])
 			setCollectedTests(&command, collected)
 			command.UnskippableFiles = unskippableFiles(fw, command.CandidateTestFiles)
 			if settings.GetStrictDiscovery() && command.Unresolved != "" {
-				return PythonCICommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
+				return CommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
 			}
 		}
 
 	}
-	return PythonCICommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha, Jobs: []PythonCIJob{{CICommandJob: CICommandJob{Name: fw.Name(), Variables: variables}, Commands: []PythonCICommand{command}}}}, ctx.Err()
+	return CommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha, Jobs: []CatalogJob{{CICommandJob: CICommandJob{Name: fw.Name(), Variables: variables}, Commands: []CatalogCommand{command}}}}, ctx.Err()
 }
 
-func pythonMajorMinor(version string) string {
+func majorMinor(version string) string {
 	parts := strings.Split(version, ".")
 	if len(parts) >= 2 {
 		return strings.Join(parts[:2], ".")
@@ -86,7 +106,7 @@ func unskippableFiles(fw framework.Framework, files []string) []string {
 	return marked
 }
 
-func setCollectedTests(command *PythonCICommand, tests []testoptimization.Test) {
+func setCollectedTests(command *CatalogCommand, tests []testoptimization.Test) {
 	command.DiscoveredTests = tests
 	files := map[string]bool{}
 	for _, test := range tests {

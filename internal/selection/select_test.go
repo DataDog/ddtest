@@ -167,3 +167,9 @@ func TestCollectionRecordsUnskippableFiles(t *testing.T) {
 	require.Equal(t, []string{"tests/marked/test_case.py"}, unskippableFiles(fw, []string{"tests/marked/test_case.py", "tests/test_plain.py"}))
 	require.Equal(t, []string{}, unskippableFiles(fw, []string{"tests/test_plain.py"}))
 }
+
+func TestSelectRejectsPlatformsWithoutCommandSupport(t *testing.T) {
+	ruby := platform.NewRuby(settings.TestSkippingLevelSuite)
+	err := New(ruby, framework.NewRSpec(ruby), telemetry.NoopClient()).Select(t.Context(), Options{Output: "selection.json"}, io.Discard)
+	require.ErrorContains(t, err, `select does not support platform "ruby"`)
+}

@@ -17,7 +17,7 @@ import (
 )
 
 type commandSelection struct {
-	PythonCICommand
+	CatalogCommand
 	Job               string   `json:"job"`
 	Decision          string   `json:"decision"`
 	Reason            string   `json:"reason"`

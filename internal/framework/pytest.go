@@ -216,6 +216,11 @@ func (p *PyTest) Command() (string, []string) {
 
 var pytestPythonExecutable = regexp.MustCompile(`^python([0-9]+(\.[0-9]+)*t?)?$`)
 
+// RecognizesCommand reports whether argv invokes pytest.
+func (p *PyTest) RecognizesCommand(argv []string) bool {
+	return IsPytestCommand(argv)
+}
+
 // IsPytestCommand recognizes framework entry points without interpreting their options.
 func IsPytestCommand(argv []string) bool {
 	if len(argv) == 0 {

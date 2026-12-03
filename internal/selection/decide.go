@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/framework"
@@ -26,7 +27,7 @@ func plannerEnvironment() map[string]string {
 	return environment
 }
 
-func selectCatalogCommands(ctx context.Context, catalog PythonCICommandCatalog, plannerEnv map[string]string, telemetryClient telemetry.Client) (catalogSelection, error) {
+func selectCatalogCommands(ctx context.Context, catalog CommandCatalog, plannerEnv map[string]string, telemetryClient telemetry.Client) (catalogSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return catalogSelection{}, err
 	}
@@ -49,11 +50,12 @@ func selectCatalogCommands(ctx context.Context, catalog PythonCICommandCatalog, 
 			if err := ctx.Err(); err != nil {
 				return catalogSelection{}, err
 			}
-			decision := commandSelection{PythonCICommand: command, Job: job.Name, Decision: "run",
+			decision := commandSelection{CatalogCommand: command, Job: job.Name, Decision: "run",
 				RunnableFiles: slices.Clone(command.CandidateTestFiles)}
 			decision.Reason = commandPlanningGap(job, command, catalog.RepositoryURL, plannerEnv)
 			if decision.Reason == "" {
-				fw := planner.WithUnskippableFiles(framework.NewPytest(nil), command.UnskippableFiles)
+				base, _ := decisionFramework(command.Framework)
+				fw := planner.WithUnskippableFiles(base, command.UnskippableFiles)
 				selected, err := planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, plannerEnv, telemetryClient)
 				switch {
 				case ctx.Err() != nil:
@@ -86,12 +88,15 @@ func selectCatalogCommands(ctx context.Context, catalog PythonCICommandCatalog, 
 	return result, nil
 }
 
-func commandPlanningGap(job PythonCIJob, command PythonCICommand, repositoryURL string, plannerEnv map[string]string) string {
+func commandPlanningGap(job CatalogJob, command CatalogCommand, repositoryURL string, plannerEnv map[string]string) string {
 	if command.Unresolved != "" {
 		return command.Unresolved
 	}
 	if len(job.Unresolved) > 0 {
 		return "unresolved job"
+	}
+	if _, ok := decisionFramework(command.Framework); !ok {
+		return "select does not support framework " + strconv.Quote(command.Framework)
 	}
 	if command.Cwd != "." || len(command.DiscoveredTests) == 0 {
 		return "no supported suite inventory"
@@ -115,9 +120,9 @@ func commandPlanningGap(job PythonCIJob, command PythonCICommand, repositoryURL 
 			return "missing worker configuration: " + key
 		}
 	}
-	if command.PythonVersion == "" || (tags["runtime.version"] != command.PythonVersion &&
-		!strings.HasPrefix(tags["runtime.version"], command.PythonVersion+".")) {
-		return "worker Python version differs from the command environment"
+	if command.RuntimeVersion == "" || (tags["runtime.version"] != command.RuntimeVersion &&
+		!strings.HasPrefix(tags["runtime.version"], command.RuntimeVersion+".")) {
+		return "worker runtime version differs from the command environment"
 	}
 	for key := range tags {
 		if !slices.Contains([]string{"runtime.name", "runtime.version", "runtime.architecture",
@@ -141,6 +146,16 @@ func commandPlanningGap(job PythonCIJob, command PythonCICommand, repositoryURL 
 		}
 	}
 	return ""
+}
+
+// decisionFramework returns the framework that maps a collected command's suites to source files when select
+// decides. It needs only the framework's name, so the decision does not depend on the collecting environment.
+func decisionFramework(name string) (framework.Framework, bool) {
+	switch name {
+	case "pytest":
+		return framework.NewPytest(nil), true
+	}
+	return nil, false
 }
 
 func planningIdentityValue(key, value, repositoryURL string) string {
