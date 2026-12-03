@@ -137,6 +137,12 @@ func TestCollectRequiresOutputAndRejectsNodeSplittingFlags(t *testing.T) {
 	root.SetArgs([]string{"collect", "--ci-node", "1", "--output", "inventory.json"})
 	root.SilenceUsage, root.SilenceErrors = true, true
 	require.ErrorContains(t, root.Execute(), "collect does not use --ci-node")
+	command = collectTestCommand()
+	command.SetArgs([]string{"--output", "inventory.json", "--job", " "})
+	command.SilenceUsage, command.SilenceErrors = true, true
+	require.ErrorContains(t, command.Execute(), "collect --job requires a name")
+	require.NotNil(t, collectCmd.Flags().Lookup("job"))
+	require.Nil(t, selectCmd.Flags().Lookup("job"))
 	require.NotNil(t, collectCmd.Flags().Lookup("output"))
 	require.Nil(t, collectCmd.Flags().Lookup("inventory"))
 }

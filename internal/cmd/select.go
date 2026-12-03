@@ -26,6 +26,7 @@ func addSelectFlags(cmd *cobra.Command) {
 
 func addCollectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write the collected test commands as an inventory JSON file")
+	cmd.Flags().String("job", "", "Name of the collected CI job and its command in the inventory and the selection (default: the framework name); give each collection that select reads together its own name")
 	showOnlyCollectionRootFlags(cmd)
 }
 
@@ -96,6 +97,9 @@ func validateCollectArguments(cmd *cobra.Command, args []string) error {
 	if selectFlag(cmd, "output") == "" {
 		return fmt.Errorf("collect requires --output")
 	}
+	if cmd.Flags().Changed("job") && strings.TrimSpace(selectFlag(cmd, "job")) == "" {
+		return fmt.Errorf("collect --job requires a name")
+	}
 	return validateCollectionArguments(cmd, args)
 }
 
@@ -147,5 +151,7 @@ func runCollection(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	return selection.New(p, fw, telemetry.NoopClient()).Collect(commandContext(cmd), collectionOptions(cmd))
+	options := collectionOptions(cmd)
+	options.Job = selectFlag(cmd, "job")
+	return selection.New(p, fw, telemetry.NoopClient()).Collect(commandContext(cmd), options)
 }

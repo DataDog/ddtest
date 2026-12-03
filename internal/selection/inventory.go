@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
@@ -32,9 +33,10 @@ var inventoryIdentityVariables = []string{
 	"DD_TEST_MANAGEMENT_ENABLED",
 }
 
-// inventoryGitTags are the git values the selection's Datadog requests send.
+// inventoryGitTags are the git values the selection's Datadog requests send. The tag stands in for the branch on a
+// detached checkout.
 var inventoryGitTags = []string{
-	constants.GitRepositoryURL, constants.GitCommitSHA, constants.GitBranch, constants.GitCommitMessage,
+	constants.GitRepositoryURL, constants.GitCommitSHA, constants.GitBranch, constants.GitTag, constants.GitCommitMessage,
 	constants.GitHeadCommit, constants.GitHeadMessage,
 }
 
@@ -233,7 +235,7 @@ func checkInventories(inventories []Inventory) error {
 		return nil
 	}
 	for key, variable := range map[string]string{constants.GitRepositoryURL: "DD_GIT_REPOSITORY_URL", constants.GitCommitSHA: "DD_GIT_COMMIT_SHA"} {
-		expected := strings.TrimSpace(os.Getenv(variable))
+		expected := git.FilterSensitiveInfo(strings.TrimSpace(os.Getenv(variable)))
 		if expected != "" && !strings.EqualFold(expected, inventories[0].Git[key]) {
 			return fmt.Errorf("inventory %s %q differs from %s %q", key, inventories[0].Git[key], variable, expected)
 		}

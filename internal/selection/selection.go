@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/DataDog/ddtest/internal/utils"
 )
 
 type commandSelection struct {
@@ -48,6 +49,8 @@ type Options struct {
 	Output string
 	// TestSkippingLevel is an explicit skipping level, or empty to use the command's environment.
 	TestSkippingLevel settings.TestSkippingLevel
+	// Job names the collected job and its command, or empty to name both after the framework.
+	Job string
 }
 
 // Selector collects the commands of a project and decides which can skip.
@@ -66,7 +69,7 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 // options.Output and to out. It decides from the same inventory that Collect writes. A failure leaves an existing
 // output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
-	inventory, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	inventory, err := s.collectProjectCommand(ctx, options)
 	if err != nil {
 		return err
 	}
@@ -80,7 +83,7 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 // Collect collects the project's test command and writes its inventory to options.Output. It sends nothing to
 // Datadog. A failure leaves an existing inventory unchanged.
 func (s *Selector) Collect(ctx context.Context, options Options) error {
-	inventory, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	inventory, err := s.collectProjectCommand(ctx, options)
 	if err != nil {
 		return err
 	}
@@ -90,6 +93,8 @@ func (s *Selector) Collect(ctx context.Context, options Options) error {
 // SelectInventories decides from inventories that collect wrote, without a checkout, and writes the decisions to
 // output and to out. An inconsistent inventory is an error, and an existing output file is left unchanged.
 func SelectInventories(ctx context.Context, inventories []string, output string, out io.Writer, telemetryClient telemetry.Client) error {
+	// Inventory paths are relative to the collected repository's root, wherever this process runs.
+	utils.IgnoreCwdSubdirPrefix()
 	read, err := readInventories(inventories)
 	if err != nil {
 		return err

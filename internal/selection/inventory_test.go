@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/DataDog/ddtest/internal/utils"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -154,7 +155,17 @@ func TestCollectThenSelectEqualsSelectWithLiveCollection(t *testing.T) {
 	require.Equal(t, "skip", selection.Jobs[0].Decision)
 }
 
+// clearIdentityVariables unsets the identity variables a CI environment may set for the test process itself.
+func clearIdentityVariables(t *testing.T) {
+	t.Helper()
+	for _, key := range inventoryIdentityVariables {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+}
+
 func TestCollectWritesTheInventoryFormat(t *testing.T) {
+	clearIdentityVariables(t)
 	t.Setenv("DD_ENV", "ci")
 	t.Setenv("DD_TEST_MANAGEMENT_ENABLED", "true")
 	t.Setenv("DD_API_KEY", "secret-key")
@@ -172,6 +183,7 @@ func TestCollectWritesTheInventoryFormat(t *testing.T) {
 	require.Equal(t, "https://example.com/org/repo.git", inventory.Git[constants.GitRepositoryURL])
 	require.Equal(t, "initial", inventory.Git[constants.GitCommitMessage])
 	require.Len(t, inventory.Git, len(inventoryGitTags))
+	require.Contains(t, inventory.Git, constants.GitTag)
 	command := inventory.Jobs[0].Commands[0]
 	require.True(t, command.Complete)
 	require.Empty(t, command.Errors)
@@ -330,9 +342,15 @@ func TestSelectRejectsInconsistentInventories(t *testing.T) {
 	}
 	t.Run("matching DD_GIT values", func(t *testing.T) {
 		t.Setenv("DD_GIT_COMMIT_SHA", strings.ToUpper(sha))
-		t.Setenv("DD_GIT_REPOSITORY_URL", "https://example.com/org/repo.git")
+		t.Setenv("DD_GIT_REPOSITORY_URL", "https://user:token@example.com/org/repo.git")
 		_, err := selectFromInventories(t, path)
 		require.NoError(t, err)
+	})
+	t.Run("credentials stay out of the mismatch error", func(t *testing.T) {
+		t.Setenv("DD_GIT_REPOSITORY_URL", "https://user:token@example.com/org/other.git")
+		_, err := selectFromInventories(t, path)
+		require.ErrorContains(t, err, "example.com/org/other.git")
+		require.NotContains(t, err.Error(), "token")
 	})
 }
 
@@ -390,4 +408,64 @@ func TestSelectAsksAboutTheInventoryIdentity(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "run", selection.Commands[0].Decision)
 	})
+}
+
+func TestSelectAppliesTheInventoryTestManagementSetting(t *testing.T) {
+	t.Setenv("DD_TEST_MANAGEMENT_ENABLED", "")
+	require.NoError(t, os.Unsetenv("DD_TEST_MANAGEMENT_ENABLED"))
+	identity := map[string]string{"DD_TEST_MANAGEMENT_ENABLED": "false"}
+	require.NoError(t, withRequestIdentity(identity, true, func() error {
+		require.Equal(t, "false", os.Getenv("DD_TEST_MANAGEMENT_ENABLED"))
+		return nil
+	}))
+	_, exists := os.LookupEnv("DD_TEST_MANAGEMENT_ENABLED")
+	require.False(t, exists, "the select process environment is restored")
+
+	t.Setenv("DD_TEST_MANAGEMENT_ENABLED", "true")
+	require.NoError(t, withRequestIdentity(map[string]string{}, true, func() error {
+		_, exists := os.LookupEnv("DD_TEST_MANAGEMENT_ENABLED")
+		require.False(t, exists, "an inventory without the setting uses the default")
+		return nil
+	}))
+	require.Equal(t, "true", os.Getenv("DD_TEST_MANAGEMENT_ENABLED"))
+}
+
+func TestSelectPathsDoNotDependOnTheSelectWorkingDirectory(t *testing.T) {
+	newSkippableBackend(t)
+	path, _ := collectFixtureInventory(t)
+	inventory := readFixtureInventory(t, path)
+	inventory.Jobs[0].Commands[0].UnskippableFiles = []string{"tests/test_actual.py"}
+
+	// Select inside another checkout, from a subdirectory named like the inventory's test directory.
+	planRepositoryFixture(t)
+	require.NoError(t, os.Mkdir("tests", 0755))
+	t.Chdir("tests")
+	t.Cleanup(utils.ResetCwdSubdirPrefixForTesting)
+	utils.ResetCwdSubdirPrefixForTesting()
+	writeFixtureInventory(t, "inventory.json", inventory)
+	selection, err := selectFromInventories(t, "inventory.json")
+	require.NoError(t, err)
+	require.Equal(t, "run", selection.Commands[0].Decision)
+	require.Equal(t, []string{"tests/test_actual.py"}, selection.Commands[0].RunnableFiles)
+}
+
+func TestSelectCombinesInventoriesOfNamedJobs(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	directory := t.TempDir()
+	paths := []string{}
+	for _, job := range []string{"unit", "integration"} {
+		output := filepath.Join(directory, job+".json")
+		require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: output, Job: job}))
+		paths = append(paths, output)
+	}
+	leaveCheckout(t)
+	selection, err := selectFromInventories(t, paths...)
+	require.NoError(t, err)
+	require.Len(t, selection.Jobs, 2)
+	require.Equal(t, "unit", selection.Jobs[0].Name)
+	require.Equal(t, []string{"unit"}, selection.Jobs[0].Commands)
+	require.Equal(t, "integration", selection.Commands[1].ID)
 }

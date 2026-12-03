@@ -991,6 +991,15 @@ ddtest select --inventory inventory.json --output selection.json
 ```
 
 `ddtest collect` accepts the same root flags as `select` and collects exactly as `select` does.
+`--job` names the collected job and its command in the inventory and in the selection; without it, both are named after the framework, as with `select`.
+Give each collection a distinct `--job` name when `select` reads several inventories together:
+
+```sh
+ddtest collect --job unit --command '.venv/bin/python -m pytest tests/unit' --output unit.json
+ddtest collect --job integration --command '.venv/bin/python -m pytest tests/integration' --output integration.json
+ddtest select --inventory unit.json --inventory integration.json --output selection.json
+```
+
 It writes one inventory file: the checkout's git values, and for each job its commands with their collected tests, runtime configuration, unskippable files, and the identity their workers report.
 The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
 `collect` sends nothing to Datadog, and turns off the instrumentation telemetry of the command it collects.
@@ -1002,9 +1011,10 @@ It takes no collection flags or test patterns.
 Repeat `--inventory` when jobs were collected in different places.
 Datadog is asked about the inventory's repository, commit and worker identity, not the select process's:
 
-- `DD_SERVICE`, `DD_ENV`, `DD_TAGS` and `DD_TEST_MANAGEMENT_ENABLED` of the select process are ignored, with a notice.
+- `DD_SERVICE`, `DD_ENV`, `DD_TAGS` and `DD_TEST_MANAGEMENT_ENABLED` of the select process are ignored, with a notice; the inventory's values apply, or the defaults where the inventory has none.
 - `DD_CIVISIBILITY_ITR_ENABLED=false` and `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=true` apply and keep every command runnable. The select process can turn skipping off, never on.
-- When `DD_GIT_REPOSITORY_URL` or `DD_GIT_COMMIT_SHA` is set and differs from the inventory, select fails.
+- When `DD_GIT_REPOSITORY_URL` or `DD_GIT_COMMIT_SHA` is set and differs from the inventory, select fails. Credentials in the URL are removed before the comparison.
+- Paths come from the inventory, relative to the collected repository's root, wherever select runs.
 - Select uploads no git metadata from its working directory. The commit's git metadata must reach Datadog from the checkout, as it does for any Test Impact Analysis run.
 
 An inventory is untrusted input, since repository code produced it.

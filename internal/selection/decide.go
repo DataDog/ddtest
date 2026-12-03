@@ -20,8 +20,9 @@ import (
 // plannerVariables are the identity variables the planner's requests use, and the skipping controls.
 var plannerVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"}
 
-// requestVariables are the identity variables Datadog requests read from the process environment.
-var requestVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS"}
+// requestVariables are the identity and Test Management variables the Datadog client reads from the process
+// environment.
+var requestVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TEST_MANAGEMENT_ENABLED"}
 
 // ignoredSelectVariables are the identity variables of the select process that an inventory overrides.
 var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TEST_MANAGEMENT_ENABLED"}

@@ -40,7 +40,8 @@ type CommandFramework interface {
 	framework.CommandDiscoverer
 }
 
-func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (Inventory, error) {
+func (s *Selector) collectProjectCommand(ctx context.Context, options Options) (Inventory, error) {
+	mode := options.TestSkippingLevel
 	commandPlatform, ok := s.platform.(CommandPlatform)
 	if !ok {
 		return Inventory{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
@@ -62,7 +63,11 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 	executable, args := fw.Command()
 	argv := append([]string{executable}, args...)
 	identity := collectionIdentity()
-	command := InventoryCommand{ID: fw.Name(), Argv: argv, Cwd: ".", Framework: fw.Name(),
+	job := options.Job
+	if job == "" {
+		job = fw.Name()
+	}
+	command := InventoryCommand{ID: job, Argv: argv, Cwd: ".", Framework: fw.Name(),
 		Service: runmetadata.ResolveServiceName(checkout.RepositoryURL), Env: commandPlatform.CommandEnvironmentName(),
 		TestLevel: commandPlatform.CommandTestSkippingLevel(mode).String(), Identity: identity, Errors: []string{}}
 	if !commandPlatform.RunsFramework(fw.Name(), argv) {
@@ -98,7 +103,7 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 		Producer:      InventoryProducer{Name: "ddtest", Version: buildinfo.CurrentVersion(), CreatedAt: time.Now().UTC().Format(time.RFC3339)},
 		Source:        "project",
 		Git:           checkout.Tags,
-		Jobs:          []InventoryJob{{Name: fw.Name(), Unresolved: []string{}, Commands: []InventoryCommand{command}}},
+		Jobs:          []InventoryJob{{Name: job, Unresolved: []string{}, Commands: []InventoryCommand{command}}},
 	}, ctx.Err()
 }
 
