@@ -71,6 +71,9 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 		if err != nil || info.IsDir() {
 			return SuiteFileSelection{}, fmt.Errorf("full discovery source file is unavailable: %s", file)
 		}
+		// The collected command runs every file it collected. A ddtest runner exclusion from the environment
+		// filters tests inside the shared discovery step, but must not turn their files into skips.
+		tp.testFiles[file] = struct{}{}
 	}
 	defer client.StoreCacheAndExit()
 	tiaSkippingEnabled, matcher, err := tp.fetchSkippingData(nil, controls, false, nil)

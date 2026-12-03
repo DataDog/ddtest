@@ -251,3 +251,15 @@ func TestPlanAndSelectDecideTheSame(t *testing.T) {
 		})
 	}
 }
+
+func TestSuiteSelectionKeepsFilesFilteredByRunnerExclusions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll("tests", 0755))
+	require.NoError(t, os.WriteFile("tests/test_new.py", []byte(""), 0644))
+	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_TESTS_EXCLUDE_PATTERN", "tests/**")
+	settings.Init()
+	t.Cleanup(settings.Init)
+	result, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_new.py"), framework.NewPytest(nil), nil, &MockTestOptimizationClient{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"tests/test_new.py"}, result.RunnableFiles)
+}
