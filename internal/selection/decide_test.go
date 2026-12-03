@@ -5,7 +5,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/stretchr/testify/require"
 )
@@ -50,11 +49,12 @@ func TestCatalogUsesEffectiveWorkerIdentityDefaults(t *testing.T) {
 	require.Contains(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", plannerEnvironment()), "worker identity override")
 }
 
-func TestCatalogPassesDeclaredWorkerSkippingControlsToSelection(t *testing.T) {
+func TestCatalogHonorsDeclaredWorkerSkippingControls(t *testing.T) {
 	job := PythonCIJob{CICommandJob: CICommandJob{Variables: map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}}}
-	controls := commandControls(job, map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "true", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING": "1"})
-	require.Equal(t, map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING": "1"}, controls)
-	require.Contains(t, planner.SkippingControlReason(controls), "worker skipping disabled")
+	command := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{Cwd: "."}, CandidateTestFiles: []string{"tests/test_case.py"}, DiscoveredTests: []testoptimization.Test{{Name: "test_case", Suite: "test_case.py", SuiteSourceFile: "tests/test_case.py"}}}
+	require.Contains(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", plannerEnvironment()), "worker skipping disabled")
+	job.Variables = map[string]string{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING": "1"}
+	require.Contains(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", plannerEnvironment()), "worker skipping disabled")
 }
 
 func TestCatalogComparesWorkersWithTheGivenPlannerEnvironment(t *testing.T) {
@@ -65,4 +65,5 @@ func TestCatalogComparesWorkersWithTheGivenPlannerEnvironment(t *testing.T) {
 	job := PythonCIJob{CICommandJob: CICommandJob{Variables: map[string]string{"DD_ENV": "ci"}}}
 	require.Empty(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", map[string]string{"DD_ENV": "ci"}))
 	require.Contains(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", map[string]string{}), "worker identity override")
+	require.Contains(t, commandPlanningGap(PythonCIJob{}, command, "https://example.com/org/repo.git", map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
 }

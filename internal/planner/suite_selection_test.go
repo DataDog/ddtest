@@ -185,8 +185,10 @@ func TestSuiteSelectionPolicyIgnoresTheProcessEnvironment(t *testing.T) {
 	require.Contains(t, SkippingControlReason(map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
 }
 
-// TestPlanAndSelectDecideTheSame runs the same collected tests and backend data through planning with full
-// discovery and through selection, which must keep the same files runnable.
+// TestPlanAndSelectDecideTheSame runs the same collected tests and backend data through planning and through
+// selection, which must keep the same files runnable. With TIA skipping on, selection has every test identity,
+// so it is compared with planning that has them too (full discovery). With TIA skipping off, it is compared
+// with default planning, which skips nothing.
 func TestPlanAndSelectDecideTheSame(t *testing.T) {
 	files := []string{"tests/test_disabled.py", "tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py", "tests/test_old.py"}
 	newClient := func(tiaEnabled bool) *MockTestOptimizationClient {
@@ -220,8 +222,8 @@ func TestPlanAndSelectDecideTheSame(t *testing.T) {
 		runnable   []string
 	}{
 		{"TIA enabled", true, nil, []string{"tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py"}},
-		{"TIA disabled by settings", false, nil, []string{"tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py", "tests/test_old.py"}},
-		{"TIA disabled by a control", true, map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}, []string{"tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py", "tests/test_old.py"}},
+		{"TIA disabled by settings", false, nil, files},
+		{"TIA disabled by a control", true, map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}, files},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -234,8 +236,8 @@ func TestPlanAndSelectDecideTheSame(t *testing.T) {
 			}
 			environment.ResetCITags()
 			t.Cleanup(environment.ResetCITags)
-			setPlannerForceFullTestDiscovery(t, true)
-			fw := &MockFramework{FrameworkName: "pytest", Tests: suiteTestRecords(files...), UnskippableFiles: map[string]bool{"tests/test_marked.py": true}}
+			setPlannerForceFullTestDiscovery(t, scenario.tiaEnabled && scenario.controls == nil)
+			fw := &MockFramework{FrameworkName: "pytest", Tests: suiteTestRecords(files...), TestFiles: files, UnskippableFiles: map[string]bool{"tests/test_marked.py": true}}
 			mockPlatform := &MockPlatform{PlatformName: "python", Tags: map[string]string{"platform": "python"}, Framework: fw, TestLevel: settings.TestSkippingLevelSuite}
 			plan := NewWithDependencies(mockPlatform, fw, newClient(scenario.tiaEnabled), newDefaultMockCIProviderDetector())
 			require.NoError(t, plan.PreparePlanningData(t.Context()))

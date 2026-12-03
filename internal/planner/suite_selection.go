@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
+	"github.com/DataDog/ddtest/internal/testoptimization/api"
 )
 
 // SuiteFileSelection reports runnable files without writing a worker plan.
@@ -72,9 +73,14 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 		}
 	}
 	defer client.StoreCacheAndExit()
-	_, matcher, err := tp.fetchSkippingData(nil, controls, false, nil)
+	tiaSkippingEnabled, matcher, err := tp.fetchSkippingData(nil, controls, false, nil)
 	if err != nil {
 		return SuiteFileSelection{}, err
+	}
+	if !tiaSkippingEnabled {
+		// Planning skips nothing when TIA skipping is off: it cancels full discovery, so no test, not even a
+		// disabled one, is matched. Selection keeps every file runnable the same way.
+		matcher = newSkippableMatcher(api.NewSkippables(), nil)
 	}
 	tp.loadSuiteDurations()
 	if err := tp.recordDiscoveredTests(tests, discovery.TestFileSet{}, matcher, fw); err != nil {
