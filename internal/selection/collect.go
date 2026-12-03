@@ -13,31 +13,30 @@ import (
 	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/git"
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
-func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (onboard.PythonCICommandCatalog, error) {
+func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (PythonCICommandCatalog, error) {
 	python, ok := s.platform.(*platform.Python)
 	if !ok {
-		return onboard.PythonCICommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
+		return PythonCICommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
 	}
 	fw := s.framework
 	collector, ok := fw.(framework.CommandDiscoverer)
 	if !ok {
-		return onboard.PythonCICommandCatalog{}, fmt.Errorf("framework %s does not support command discovery", fw.Name())
+		return PythonCICommandCatalog{}, fmt.Errorf("framework %s does not support command discovery", fw.Name())
 	}
 	checkout, err := repositoryCheckout()
 	if err != nil {
-		return onboard.PythonCICommandCatalog{}, err
+		return PythonCICommandCatalog{}, err
 	}
 	executable, args := fw.Command()
 	argv := append([]string{executable}, args...)
 	service := runmetadata.ResolveServiceName(checkout.RepositoryURL)
-	command := onboard.PythonCICommand{PythonCatalogCommand: onboard.PythonCatalogCommand{ID: fw.Name(), Argv: argv, Cwd: "."}, Service: service, Env: python.CommandEnvironmentName(), TestLevel: python.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
+	command := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: fw.Name(), Argv: argv, Cwd: "."}, Service: service, Env: python.CommandEnvironmentName(), TestLevel: python.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
 	variables := python.CommandVariables(service)
 	if !framework.IsPytestCommand(argv) {
 		command.Unresolved = "command planning requires a pytest invocation"
@@ -47,7 +46,7 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		if collectErr != nil {
 			if settings.GetStrictDiscovery() {
-				return onboard.PythonCICommandCatalog{}, fmt.Errorf("full discovery failed: %w", collectErr)
+				return PythonCICommandCatalog{}, fmt.Errorf("full discovery failed: %w", collectErr)
 			}
 			command.Unresolved = "full discovery failed: " + collectErr.Error()
 		} else {
@@ -60,12 +59,12 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 			setCollectedTests(&command, collected)
 			command.UnskippableFiles = unskippableFiles(fw, command.CandidateTestFiles)
 			if settings.GetStrictDiscovery() && command.Unresolved != "" {
-				return onboard.PythonCICommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
+				return PythonCICommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
 			}
 		}
 
 	}
-	return onboard.PythonCICommandCatalog{SchemaVersion: onboard.CommandCatalogSchemaVersion, Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha, Jobs: []onboard.PythonCIJob{{CICommandJob: onboard.CICommandJob{Name: fw.Name(), Variables: variables}, Commands: []onboard.PythonCICommand{command}}}}, ctx.Err()
+	return PythonCICommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha, Jobs: []PythonCIJob{{CICommandJob: CICommandJob{Name: fw.Name(), Variables: variables}, Commands: []PythonCICommand{command}}}}, ctx.Err()
 }
 
 func pythonMajorMinor(version string) string {
@@ -87,7 +86,7 @@ func unskippableFiles(fw framework.Framework, files []string) []string {
 	return marked
 }
 
-func setCollectedTests(command *onboard.PythonCICommand, tests []testoptimization.Test) {
+func setCollectedTests(command *PythonCICommand, tests []testoptimization.Test) {
 	command.DiscoveredTests = tests
 	files := map[string]bool{}
 	for _, test := range tests {

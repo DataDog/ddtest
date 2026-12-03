@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/framework"
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/telemetry"
@@ -27,7 +26,7 @@ func plannerEnvironment() map[string]string {
 	return environment
 }
 
-func selectCatalogCommands(ctx context.Context, catalog onboard.PythonCICommandCatalog, plannerEnv map[string]string, telemetryClient telemetry.Client) (catalogSelection, error) {
+func selectCatalogCommands(ctx context.Context, catalog PythonCICommandCatalog, plannerEnv map[string]string, telemetryClient telemetry.Client) (catalogSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return catalogSelection{}, err
 	}
@@ -87,7 +86,7 @@ func selectCatalogCommands(ctx context.Context, catalog onboard.PythonCICommandC
 	return result, nil
 }
 
-func commandPlanningGap(job onboard.PythonCIJob, command onboard.PythonCICommand, repositoryURL string, plannerEnv map[string]string) string {
+func commandPlanningGap(job PythonCIJob, command PythonCICommand, repositoryURL string, plannerEnv map[string]string) string {
 	if command.Unresolved != "" {
 		return command.Unresolved
 	}
@@ -157,5 +156,5 @@ func planningIdentityValue(key, value, repositoryURL string) string {
 }
 
 func suitePlanningPolicy(variables map[string]string) string {
-	return planner.SuiteSelectionPolicyReason(variables)
+	return planner.SkippingControlReason(variables)
 }

@@ -11,14 +11,13 @@ import (
 	"path/filepath"
 
 	"github.com/DataDog/ddtest/internal/framework"
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 )
 
 type commandSelection struct {
-	onboard.PythonCICommand
+	PythonCICommand
 	Job               string   `json:"job"`
 	Decision          string   `json:"decision"`
 	Reason            string   `json:"reason"`
@@ -27,7 +26,7 @@ type commandSelection struct {
 }
 
 type jobSelection struct {
-	onboard.CICommandJob
+	CICommandJob
 	Decision string   `json:"decision"`
 	Reason   string   `json:"reason"`
 	Commands []string `json:"commands"`
