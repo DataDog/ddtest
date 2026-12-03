@@ -71,11 +71,10 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 		if len(argv) == 0 {
 			return nil, fmt.Errorf("supply complete --runtime-tags or a command that names its Python")
 		}
-		interpreter, prefix, ok := commandPythonInterpreter(argv[0], argv[1:])
-		if !ok {
-			return nil, fmt.Errorf("supply complete --runtime-tags, or run pytest through Python, uv run, poetry run or an environment's pytest")
+		interpreter, prefix, err := PythonProbeCommand(argv[0], argv[1:])
+		if err != nil {
+			return nil, fmt.Errorf("supply complete --runtime-tags: %w", err)
 		}
-		var err error
 		tags, err = p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
 		if err != nil {
 			return nil, err
@@ -94,7 +93,7 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 	if settings.GetRuntimeTags() != "" && len(argv) > 0 {
 		// The override names the workers' runtime, but collection runs the command's own Python. When their
 		// versions differ, the collected tests may not be the ones the workers run.
-		if interpreter, prefix, ok := commandPythonInterpreter(argv[0], argv[1:]); ok {
+		if interpreter, prefix, err := PythonProbeCommand(argv[0], argv[1:]); err == nil {
 			collecting, err := p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
 			if err != nil {
 				return nil, err

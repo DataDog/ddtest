@@ -582,10 +582,16 @@ func TestPythonInterpreterUsesRunnerCommand(t *testing.T) {
 		{command: ".venv/bin/pytest", wantCommand: filepath.Join(".venv", "bin", "python")},
 		{command: "uv", args: []string{"run", "pytest"}, wantCommand: "uv", wantPrefix: []string{"run", "--no-sync", "python"}},
 		{command: "poetry", args: []string{"run", "pytest"}, wantCommand: "poetry", wantPrefix: []string{"run", "python"}},
+		{command: "uv", args: []string{"run", "--python", "3.13", "pytest"}, wantCommand: "uv", wantPrefix: []string{"run", "--no-sync", "--python", "3.13", "python"}},
+		{command: "uv", args: []string{"run", "--with", "extra", "pytest"}, wantCommand: "uv", wantPrefix: []string{"run", "--no-sync", "python"}},
 	} {
 		command, prefix := pythonInterpreter(test.command, test.args)
 		require.Equal(t, test.wantCommand, command)
-		require.Equal(t, test.wantPrefix, prefix)
+		if test.wantPrefix == nil {
+			require.Empty(t, prefix)
+		} else {
+			require.Equal(t, test.wantPrefix, prefix)
+		}
 	}
 }
 

@@ -195,37 +195,23 @@ func (p *Python) DetectTracer(ctx context.Context, options TracerOptions) (strin
 const detectPythonTracer = "import importlib.metadata, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(importlib.metadata.version(sys.argv[1]))"
 
 func pythonInterpreter(command string, args []string) (string, []string) {
-	if interpreter, prefix, ok := commandPythonInterpreter(command, args); ok {
+	if interpreter, prefix, err := PythonProbeCommand(command, args); err == nil {
 		return interpreter, prefix
 	}
-	if _, err := exec.LookPath("python"); err == nil {
-		return "python", nil
-	}
-	return "python3", nil
-}
-
-// commandPythonInterpreter returns the Python that the command runs, and false when the command does not
-// name one: a Python executable, uv or poetry run, or a pytest entry point inside an environment.
-func commandPythonInterpreter(command string, args []string) (string, []string, bool) {
+	// Best effort for tracer detection and environment setup: a launcher whose options cannot be followed still
+	// runs its default Python, and anything else falls back to the Python on PATH.
 	base := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
-	if IsPythonExecutable(base) {
-		return command, nil, true
-	}
 	if (base == "uv" || base == "poetry") && len(args) > 0 && args[0] == "run" {
 		prefix := []string{"run"}
 		if base == "uv" {
 			prefix = append(prefix, "--no-sync")
 		}
-		return command, append(prefix, "python"), true
+		return command, append(prefix, "python")
 	}
-	if strings.HasPrefix(base, "pytest") && filepath.Dir(command) != "." {
-		interpreter := filepath.Join(filepath.Dir(command), "python")
-		if strings.HasSuffix(base, ".exe") {
-			interpreter += ".exe"
-		}
-		return interpreter, nil, true
+	if _, err := exec.LookPath("python"); err == nil {
+		return "python", nil
 	}
-	return "", nil, false
+	return "python3", nil
 }
 
 var pythonExecutableName = regexp.MustCompile(`^python(?:[0-9]+(?:\.[0-9]+)*[dt]?)?(?:_d)?(?:\.exe)?$`)

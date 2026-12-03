@@ -1,7 +1,10 @@
 package platform
 
 import (
+	"fmt"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -106,4 +109,63 @@ func PythonRunnerArguments(words []string, runner string) ([]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+// PythonProbeCommand returns the Python a command runs and the arguments that select it: the interpreter's own
+// options, or the prefix that runs Python through `uv run` or `poetry run`. A pytest entry point resolves to the
+// Python next to it.
+//
+// Recognize the supported runner forms without guessing through shell commands
+// or arbitrary wrappers. Keep uv's environment selectors on every probe.
+func PythonProbeCommand(command string, args []string) (string, []string, error) {
+	base := strings.TrimSuffix(filepath.Base(command), ".exe")
+	if IsPythonExecutable(command) {
+		if options, ok := PythonInterpreterOptions(args); ok {
+			return command, options, nil
+		}
+		return command, nil, nil
+	}
+	if base == "pytest" {
+		if path, err := exec.LookPath(command); err == nil {
+			command = path
+		}
+		return filepath.Join(filepath.Dir(command), "python"+filepath.Ext(command)), nil, nil
+	}
+	if (base == "uv" || base == "poetry") && len(args) >= 2 && args[0] == "run" {
+		prefix := []string{"run"}
+		for i := 1; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--" {
+				prefix = append(prefix, arg)
+				continue
+			}
+			if IsPythonExecutable(arg) || strings.TrimSuffix(filepath.Base(arg), ".exe") == "pytest" {
+				interpreter, interpreterArgs, err := PythonProbeCommand(arg, args[i+1:])
+				if strings.TrimSuffix(arg, ".exe") == "pytest" {
+					interpreter = "python" + filepath.Ext(arg)
+				}
+				if base == "uv" && !slices.Contains(prefix, "--no-sync") {
+					prefix = append([]string{"run", "--no-sync"}, prefix[1:]...)
+				}
+				return command, append(append(prefix, interpreter), interpreterArgs...), err
+			}
+			if base != "uv" {
+				break
+			}
+			option, _, hasValue := strings.Cut(arg, "=")
+			switch option {
+			case "--no-sync", "--locked", "--frozen", "--offline", "--active", "--no-python-downloads", "--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras":
+				prefix = append(prefix, arg)
+			case "--project", "--directory", "--package", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra":
+				prefix = append(prefix, arg)
+				if !hasValue && i+1 < len(args) {
+					i++
+					prefix = append(prefix, args[i])
+				}
+			default:
+				return "", nil, fmt.Errorf("cannot inspect uv option %q; run ddtest inside the selected uv environment", arg)
+			}
+		}
+	}
+	return "", nil, fmt.Errorf("cannot identify a Python interpreter in %q", command)
 }

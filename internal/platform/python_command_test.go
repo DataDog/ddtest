@@ -86,7 +86,7 @@ func TestPythonCommandConfigurationsRequiresTagsForEntryPoint(t *testing.T) {
 	viper.Reset()
 	settings.Init()
 	t.Cleanup(func() { viper.Reset(); settings.Init() })
-	for _, argv := range [][]string{{"pytest", "tests"}, {"tox", "-e", "py312"}, {}} {
+	for _, argv := range [][]string{{"tox", "-e", "py312"}, {"uv", "run", "--with", "pytest", "pytest"}, {}} {
 		_, err := NewPython().CommandConfigurations(t.Context(), argv)
 		require.ErrorContains(t, err, "--runtime-tags", argv)
 	}
@@ -104,6 +104,7 @@ func TestPythonCommandConfigurationsProbesTheCommandsPython(t *testing.T) {
 	}{
 		{[]string{".venv/bin/pytest", "tests"}, filepath.Join(".venv/bin", "python"), nil},
 		{[]string{"uv", "run", "pytest", "tests"}, "uv", []string{"run", "--no-sync", "python"}},
+		{[]string{"uv", "run", "--python", "3.13", "pytest"}, "uv", []string{"run", "--no-sync", "--python", "3.13", "python"}},
 		{[]string{"poetry", "run", "pytest"}, "poetry", []string{"run", "python"}},
 		{[]string{"python3.12", "-m", "pytest"}, "python3.12", nil},
 	} {
@@ -142,8 +143,8 @@ func TestPythonCommandConfigurationsChecksRuntimeTagsAgainstTheCommandsPython(t 
 		require.Equal(t, "3.12.9", tags["runtime.version"])
 		require.Equal(t, "worker", tags["os.version"])
 	}
-	_, err := NewPython().CommandConfigurations(t.Context(), []string{"pytest", "tests"})
-	require.NoError(t, err, "a bare pytest cannot be probed, so its runtime tags are used as given")
+	_, err := NewPython().CommandConfigurations(t.Context(), []string{"tox", "-e", "py312"})
+	require.NoError(t, err, "a launcher that names no Python cannot be probed, so its runtime tags are used as given")
 }
 
 func TestPythonRunsFramework(t *testing.T) {
@@ -180,4 +181,37 @@ func TestPythonModuleNormalizesClusteredInterpreterFlags(t *testing.T) {
 		_, module := PythonModule(tc.args)
 		require.Equal(t, "pytest", module[0], "%v", tc.args)
 	}
+}
+
+func TestPythonProbePreservesEnvironmentSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		command      string
+		args, prefix []string
+	}{
+		{"uv", []string{"run", "--no-sync", "python", "-m", "pytest"}, []string{"run", "--no-sync", "python"}},
+		{"uv", []string{"run", "--project", "project space", "--python", "python3.13", "--package=member", "pytest", "-k", "example"}, []string{"run", "--no-sync", "--project", "project space", "--python", "python3.13", "--package=member", "python"}},
+		{"uv", []string{"run", "--locked", "--", "python", "-m", "pytest"}, []string{"run", "--no-sync", "--locked", "--", "python"}},
+		{"uv", []string{"run", "--no-default-groups", "--group", "dev", "python", "-m", "pytest"}, []string{"run", "--no-sync", "--no-default-groups", "--group", "dev", "python"}},
+		{"python3.13", []string{"-W", "error", "-m", "pytest"}, []string{"-W", "error"}},
+		{"python3.13t", []string{"-m", "pytest"}, []string{}},
+		{"python3.13d", []string{"-W", "error", "-m", "pytest"}, []string{"-W", "error"}},
+		{"uv", []string{"run", "python3.13d", "-m", "pytest"}, []string{"run", "--no-sync", "python3.13d"}},
+		{"python_d.exe", []string{"-m", "pytest"}, []string{}},
+		{"python3", []string{"-Im", "pytest"}, []string{"-I"}},
+		{"python3", []string{"-X", "dev", "-IBu", "-m", "pytest"}, []string{"-X", "dev", "-I", "-B", "-u"}},
+		{"uv", []string{"run", "python", "-Im", "pytest"}, []string{"run", "--no-sync", "python", "-I"}},
+		{"uv", []string{"run", "--only-group", "test", "--all-groups", "--no-group=docs", "--no-dev", "--all-extras", "--no-extra", "slow", "pytest"}, []string{"run", "--no-sync", "--only-group", "test", "--all-groups", "--no-group=docs", "--no-dev", "--all-extras", "--no-extra", "slow", "python"}},
+		{"poetry", []string{"run", "python", "-m", "pytest"}, []string{"run", "python"}},
+	} {
+		command, prefix, err := PythonProbeCommand(tc.command, tc.args)
+		require.NoError(t, err)
+		require.Equal(t, tc.command, command)
+		require.Equal(t, tc.prefix, prefix)
+	}
+	_, _, err := PythonProbeCommand("uv", []string{"run", "--with", "pytest", "pytest"})
+	require.ErrorContains(t, err, "--with")
+	_, _, err = PythonProbeCommand("python-wrapper", []string{"-m", "pytest"})
+	require.ErrorContains(t, err, "cannot identify a Python interpreter")
+	_, _, err = PythonProbeCommand("uv", []string{"run", "python-wrapper", "-m", "pytest"})
+	require.ErrorContains(t, err, "python-wrapper")
 }
