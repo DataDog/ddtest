@@ -25,6 +25,9 @@ type Source struct {
 	Branch string
 	Origin string
 	Patch  []byte
+	// Tree is the tree object of the working tree, uncommitted changes
+	// included. It equals HEAD's tree when Patch is empty.
+	Tree string
 }
 
 func git(dir string, env []string, args ...string) ([]byte, error) {
@@ -72,6 +75,11 @@ func CollectSource(dir string) (Source, error) {
 	if _, err := git(s.Root, env, "add", "--all", "--", "."); err != nil {
 		return s, err
 	}
+	tree, err := git(s.Root, env, "write-tree")
+	if err != nil {
+		return s, err
+	}
+	s.Tree = strings.TrimSpace(string(tree))
 	s.Patch, err = git(s.Root, env, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "HEAD")
 	return s, err
 }

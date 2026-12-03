@@ -315,6 +315,23 @@ ddtest validate --config .ddtest/validate.yml
 wait (30 minutes by default). When `DD_API_KEY` is set, ddtest sends it in the
 `DD-API-KEY` header. The command exits with code 1 when a task fails.
 
+With `--ddci`, the change goes to DDCI as a change request instead: change
+analysis picks the tasks and every task engine runs, so `--config` is not
+used. DDCI reads commits from the Git host. When the working tree has
+uncommitted changes, or HEAD is not the tip of its branch on `origin`, ddtest
+commits HEAD plus the changes without touching your branch or index, and
+pushes that commit to `ddtest-validate/<commit>` (`--push-branch` changes the
+name). The base defaults to the merge base with `origin`'s default branch
+(`--base` overrides it).
+
+```bash
+export DD_TEST_DDCI_URL=<DDCI MCP endpoint>
+export DD_TEST_DDCI_TOKEN_CMD='<command that prints a bearer token>'
+ddtest validate --ddci
+```
+
+The command exits with code 1 when the request fails.
+
 ### Common settings
 
 | CLI flag | What it does |
