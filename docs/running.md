@@ -964,7 +964,8 @@ The decision reads that list instead of reading the files again.
 The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
 It records a decision and reason for each command and job.
 A command can skip only when every collected suite can skip.
-Discovery failures, empty inventories, incomplete identities, and disabled skipping keep the command runnable.
+Discovery failures, empty inventories, and incomplete identities keep the command runnable.
+Selection applies the same skipping rules as `ddtest plan` with full discovery: when TIA skipping is disabled by settings or by `DD_CIVISIBILITY_ITR_ENABLED` or `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING`, only Test Management–disabled tests can still skip.
 With `--strict-discovery`, collection failures stop planning without replacing an existing selection file.
 Unskippable markers and Attempt to Fix tests also require execution.
 

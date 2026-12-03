@@ -14,7 +14,6 @@ import (
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
-	"github.com/DataDog/ddtest/internal/testoptimization/api"
 )
 
 // SuiteFileSelection reports runnable files without writing a worker plan.
@@ -71,34 +70,22 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 		if err != nil || info.IsDir() {
 			return SuiteFileSelection{}, fmt.Errorf("full discovery source file is unavailable: %s", file)
 		}
-		tp.testFiles[file] = struct{}{}
-	}
-	if SkippingControlReason(controls) != "" {
-		return SuiteFileSelection{RunnableFiles: slices.Sorted(maps.Keys(tp.testFiles))}, nil
-	}
-	if err := client.Initialize(nil); err != nil {
-		return SuiteFileSelection{}, err
 	}
 	defer client.StoreCacheAndExit()
-	repositorySettings := client.GetSettings()
-	enabled := repositorySettings != nil && repositorySettings.ItrEnabled && repositorySettings.TestsSkipping
-	matcher := newSkippableMatcher(api.NewSkippables(), nil)
-	if enabled {
-		matcher = tp.fetchSkippables(true)
-		if durations := client.GetTestSuiteDurations(); durations != nil {
-			tp.testSuiteDurations = durations.TestSuites
-		}
-	}
-	if err := tp.recordFullDiscoveryResults(tests, discovery.TestFileSet{}, matcher, fw); err != nil {
+	_, matcher, err := tp.fetchSkippingData(nil, controls, false, nil)
+	if err != nil {
 		return SuiteFileSelection{}, err
 	}
-	tp.keepUnskippableMarkerSuitesRunnable(fw)
-	tp.suitesBySourceFile = indexSuitesBySourceFile(tp.suiteAggregates)
+	tp.loadSuiteDurations()
+	if err := tp.recordDiscoveredTests(tests, discovery.TestFileSet{}, matcher, fw); err != nil {
+		return SuiteFileSelection{}, err
+	}
+	tp.selectRunnableFiles(fw)
 	if err := ctx.Err(); err != nil {
 		return SuiteFileSelection{}, err
 	}
 	return SuiteFileSelection{
-		RunnableFiles:     append([]string{}, slices.Sorted(maps.Keys(tp.calculateFileWeights()))...),
+		RunnableFiles:     append([]string{}, slices.Sorted(maps.Keys(tp.testFileWeights))...),
 		UnskippableSuites: tp.reportStats.unskippableMarkerSuitesForced,
 	}, nil
 }

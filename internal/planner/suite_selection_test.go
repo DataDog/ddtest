@@ -2,11 +2,15 @@ package planner
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/testoptimization/api"
 	"github.com/stretchr/testify/require"
@@ -72,7 +76,11 @@ func TestSuiteSelectionHonorsSkippingControls(t *testing.T) {
 			require.NoError(t, os.WriteFile("tests/test_case.py", []byte(""), 0644))
 			files := []string{"tests/test_case.py"}
 			controls := map[string]string{control.key: control.value}
-			result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), controls, nil)
+			client := &MockTestOptimizationClient{
+				Settings:   testOptimizationSettings(true, true, false),
+				Skippables: api.Skippables{Suites: api.SkippableSuites{{Module: "tests", Suite: "test_case.py"}: true}},
+			}
+			result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), controls, client)
 			require.NoError(t, err)
 			require.Equal(t, files, result.RunnableFiles)
 		})
@@ -175,4 +183,69 @@ func TestSuiteSelectionPolicyIgnoresTheProcessEnvironment(t *testing.T) {
 	t.Setenv("DD_CIVISIBILITY_ITR_ENABLED", "false")
 	require.Empty(t, SkippingControlReason(nil))
 	require.Contains(t, SkippingControlReason(map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
+}
+
+// TestPlanAndSelectDecideTheSame runs the same collected tests and backend data through planning with full
+// discovery and through selection, which must keep the same files runnable.
+func TestPlanAndSelectDecideTheSame(t *testing.T) {
+	files := []string{"tests/test_disabled.py", "tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py", "tests/test_old.py"}
+	newClient := func(tiaEnabled bool) *MockTestOptimizationClient {
+		suites := api.SkippableSuites{}
+		for _, file := range []string{"tests/test_old.py", "tests/test_fix.py", "tests/test_marked.py"} {
+			suites[api.SkippableSuite{Module: "tests", Suite: filepath.Base(file)}] = true
+		}
+		property := func(attributes api.TestManagementTestsResponseDataTestPropertiesAttributes) api.TestManagementTestsResponseDataTests {
+			return api.TestManagementTestsResponseDataTests{Tests: map[string]api.TestManagementTestsResponseDataTestProperties{"test_case": {Properties: attributes}}}
+		}
+		durations := map[string]api.TestSuiteDurationInfo{}
+		for _, file := range files {
+			durations[filepath.Base(file)] = api.TestSuiteDurationInfo{SourceFile: file}
+		}
+		return &MockTestOptimizationClient{
+			Settings:   testOptimizationSettings(tiaEnabled, tiaEnabled, true),
+			Skippables: api.Skippables{Suites: suites},
+			Durations:  map[string]map[string]api.TestSuiteDurationInfo{"tests": durations},
+			TestManagementTests: &api.TestManagementTestsResponseDataModules{Modules: map[string]api.TestManagementTestsResponseDataSuites{
+				"tests": {Suites: map[string]api.TestManagementTestsResponseDataTests{
+					"test_fix.py":      property(api.TestManagementTestsResponseDataTestPropertiesAttributes{AttemptToFix: true}),
+					"test_disabled.py": property(api.TestManagementTestsResponseDataTestPropertiesAttributes{Disabled: true}),
+				}},
+			}},
+		}
+	}
+	for _, scenario := range []struct {
+		name       string
+		tiaEnabled bool
+		controls   map[string]string
+		runnable   []string
+	}{
+		{"TIA enabled", true, nil, []string{"tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py"}},
+		{"TIA disabled by settings", false, nil, []string{"tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py", "tests/test_old.py"}},
+		{"TIA disabled by a control", true, map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}, []string{"tests/test_fix.py", "tests/test_marked.py", "tests/test_new.py", "tests/test_old.py"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.Mkdir("tests", 0755))
+			for _, file := range files {
+				require.NoError(t, os.WriteFile(file, []byte("raise AssertionError('must not import')\n"), 0644))
+			}
+			for key, value := range scenario.controls {
+				t.Setenv(key, value)
+			}
+			environment.ResetCITags()
+			t.Cleanup(environment.ResetCITags)
+			setPlannerForceFullTestDiscovery(t, true)
+			fw := &MockFramework{FrameworkName: "pytest", Tests: suiteTestRecords(files...), UnskippableFiles: map[string]bool{"tests/test_marked.py": true}}
+			mockPlatform := &MockPlatform{PlatformName: "python", Tags: map[string]string{"platform": "python"}, Framework: fw, TestLevel: settings.TestSkippingLevelSuite}
+			plan := NewWithDependencies(mockPlatform, fw, newClient(scenario.tiaEnabled), newDefaultMockCIProviderDetector())
+			require.NoError(t, plan.PreparePlanningData(t.Context()))
+			planned := slices.Sorted(maps.Keys(plan.testFileWeights))
+
+			selected, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), WithUnskippableFiles(fw, []string{"tests/test_marked.py"}), scenario.controls, newClient(scenario.tiaEnabled))
+			require.NoError(t, err)
+
+			require.Equal(t, scenario.runnable, planned, "plan")
+			require.Equal(t, planned, selected.RunnableFiles, "select")
+		})
+	}
 }

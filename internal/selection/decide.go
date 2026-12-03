@@ -54,7 +54,7 @@ func selectCatalogCommands(ctx context.Context, catalog PythonCICommandCatalog, 
 			decision.Reason = commandPlanningGap(job, command, catalog.RepositoryURL, plannerEnv)
 			if decision.Reason == "" {
 				fw := planner.WithUnskippableFiles(framework.NewPytest(nil), command.UnskippableFiles)
-				selected, err := planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, plannerEnv, telemetryClient)
+				selected, err := planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, commandControls(job, plannerEnv), telemetryClient)
 				switch {
 				case ctx.Err() != nil:
 					return catalogSelection{}, ctx.Err()
@@ -95,11 +95,6 @@ func commandPlanningGap(job PythonCIJob, command PythonCICommand, repositoryURL 
 	}
 	if command.Cwd != "." || len(command.DiscoveredTests) == 0 {
 		return "no supported suite inventory"
-	}
-	controls := maps.Clone(plannerEnv)
-	maps.Copy(controls, job.Variables)
-	if reason := suitePlanningPolicy(controls); reason != "" {
-		return reason
 	}
 	if command.TestLevel != "" {
 		if command.TestLevel != "suite" {
@@ -155,6 +150,10 @@ func planningIdentityValue(key, value, repositoryURL string) string {
 	return value
 }
 
-func suitePlanningPolicy(variables map[string]string) string {
-	return planner.SkippingControlReason(variables)
+// commandControls are the skipping controls the command's workers run with: the job's declarations over the
+// planner's values. Selection applies them as planning does, so disabled tests can still skip.
+func commandControls(job PythonCIJob, plannerEnv map[string]string) map[string]string {
+	controls := maps.Clone(plannerEnv)
+	maps.Copy(controls, job.Variables)
+	return controls
 }

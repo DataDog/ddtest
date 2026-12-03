@@ -40,8 +40,6 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 	variables := python.CommandVariables(service)
 	if !framework.IsPytestCommand(argv) {
 		command.Unresolved = "command planning requires a pytest invocation"
-	} else if reason := suitePlanningPolicy(variables); reason != "" {
-		command.Unresolved = reason
 	} else {
 		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		if collectErr != nil {
