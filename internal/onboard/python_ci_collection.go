@@ -13,7 +13,7 @@ import (
 
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
-	"github.com/DataDog/ddtest/internal/testoptimization/api"
+	"github.com/DataDog/ddtest/internal/runmetadata"
 )
 
 //go:embed scripts/python_runner_collection.py
@@ -118,7 +118,7 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 	if inherited, ok := variables["_CI_DD_TAGS"]; ok {
 		custom = inherited
 	}
-	for key, value := range api.CustomConfigurationsFromTags(custom) {
+	for key, value := range runmetadata.CustomConfigurations(custom) {
 		command.Configurations["test.configuration."+key] = value
 	}
 	files := map[string]bool{}
