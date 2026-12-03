@@ -208,6 +208,13 @@ func pythonInterpreter(command string, args []string) (string, []string) {
 		}
 		return command, append(prefix, "python")
 	}
+	if strings.HasPrefix(base, "pytest") && filepath.Dir(command) != "." {
+		interpreter := filepath.Join(filepath.Dir(command), "python")
+		if strings.HasSuffix(base, ".exe") {
+			interpreter += ".exe"
+		}
+		return interpreter, nil
+	}
 	if _, err := exec.LookPath("python"); err == nil {
 		return "python", nil
 	}

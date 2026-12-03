@@ -2,6 +2,8 @@ package platform
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -126,10 +128,8 @@ func PythonProbeCommand(command string, args []string) (string, []string, error)
 		return command, nil, nil
 	}
 	if base == "pytest" {
-		if path, err := exec.LookPath(command); err == nil {
-			command = path
-		}
-		return filepath.Join(filepath.Dir(command), "python"+filepath.Ext(command)), nil, nil
+		interpreter, err := pytestEntryPointPython(command)
+		return interpreter, nil, err
 	}
 	if (base == "uv" || base == "poetry") && len(args) >= 2 && args[0] == "run" {
 		prefix := []string{"run"}
@@ -140,9 +140,10 @@ func PythonProbeCommand(command string, args []string) (string, []string, error)
 				continue
 			}
 			if IsPythonExecutable(arg) || strings.TrimSuffix(filepath.Base(arg), ".exe") == "pytest" {
-				interpreter, interpreterArgs, err := PythonProbeCommand(arg, args[i+1:])
-				if strings.TrimSuffix(arg, ".exe") == "pytest" {
-					interpreter = "python" + filepath.Ext(arg)
+				// Inside the launcher's environment, its pytest runs that environment's python.
+				interpreter, interpreterArgs, err := "python"+filepath.Ext(arg), []string(nil), error(nil)
+				if strings.TrimSuffix(filepath.Base(arg), ".exe") != "pytest" {
+					interpreter, interpreterArgs, err = PythonProbeCommand(arg, args[i+1:])
 				}
 				if base == "uv" && !slices.Contains(prefix, "--no-sync") {
 					prefix = append([]string{"run", "--no-sync"}, prefix[1:]...)
@@ -168,4 +169,63 @@ func PythonProbeCommand(command string, args []string) (string, []string, error)
 		}
 	}
 	return "", nil, fmt.Errorf("cannot identify a Python interpreter in %q", command)
+}
+
+// pytestEntryPointPython returns the Python a pytest entry point runs. On Windows the launcher is an executable next
+// to its environment's python.exe. Elsewhere the script names its interpreter on its #! line, which can differ from
+// the Python next to it, for example when the entry point links to another environment's pytest.
+func pytestEntryPointPython(command string) (string, error) {
+	path := command
+	if resolved, err := exec.LookPath(command); err == nil {
+		path = resolved
+	}
+	if strings.EqualFold(filepath.Ext(path), ".exe") {
+		return filepath.Join(filepath.Dir(path), "python"+filepath.Ext(path)), nil
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("cannot read pytest entry point %q: %w", command, err)
+	}
+	interpreter, ok := scriptInterpreter(target)
+	if !ok || !IsPythonExecutable(interpreter) {
+		return "", fmt.Errorf("cannot identify the Python that pytest entry point %q runs", command)
+	}
+	return interpreter, nil
+}
+
+// scriptInterpreter reads the interpreter a script names on its #! line. It follows `/usr/bin/env python3` and the
+// `/bin/sh` wrapper pip writes when the interpreter path is too long for a #! line.
+func scriptInterpreter(path string) (string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = file.Close() }()
+	header := make([]byte, 4096)
+	n, _ := io.ReadFull(file, header)
+	lines := strings.SplitN(string(header[:n]), "\n", 4)
+	shebang, ok := strings.CutPrefix(strings.TrimSpace(lines[0]), "#!")
+	if !ok {
+		return "", false
+	}
+	fields := strings.Fields(shebang)
+	if len(fields) == 0 {
+		return "", false
+	}
+	if filepath.Base(fields[0]) == "env" {
+		for _, field := range fields[1:] {
+			if !strings.HasPrefix(field, "-") {
+				return field, true
+			}
+		}
+		return "", false
+	}
+	if filepath.Base(fields[0]) == "sh" && len(lines) > 1 {
+		if quoted, found := strings.CutPrefix(strings.TrimSpace(lines[1]), `'''exec' "`); found {
+			interpreter, _, closed := strings.Cut(quoted, "\"")
+			return interpreter, closed
+		}
+		return "", false
+	}
+	return fields[0], true
 }

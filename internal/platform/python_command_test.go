@@ -97,12 +97,26 @@ func TestPythonCommandConfigurationsProbesTheCommandsPython(t *testing.T) {
 	settings.Init()
 	t.Cleanup(func() { viper.Reset(); settings.Init() })
 	t.Chdir(t.TempDir())
+	writeScript := func(path, contents string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0755))
+	}
+	writeScript(".venv/bin/pytest", "#!/work/.venv/bin/python3.12\nimport pytest\n")
+	// A shared bin directory can link to another environment's pytest, which runs that environment's Python.
+	writeScript("other/bin/pytest", "#!/opt/other/bin/python3.13\nimport pytest\n")
+	require.NoError(t, os.MkdirAll("shared/bin", 0755))
+	require.NoError(t, os.Symlink(filepath.Join("..", "..", "other", "bin", "pytest"), "shared/bin/pytest"))
+	writeScript("env/bin/pytest", "#!/usr/bin/env python3\nimport pytest\n")
+	writeScript("long/bin/pytest", "#!/bin/sh\n'''exec' \"/very/long/path/bin/python3.12\" \"$0\" \"$@\"\n' '''\nimport pytest\n")
 	for _, scenario := range []struct {
 		argv        []string
 		interpreter string
 		prefix      []string
 	}{
-		{[]string{".venv/bin/pytest", "tests"}, filepath.Join(".venv/bin", "python"), nil},
+		{[]string{".venv/bin/pytest", "tests"}, "/work/.venv/bin/python3.12", nil},
+		{[]string{"shared/bin/pytest"}, "/opt/other/bin/python3.13", nil},
+		{[]string{"env/bin/pytest"}, "python3", nil},
+		{[]string{"long/bin/pytest"}, "/very/long/path/bin/python3.12", nil},
 		{[]string{"uv", "run", "pytest", "tests"}, "uv", []string{"run", "--no-sync", "python"}},
 		{[]string{"uv", "run", "--python", "3.13", "pytest"}, "uv", []string{"run", "--no-sync", "--python", "3.13", "python"}},
 		{[]string{"poetry", "run", "pytest"}, "poetry", []string{"run", "python"}},
@@ -120,6 +134,11 @@ func TestPythonCommandConfigurationsProbesTheCommandsPython(t *testing.T) {
 		tags, err := python.CommandConfigurations(t.Context(), scenario.argv)
 		require.NoError(t, err, scenario.argv)
 		require.Equal(t, "3.12.9", tags["runtime.version"])
+	}
+	writeScript("unknown/bin/pytest", "#!/bin/sh\nexec something-else \"$@\"\n")
+	for _, argv := range [][]string{{"missing/bin/pytest"}, {"unknown/bin/pytest"}} {
+		_, err := NewPython().CommandConfigurations(t.Context(), argv)
+		require.ErrorContains(t, err, "--runtime-tags", argv)
 	}
 }
 
