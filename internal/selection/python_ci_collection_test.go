@@ -1,4 +1,4 @@
-package onboard
+package selection
 
 import (
 	"bytes"
@@ -174,4 +174,10 @@ assert invocation_environment(Runner(),"feature",Run(),{})["DD_ENV"]=="host-env"
 `
 	output, err := exec.Command(python, "-c", source).CombinedOutput()
 	require.NoError(t, err, string(output))
+}
+
+func writeFile(t *testing.T, root, path, contents string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, path)), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, path), []byte(contents), 0o644))
 }

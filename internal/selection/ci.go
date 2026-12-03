@@ -11,7 +11,6 @@ import (
 	"maps"
 
 	"github.com/DataDog/ddtest/internal/framework"
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
 )
@@ -33,7 +32,7 @@ func discoverCI(ctx context.Context, provider, file string) (PythonCICommandCata
 	if err != nil {
 		return PythonCICommandCatalog{}, err
 	}
-	catalog, err := onboard.DiscoverPythonGitLabCatalog(ctx, checkout.SourceRoot, file)
+	catalog, err := DiscoverPythonGitLabCatalog(ctx, checkout.SourceRoot, file)
 	catalog.RepositoryURL, catalog.SHA = checkout.RepositoryURL, checkout.CommitSha
 	for i := range catalog.Jobs {
 		for j := range catalog.Jobs[i].Commands {
@@ -75,7 +74,7 @@ func collectCICommands(ctx context.Context, catalog *PythonCICommandCatalog, pla
 				command.Unresolved = "command planning supports suite level only"
 				continue
 			}
-			if err := onboard.CollectPythonCICommand(ctx, checkout.SourceRoot, *job, command); err != nil {
+			if err := CollectPythonCICommand(ctx, checkout.SourceRoot, *job, command); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}

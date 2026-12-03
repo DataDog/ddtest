@@ -16,8 +16,20 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+// GitLabCommandJob is one concrete job of an expanded GitLab pipeline, with the commands it declares.
+type GitLabCommandJob struct {
+	Name         string            `json:"name"`
+	Stage        string            `json:"stage,omitempty"`
+	Image        string            `json:"image,omitempty"`
+	Variables    map[string]string `json:"variables,omitempty"`
+	BeforeScript []string          `json:"before_script,omitempty"`
+	Script       []string          `json:"script,omitempty"`
+	AfterScript  []string          `json:"after_script,omitempty"`
+	Unresolved   []string          `json:"unresolved,omitempty"`
+}
+
 // ReadGitLabCommandJobs reads an expanded pipeline without executing its scripts.
-func ReadGitLabCommandJobs(root, file string) ([]CICommandJob, []string, error) {
+func ReadGitLabCommandJobs(root, file string) ([]GitLabCommandJob, []string, error) {
 	if !filepath.IsLocal(file) {
 		return nil, nil, fmt.Errorf("CI configuration must be inside the repository")
 	}
@@ -27,7 +39,7 @@ func ReadGitLabCommandJobs(root, file string) ([]CICommandJob, []string, error) 
 		return nil, nil, err
 	}
 	globals := gitLabVariables(config.definitions["variables"])
-	jobs := []CICommandJob{}
+	jobs := []GitLabCommandJob{}
 	for _, job := range config.jobs() {
 		vars := gitLabInheritedVariables(globals, job.fields)
 		if vars == nil {
@@ -38,7 +50,7 @@ func ReadGitLabCommandJobs(root, file string) ([]CICommandJob, []string, error) 
 		if image == "" {
 			image = gitLabScalar(gitLabMembers(job.fields["image"])["name"])
 		}
-		entry := CICommandJob{Name: job.name, Stage: gitLabScalar(job.fields["stage"]), Image: gitLabExpand(image, vars),
+		entry := GitLabCommandJob{Name: job.name, Stage: gitLabScalar(job.fields["stage"]), Image: gitLabExpand(image, vars),
 			Variables: vars, BeforeScript: gitLabStrings(job.fields["before_script"]),
 			Script: gitLabStrings(job.fields["script"]), AfterScript: gitLabStrings(job.fields["after_script"])}
 		if job.problem != "" {
@@ -108,4 +120,29 @@ func GitLabRunnerArguments(scripts []string) ([]string, error) {
 		return nil, fmt.Errorf("expected one scripts/run-tests invocation, found %d", len(matches))
 	}
 	return matches[0], nil
+}
+
+// LiteralCommand parses one shell command whose words need no expansion, and refuses anything else.
+func LiteralCommand(command string) ([]string, error) {
+	parsed, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, fmt.Errorf("parse runner command: %w", err)
+	}
+	if len(parsed.Stmts) != 1 {
+		return nil, fmt.Errorf("runner discovery requires one literal command")
+	}
+	statement := parsed.Stmts[0]
+	call, ok := statement.Cmd.(*syntax.CallExpr)
+	if !ok || statement.Background || statement.Negated || statement.Coprocess || statement.Disown || len(statement.Redirs) > 0 || len(call.Assigns) > 0 {
+		return nil, fmt.Errorf("runner discovery requires one literal command")
+	}
+	arguments := make([]string, 0, len(call.Args))
+	for _, word := range call.Args {
+		value, err := literalShellWord(word)
+		if err != nil {
+			return nil, fmt.Errorf("runner command requires shell expansion: %w", err)
+		}
+		arguments = append(arguments, value)
+	}
+	return arguments, nil
 }

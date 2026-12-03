@@ -3,13 +3,14 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026 Datadog, Inc.
 
-package onboard
+package selection
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/DataDog/ddtest/internal/git"
+	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"maps"
 	"os"
@@ -17,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/kballard/go-shellquote"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 type ciEnvironment struct {
@@ -41,7 +41,7 @@ type ciInvocation struct {
 
 // DiscoverPythonGitLabCatalog discovers jobs and asks the repository runner for its invocations.
 func DiscoverPythonGitLabCatalog(ctx context.Context, root, file string) (PythonCICommandCatalog, error) {
-	jobs, _, err := ReadGitLabCommandJobs(root, file)
+	jobs, _, err := readGitLabCommandJobs(root, file)
 	if err != nil {
 		return PythonCICommandCatalog{}, err
 	}
@@ -72,7 +72,7 @@ func DiscoverPythonGitLabCatalog(ctx context.Context, root, file string) (Python
 
 func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []byte) (PythonCICommandCatalog, error) {
 	result := PythonCICommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, CIProvider: "gitlab", Source: file, TestLevel: "suite", Jobs: []PythonCIJob{}}
-	jobs, gaps, err := ReadGitLabCommandJobs(root, file)
+	jobs, gaps, err := readGitLabCommandJobs(root, file)
 	if err != nil {
 		return result, err
 	}
@@ -120,7 +120,7 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 			result.Jobs = append(result.Jobs, described)
 			continue
 		}
-		forwarded, forwardErr := GitLabRunnerArguments(job.Script)
+		forwarded, forwardErr := onboard.GitLabRunnerArguments(job.Script)
 		seen := map[string]bool{}
 		for _, key := range hashKeys {
 			for _, hash := range strings.Fields(job.Variables[key]) {
@@ -175,7 +175,7 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 								}
 							}
 						}
-						argv, err := literalRunnerCommand(strings.ReplaceAll(invocation.Command, "{cmdargs}", shellquote.Join(forwarded...)))
+						argv, err := onboard.LiteralCommand(strings.ReplaceAll(invocation.Command, "{cmdargs}", shellquote.Join(forwarded...)))
 						entry.Argv = argv
 						entry.DiscoveryArgv = slices.Clone(invocation.DiscoveryArgv)
 						entry.RunnerSuite, entry.RunnerInvocation = invocation.RunnerSuite, invocation.RunnerInvocation
@@ -217,26 +217,12 @@ func catalogExecutionVariables(variables map[string]string) map[string]string {
 	return result
 }
 
-func literalRunnerCommand(command string) ([]string, error) {
-	parsed, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil {
-		return nil, fmt.Errorf("parse runner command: %w", err)
+// readGitLabCommandJobs reads the expanded pipeline's jobs as catalog jobs.
+func readGitLabCommandJobs(root, file string) ([]CICommandJob, []string, error) {
+	jobs, gaps, err := onboard.ReadGitLabCommandJobs(root, file)
+	catalogJobs := make([]CICommandJob, 0, len(jobs))
+	for _, job := range jobs {
+		catalogJobs = append(catalogJobs, CICommandJob(job))
 	}
-	if len(parsed.Stmts) != 1 {
-		return nil, fmt.Errorf("runner discovery requires one literal command")
-	}
-	statement := parsed.Stmts[0]
-	call, ok := statement.Cmd.(*syntax.CallExpr)
-	if !ok || statement.Background || statement.Negated || statement.Coprocess || statement.Disown || len(statement.Redirs) > 0 || len(call.Assigns) > 0 {
-		return nil, fmt.Errorf("runner discovery requires one literal command")
-	}
-	arguments := make([]string, 0, len(call.Args))
-	for _, word := range call.Args {
-		value, err := literalShellWord(word)
-		if err != nil {
-			return nil, fmt.Errorf("runner command requires shell expansion: %w", err)
-		}
-		arguments = append(arguments, value)
-	}
-	return arguments, nil
+	return catalogJobs, gaps, err
 }

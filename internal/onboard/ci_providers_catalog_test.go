@@ -78,3 +78,13 @@ func TestReadGitLabCommandJobsRespectsVariableInheritance(t *testing.T) {
 	require.Empty(t, jobs[0].Variables)
 	require.Equal(t, map[string]string{"KEEP": "value", "LOCAL": "local"}, jobs[1].Variables)
 }
+
+func TestLiteralCommandRejectsExecutableShellSyntax(t *testing.T) {
+	for _, source := range []string{"pytest tests;touch body", "pytest tests\ntouch body", "pytest $(touch body)", "pytest tests && touch body", "pytest $TEST_ROOT"} {
+		_, err := LiteralCommand(source)
+		require.Error(t, err, source)
+	}
+	argv, err := LiteralCommand("pytest -k 'quoted;value' 'tests/literal$(value).py'")
+	require.NoError(t, err)
+	require.Equal(t, []string{"pytest", "-k", "quoted;value", "tests/literal$(value).py"}, argv)
+}

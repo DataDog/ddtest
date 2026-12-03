@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026 Datadog, Inc.
 
-package onboard
+package selection
 
 import (
 	"encoding/json"
@@ -154,14 +154,4 @@ func TestCatalogExecutionVariablesRetainsSanitizedGitIdentity(t *testing.T) {
 	require.Equal(t, "selected-branch", variables["DD_GIT_BRANCH"])
 	require.NotContains(t, variables, "DD_API_KEY")
 	require.NotContains(t, variables, "UNRELATED_TOKEN")
-}
-
-func TestRunnerCommandRejectsExecutableShellSyntax(t *testing.T) {
-	for _, source := range []string{"pytest tests;touch body", "pytest tests\ntouch body", "pytest $(touch body)", "pytest tests && touch body", "pytest $TEST_ROOT"} {
-		_, err := literalRunnerCommand(source)
-		require.Error(t, err, source)
-	}
-	argv, err := literalRunnerCommand("pytest -k 'quoted;value' 'tests/literal$(value).py'")
-	require.NoError(t, err)
-	require.Equal(t, []string{"pytest", "-k", "quoted;value", "tests/literal$(value).py"}, argv)
 }
