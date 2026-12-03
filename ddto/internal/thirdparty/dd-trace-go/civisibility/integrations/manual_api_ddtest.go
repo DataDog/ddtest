@@ -215,6 +215,11 @@ func (t *tslvTest) closeLocked(status TestResultStatus, options ...TestCloseOpti
 		setCIVisibilitySpanTag(t.span, constants.TestSkipReason, defaults.skipReason)
 	}
 
+	// Report to the suite now: a delayed test finishes its span only when the
+	// session closes, after its suite.
+	outcome, final := t.closingStatus(defaults.finishTags)
+	t.suite.outcomes.observe(t.name, outcome, final)
+
 	if globalEventFinishHook != nil {
 		// delayed close
 		for key, value := range defaults.finishTags {
@@ -229,6 +234,22 @@ func (t *tslvTest) closeLocked(status TestResultStatus, options ...TestCloseOpti
 		return
 	}
 	t.internalClose(defaults.finishTags, tracer.FinishTime(defaults.finishTime))
+}
+
+// closingStatus is the status that a closing test reports to its suite: its
+// final status, which a crash sets only as the span finishes, or else its own.
+func (t *tslvTest) closingStatus(finishTags map[string]any) (status any, final bool) {
+	if status, ok := finishTags[constants.TestFinalStatus]; ok {
+		return status, true
+	}
+	if status, ok := t.GetTag(constants.TestFinalStatus); ok {
+		return status, true
+	}
+	if status, ok := finishTags[constants.TestStatus]; ok {
+		return status, false
+	}
+	status, _ = t.GetTag(constants.TestStatus)
+	return status, false
 }
 
 // internalClose is a helper function to close the test and report the telemetry event.

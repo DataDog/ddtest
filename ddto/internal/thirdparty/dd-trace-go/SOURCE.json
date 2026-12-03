@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "9c56adba9cdb8e32d2f7769b591d6dcb95fd3d22d5cc8642e9260357d4ce0bae",
+      "sha256": "c8151857f7946008d41f81953f47048cae4bb90347c0351811b8950911cf1cc2",
       "role": "local"
     },
     {
@@ -974,6 +974,11 @@
       "role": "local"
     },
     {
+      "path": "civisibility/integrations/manual_api_status_test.go",
+      "sha256": "419a65427e43cbb678f223b5c339970c9557168d4ad8e4917b6ccf44c633ab3a",
+      "role": "local"
+    },
+    {
       "path": "civisibility/integrations/manual_api_common.go",
       "sha256": "ec9b452bfabb937a37dcf8fd88aaceaeb0363e16e2ce0c92c4021f68e30d0901",
       "role": "adapted",
@@ -982,14 +987,14 @@
     },
     {
       "path": "civisibility/integrations/manual_api_ddtest.go",
-      "sha256": "3dca403bd586c383365eddb16a51cb4e1f16a5e1363c90d2ded52417dfa7617d",
+      "sha256": "b2d0167001acbc6671ce8618d20c0e9469a35d91be5aac763e0eb8f71294c125",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtest.go",
       "source_sha256": "7380f18e54348da3d6c9515d1f6e31f8c9fb33e8423cd90791c305cf3d51afc2"
     },
     {
       "path": "civisibility/integrations/manual_api_ddtestmodule.go",
-      "sha256": "3fe95cb5e99d84c47694e0cf37ebdae5ceafcb3ba071d2cfbc98699dde277d1d",
+      "sha256": "3dca8588e73c6c3308e086e598faa80ca7e190a141920ebd5e742836368447f7",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtestmodule.go",
       "source_sha256": "4493fd0a5522ee1c1230f2661d5f11d5688a123ba6a8d7a4129fca30977075c8"
@@ -1003,7 +1008,7 @@
     },
     {
       "path": "civisibility/integrations/manual_api_ddtestsuite.go",
-      "sha256": "16f234c25cbec1d75db72536a5df7c3063db25dfe85c6c7ea74844c589da0304",
+      "sha256": "c1a67bc9b9b9e3178458cc2ff5c3c079764dbd6a92ccdf5010404d9539899bdf",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtestsuite.go",
       "source_sha256": "e9d5e02d4d3e13c7b865bd041e9581af760f0ee5da993f324a0a728bf8aae7e6"

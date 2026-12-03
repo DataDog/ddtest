@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	tracer "github.com/DataDog/ddtest/ddto/internal/minitracer"
@@ -35,6 +37,84 @@ type tslvTestSuite struct {
 	// service is the service of a suite that ddto recreates for a crashed
 	// test process, which its tests take too; otherwise the tracer's.
 	service string
+	// outcomes records its tests' statuses as they close.
+	outcomes suiteOutcomes
+}
+
+// The CI spec gives every level a test.status: when the framework reports
+// none, a level fails if any of its children failed, and otherwise passes if
+// any passed or else skips. dd-trace-go leaves suites and modules without one,
+// so they derive it from their tests and suites as they close.
+
+// suiteOutcomes keeps the latest status of each of a suite's tests. A test's
+// final status replaces the statuses of its earlier executions, which a
+// retried test closes without one; a test that only has its own status, such
+// as a benchmark, counts with it.
+type suiteOutcomes struct {
+	mu     sync.Mutex
+	byTest map[string]testOutcome
+}
+
+type testOutcome struct {
+	status any
+	final  bool
+}
+
+func (o *suiteOutcomes) observe(test string, status any, final bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if previous, ok := o.byTest[test]; ok && previous.final && !final {
+		return
+	}
+	if o.byTest == nil {
+		o.byTest = make(map[string]testOutcome)
+	}
+	o.byTest[test] = testOutcome{status: status, final: final}
+}
+
+func (o *suiteOutcomes) status() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var passed, failed bool
+	for _, outcome := range o.byTest {
+		passed = passed || outcome.status == constants.TestStatusPass
+		failed = failed || outcome.status == constants.TestStatusFail
+	}
+	return derivedStatus(passed, failed)
+}
+
+// moduleOutcomes records whether any of a module's suites passed or failed.
+type moduleOutcomes struct{ passed, failed atomic.Bool }
+
+func (o *moduleOutcomes) observe(status any) {
+	switch status {
+	case constants.TestStatusPass:
+		o.passed.Store(true)
+	case constants.TestStatusFail:
+		o.failed.Store(true)
+	}
+}
+
+func (o *moduleOutcomes) status() string { return derivedStatus(o.passed.Load(), o.failed.Load()) }
+
+func derivedStatus(passed, failed bool) string {
+	switch {
+	case failed:
+		return constants.TestStatusFail
+	case passed:
+		return constants.TestStatusPass
+	}
+	return constants.TestStatusSkip
+}
+
+// sealStatus gives c the derived status unless it already has one, and returns
+// the status that c closes with.
+func sealStatus(c *ciVisibilityCommon, derived string) any {
+	if status, ok := c.GetTag(constants.TestStatus); ok {
+		return status
+	}
+	setCIVisibilitySpanTag(c.span, constants.TestStatus, derived)
+	return derived
 }
 
 // createTestSuite initializes a new test suite within a given module.
@@ -126,6 +206,7 @@ func (t *tslvTestSuite) Close(options ...TestSuiteCloseOption) {
 		defaults.finishTime = time.Now()
 	}
 
+	t.module.outcomes.observe(sealStatus(&t.ciVisibilityCommon, t.outcomes.status()))
 	t.span.Finish(tracer.FinishTime(defaults.finishTime))
 	t.closed = true
 	if t.module.session != nil {

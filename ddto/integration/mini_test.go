@@ -112,6 +112,10 @@ func miniPairBuilds(dir, driver string, tempDir func() string, flags ...string) 
 }
 func assertMiniEquivalent(t *testing.T, want, got execution) {
 	t.Helper()
+	if want.wireEvents != nil {
+		// The SDK sends suites and modules without the status Mini derives.
+		want.events = normalizedEvents(withSpecHierarchyStatus(want.wireEvents))
+	}
 	if got.code != want.code || !reflect.DeepEqual(canonicalMiniEvents(got.events), canonicalMiniEvents(want.events)) {
 		t.Fatalf("mini/SDK mismatch\nSDK exit=%d events=%v\nMINI exit=%d events=%v\nSDK stderr=%s\nMINI stderr=%s", want.code, want.events, got.code, got.events, want.stderr, got.stderr)
 	}

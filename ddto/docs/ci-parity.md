@@ -187,6 +187,14 @@ client suite and source location. `TestMiniCoverageIncludesCleanup` and
 the differential comparator does not hide either difference. They run with the
 complete suite on every CI platform.
 
+Mini also gives suites and modules the `test.status` that the CI spec requires
+and the SDK leaves out: fail if a child failed, otherwise pass if one passed,
+otherwise skip, with each test counted by its final status. The comparisons
+derive that status from the SDK's own tests for its suite and module events
+(`withSpecHierarchyStatus`, applied to the SDK side only), so a Mini status that
+is missing or wrong still fails them; `TestSuitesAndModulesDeriveTheirStatus`
+and the other tests in `manual_api_status_test.go` assert Mini's directly.
+
 The SDK filters `test.command` with greedy patterns such as
 `(?si)-test.v=(.*)\s`, which also remove every argument after the first
 volatile flag. `go test` passes `-test.testlogfile` first for a cacheable run,

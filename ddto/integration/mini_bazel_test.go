@@ -85,7 +85,7 @@ func TestMiniBazelOfflineAndPayloadFiles(t *testing.T) {
 	}
 	// JSON numeric IDs are compared through CI semantic attributes; native wire
 	// hierarchy integrity has a separate MessagePack contract test.
-	if a, b := ciWireEvents(captures[0].events), ciWireEvents(captures[1].events); !reflect.DeepEqual(a, b) {
+	if a, b := ciWireEvents(withSpecHierarchyStatus(captures[0].events)), ciWireEvents(captures[1].events); !reflect.DeepEqual(a, b) {
 		t.Fatalf("Bazel CI events SDK %v MINI %v", a, b)
 	}
 	if a, b := ciWireMetadata(t, captures[0]), ciWireMetadata(t, captures[1]); a != b {

@@ -3196,3 +3196,31 @@ Both provider fixture sets retain existing cases and add merge evidence, invalid
 merge revisions, and mixed-case SHA cases. `TestCIMergeCommitEvidence` rejects
 missing or invalid AppVeyor evidence and equal revisions.
 `TestAzurePullRequestHeadSHA` covers a mixed-case head and a missing source revision.
+
+## Suite and module status
+
+The CI spec gives every level a `test.status`: when the framework reports none
+for a level, it fails if any of its children failed, and otherwise passes if
+any passed or else skips. The SDK sends suites and modules without one, so
+Datadog shows them without a status. `manual_api_ddtestsuite.go` derives it as
+they close, unless a status was set on them, and `manual_api_ddtestmodule.go`
+derives the module's from its suites'.
+
+A suite keeps the latest status of each of its tests by name. A test's
+`test.final_status` replaces the statuses of its earlier executions, which a
+retried test closes without one, so a flaky test whose retries pass, or a
+quarantined failure whose final status is skip, does not fail its suite. A
+test that only has its own status, such as a benchmark, counts with it. A test
+reports when `closeLocked` closes it, not when its span finishes: a delayed
+test's span finishes only when the session closes, after its suite, and a
+crash's final status arrives in the tags that the span sets as it finishes, so
+`closingStatus` reads those first. The suite's record holds one entry per test
+name until it closes; a module holds two flags.
+
+This is a deliberate difference from the frozen SDK. The differential
+comparisons derive the same status from the SDK's own tests for the expected
+suite and module events, so they check Mini's instead of hiding it. Checks:
+`TestSuitesAndModulesDeriveTheirStatus`, `TestModulesDeriveTheirStatusFromTheirSuites`
+and `TestLateFinishingTestsCountForTheirSuite`, which fail without the
+derivation. Its benchmark case and `TestLateFinishingTestsCountForTheirSuite`
+also fail when only final statuses count as a test's span finishes.
