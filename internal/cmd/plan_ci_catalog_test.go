@@ -110,7 +110,7 @@ support:
 	require.NoError(t, err)
 	require.NoError(t, os.Symlink(gitBinary, filepath.Join(guard, "git")))
 	t.Setenv("PATH", guard)
-	command := catalogTestCommand()
+	command := selectTestCommand()
 	var output bytes.Buffer
 	command.SetOut(&output)
 	command.SetArgs([]string{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--output", "selection.json"})
@@ -144,7 +144,7 @@ support:
 	config, err := os.ReadFile("generated.yml")
 	require.NoError(t, err)
 	planTestFile(t, "generated.yml", strings.ReplaceAll(string(config), "py312 py313 missing mismatch", "py312"))
-	command = catalogTestCommand()
+	command = selectTestCommand()
 	output.Reset()
 	command.SetOut(&output)
 	command.SetArgs([]string{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--output", "selection.json"})
@@ -163,7 +163,7 @@ func TestPlanCatalogRejectsIncompleteOrMixedArguments(t *testing.T) {
 
 		{"--ci-provider", "gitlab", "--ci-config", "generated.yml", "--command-environments", "env.json", "--output", "selection.json", "tests"},
 	} {
-		command := catalogTestCommand()
+		command := selectTestCommand()
 		command.SetArgs(args)
 		require.Error(t, command.Execute())
 	}

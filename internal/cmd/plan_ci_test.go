@@ -28,7 +28,7 @@ func TestDiscoverGitLabCommandsWithoutWorkerRuntime(t *testing.T) {
 	planTestFile(t, "envs.json", "{\"suites\":[{\"name\":\"feature\",\"venvs\":[{\"hash\":\"fixed\",\"python_version\":\"3.12\",\"command\":\"pytest {cmdargs} tests\"}]}]}")
 	planTestFile(t, ".testoptimization/runner/parallel-runners.txt", "saved plan")
 	writeListingRunner(t, "envs.json")
-	command := catalogTestCommand()
+	command := selectTestCommand()
 	command.SetContext(t.Context())
 	var output bytes.Buffer
 	command.SetOut(&output)
@@ -57,7 +57,7 @@ func TestPlanRejectsIncompleteOrMixedCIFlags(t *testing.T) {
 		{"--ci-provider", "gitlab", "--ci-config", "ci.yml", "--output", "selection.json", "tests"},
 		{"--commands", "old.json", "--output", "selection.json"},
 	} {
-		command := catalogTestCommand()
+		command := selectTestCommand()
 		command.SetArgs(args)
 		require.Error(t, command.Execute(), args)
 	}
