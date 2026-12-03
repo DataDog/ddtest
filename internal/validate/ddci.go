@@ -64,7 +64,16 @@ func PrepareChange(s Source, base, pushBranch string) (Change, error) {
 	c.Base = base
 	c.Head = s.Commit
 	if len(s.Patch) > 0 {
-		out, err := git(s.Root, nil, "commit-tree", s.Tree, "-p", s.Commit, "-m", "ddtest validate: uncommitted changes")
+		// The commit only carries the working tree to DDCI, so it can fall
+		// back to a fixed identity when git has none configured.
+		var env []string
+		if _, err := git(s.Root, nil, "var", "GIT_COMMITTER_IDENT"); err != nil {
+			env = append(env, "GIT_COMMITTER_NAME=ddtest validate", "GIT_COMMITTER_EMAIL=ddtest-validate@localhost")
+		}
+		if _, err := git(s.Root, nil, "var", "GIT_AUTHOR_IDENT"); err != nil {
+			env = append(env, "GIT_AUTHOR_NAME=ddtest validate", "GIT_AUTHOR_EMAIL=ddtest-validate@localhost")
+		}
+		out, err := git(s.Root, env, "commit-tree", s.Tree, "-p", s.Commit, "-m", "ddtest validate: uncommitted changes")
 		if err != nil {
 			return c, err
 		}
