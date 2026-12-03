@@ -2713,6 +2713,93 @@ func TestTestPlanner_PreparePlanningData_Success(t *testing.T) {
 	}
 }
 
+func TestTestPlanner_PreparePlanningData_AttemptToFixTakesPriorityOverTIA(t *testing.T) {
+	for _, scenario := range []struct {
+		name            string
+		managed         bool
+		wantSkippedFile bool
+	}{
+		{name: "attempt to fix data", managed: true, wantSkippedFile: true},
+		{name: "test management data unavailable", managed: false, wantSkippedFile: false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			environment.ResetCITags()
+			t.Cleanup(environment.ResetCITags)
+			mockFramework := &MockFramework{
+				FrameworkName: "rspec",
+				Tests: []testoptimization.Test{
+					{Module: "rspec", Suite: "Suite1", Name: "fixing", SuiteSourceFile: "spec/file1_spec.rb"},
+					{Module: "rspec", Suite: "Suite2", Name: "fixing", SuiteSourceFile: "spec/file2_spec.rb"},
+					{Module: "rspec", Suite: "Suite3", Name: "ordinary", SuiteSourceFile: "spec/file3_spec.rb"},
+				},
+			}
+			mockPlatform := &MockPlatform{PlatformName: "ruby", Tags: map[string]string{"platform": "ruby"}, Framework: mockFramework}
+			client := &MockTestOptimizationClient{
+				Settings: testOptimizationSettings(true, true, true),
+				Skippables: api.Skippables{
+					Tests: api.SkippableTests{
+						(&testoptimization.Test{Module: "rspec", Suite: "Suite1", Name: "fixing"}).DatadogTestId():   true,
+						(&testoptimization.Test{Module: "rspec", Suite: "Suite3", Name: "ordinary"}).DatadogTestId(): true,
+					},
+					Suites: api.SkippableSuites{{Module: "rspec", Suite: "Suite2"}: true},
+				},
+			}
+			if scenario.managed {
+				attemptToFix := api.TestManagementTestsResponseDataTestProperties{Properties: api.TestManagementTestsResponseDataTestPropertiesAttributes{AttemptToFix: true}}
+				client.TestManagementTests = &api.TestManagementTestsResponseDataModules{Modules: map[string]api.TestManagementTestsResponseDataSuites{
+					"rspec": {Suites: map[string]api.TestManagementTestsResponseDataTests{
+						"Suite1": {Tests: map[string]api.TestManagementTestsResponseDataTestProperties{"fixing": attemptToFix}},
+						"Suite2": {Tests: map[string]api.TestManagementTestsResponseDataTestProperties{"fixing": attemptToFix}},
+					}},
+				}}
+			}
+			planner := NewWithDependencies(mockPlatform, mockPlatform.Framework, client, newDefaultMockCIProviderDetector())
+			if err := planner.PreparePlanningData(context.Background()); err != nil {
+				t.Fatalf("PreparePlanningData() should not return error, got: %v", err)
+			}
+			for _, file := range []string{"spec/file1_spec.rb", "spec/file2_spec.rb"} {
+				if _, ok := planner.testFileWeights[file]; !ok {
+					t.Errorf("Expected attempt-to-fix file %s to be scheduled, got %v", file, planner.testFileWeights)
+				}
+			}
+			if _, ok := planner.testFileWeights["spec/file3_spec.rb"]; ok == scenario.wantSkippedFile {
+				t.Errorf("Expected spec/file3_spec.rb scheduled=%v, got %v", !scenario.wantSkippedFile, planner.testFileWeights)
+			}
+		})
+	}
+}
+
+func TestTestPlanner_PreparePlanningData_SkippingControlsDisableTIA(t *testing.T) {
+	for _, control := range []struct{ key, value string }{
+		{"DD_CIVISIBILITY_ITR_ENABLED", "false"},
+		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "true"},
+	} {
+		t.Run(control.key, func(t *testing.T) {
+			environment.ResetCITags()
+			t.Cleanup(environment.ResetCITags)
+			t.Setenv(control.key, control.value)
+			mockFramework := &MockFramework{
+				FrameworkName: "rspec",
+				Tests:         []testoptimization.Test{{Module: "rspec", Suite: "Suite1", Name: "test1", SuiteSourceFile: "spec/file1_spec.rb"}},
+			}
+			mockPlatform := &MockPlatform{PlatformName: "ruby", Tags: map[string]string{"platform": "ruby"}, Framework: mockFramework}
+			client := &MockTestOptimizationClient{
+				Settings: testOptimizationSettings(true, true, false),
+				Skippables: testSkippables(map[string]bool{
+					(&testoptimization.Test{Module: "rspec", Suite: "Suite1", Name: "test1"}).DatadogTestId(): true,
+				}),
+			}
+			planner := NewWithDependencies(mockPlatform, mockPlatform.Framework, client, newDefaultMockCIProviderDetector())
+			if err := planner.PreparePlanningData(context.Background()); err != nil {
+				t.Fatalf("PreparePlanningData() should not return error, got: %v", err)
+			}
+			if _, ok := planner.testFileWeights["spec/file1_spec.rb"]; !ok {
+				t.Errorf("Expected %s=%s to keep the skippable file scheduled, got %v", control.key, control.value, planner.testFileWeights)
+			}
+		})
+	}
+}
+
 func TestTestPlanner_PreparePlanningData_DisabledTestManagementTestsAreSkipped(t *testing.T) {
 	ctx := context.Background()
 	environment.ResetCITags()

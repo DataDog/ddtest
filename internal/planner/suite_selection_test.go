@@ -173,6 +173,6 @@ func TestSuiteSelectionUsesMarkersFoundAtCollection(t *testing.T) {
 
 func TestSuiteSelectionPolicyIgnoresTheProcessEnvironment(t *testing.T) {
 	t.Setenv("DD_CIVISIBILITY_ITR_ENABLED", "false")
-	require.Empty(t, SuiteSelectionPolicyReason(nil))
-	require.Contains(t, SuiteSelectionPolicyReason(map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
+	require.Empty(t, SkippingControlReason(nil))
+	require.Contains(t, SkippingControlReason(map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
 }

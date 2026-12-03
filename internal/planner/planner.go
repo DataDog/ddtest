@@ -377,6 +377,10 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 		if repositorySettings != nil {
 			slog.Debug("Repository settings", "tia_enabled", repositorySettings.ItrEnabled, "tests_skipping", repositorySettings.TestsSkipping)
 			tiaSkippingEnabled = repositorySettings.ItrEnabled && repositorySettings.TestsSkipping
+			if reason := SkippingControlReason(processSkippingControls()); tiaSkippingEnabled && reason != "" {
+				slog.Info("TIA skipping disabled for this run", "reason", reason)
+				tiaSkippingEnabled = false
+			}
 
 			if tiaSkippingEnabled && isTestLevelSkipping && !fullTestDiscoverySupported {
 				slog.Info("Framework does not support full test discovery; TIA skippables will not be applied during planning", "framework", testFramework.Name())
@@ -660,6 +664,9 @@ func (tp *TestPlanner) fetchSkippables(tiaSkippingEnabled bool) skippableMatcher
 
 	disabledTests := tp.optimizationClient.GetDisabledTests()
 	matcher := newSkippableMatcher(skippables, disabledTests)
+	if repositorySettings := tp.optimizationClient.GetSettings(); repositorySettings != nil && repositorySettings.TestManagement.Enabled {
+		matcher = matcher.keepAttemptToFixRunnable(tp.optimizationClient.GetTestManagementTestsData())
+	}
 
 	slog.Info("Fetched skippables",
 		"duration", time.Since(startTime),

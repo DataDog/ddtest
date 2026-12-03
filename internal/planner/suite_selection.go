@@ -73,7 +73,7 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 		}
 		tp.testFiles[file] = struct{}{}
 	}
-	if SuiteSelectionPolicyReason(controls) != "" {
+	if SkippingControlReason(controls) != "" {
 		return SuiteFileSelection{RunnableFiles: slices.Sorted(maps.Keys(tp.testFiles))}, nil
 	}
 	if err := client.Initialize(nil); err != nil {
@@ -85,24 +85,6 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 	matcher := newSkippableMatcher(api.NewSkippables(), nil)
 	if enabled {
 		matcher = tp.fetchSkippables(true)
-		if repositorySettings.TestManagement.Enabled {
-			managed := client.GetTestManagementTestsData()
-			matcher.tiaSkippableSuites = maps.Clone(matcher.tiaSkippableSuites)
-			if managed == nil {
-				matcher.tiaSkippableSuites = nil
-			} else {
-				for module, suites := range managed.Modules {
-					for suite, tests := range suites.Suites {
-						for _, test := range tests.Tests {
-							if test.Properties.AttemptToFix {
-								delete(matcher.tiaSkippableSuites, api.SkippableSuite{Module: module, Suite: suite})
-								break
-							}
-						}
-					}
-				}
-			}
-		}
 		if durations := client.GetTestSuiteDurations(); durations != nil {
 			tp.testSuiteDurations = durations.TestSuites
 		}
@@ -121,15 +103,30 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 	}, nil
 }
 
-// SuiteSelectionPolicyReason reports skipping controls in variables that require execution.
-func SuiteSelectionPolicyReason(variables map[string]string) string {
-	for _, control := range []struct {
-		key      string
-		disabled bool
-	}{
-		{"DD_CIVISIBILITY_ITR_ENABLED", false},
-		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", true},
-	} {
+// skippingControls are the variables that disable TIA skipping for a run, and the value that disables it.
+var skippingControls = []struct {
+	key      string
+	disabled bool
+}{
+	{"DD_CIVISIBILITY_ITR_ENABLED", false},
+	{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", true},
+}
+
+// processSkippingControls reads the skipping controls of this process.
+func processSkippingControls() map[string]string {
+	controls := map[string]string{}
+	for _, control := range skippingControls {
+		if value, exists := os.LookupEnv(control.key); exists {
+			controls[control.key] = value
+		}
+	}
+	return controls
+}
+
+// SkippingControlReason reports skipping controls in variables that disable TIA skipping. Planning and
+// selection both apply it.
+func SkippingControlReason(variables map[string]string) string {
+	for _, control := range skippingControls {
 		value, exists := variables[control.key]
 		if !exists {
 			continue
