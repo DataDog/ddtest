@@ -51,7 +51,7 @@ support:
 		require.Empty(t, entry.CandidateTestFiles)
 	}
 	require.Equal(t, "feature/env-a", entries[0].ID)
-	require.Equal(t, "3.13", entries[1].PythonVersion)
+	require.Equal(t, "3.13", entries[1].RuntimeVersion)
 	require.NotEmpty(t, entries[2].Unresolved)
 	require.Empty(t, entries[2].CandidateTestFiles)
 	require.NotEmpty(t, catalog.Jobs[1].Unresolved)
@@ -64,7 +64,7 @@ support:
 	require.ErrorContains(t, err, "duplicate environment")
 }
 
-func readCatalogFixture(t *testing.T, root, file, metadata string) (PythonCICommandCatalog, error) {
+func readCatalogFixture(t *testing.T, root, file, metadata string) (CommandCatalog, error) {
 	t.Helper()
 	data, err := os.ReadFile(metadata)
 	require.NoError(t, err)

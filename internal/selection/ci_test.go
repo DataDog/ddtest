@@ -129,7 +129,7 @@ support:
 	require.Equal(t, "run", result.Commands[1].Decision)
 	require.Equal(t, []string{"tests/feature/test_case.py"}, result.Commands[1].RunnableFiles)
 	require.Contains(t, result.Commands[2].Reason, "runner did not declare a collection command")
-	require.Contains(t, result.Commands[3].Reason, "worker Python version differs")
+	require.Contains(t, result.Commands[3].Reason, "worker runtime version differs")
 	require.Equal(t, "run", result.Jobs[0].Decision)
 	require.Equal(t, "run", result.Jobs[1].Decision)
 	mu.Lock()

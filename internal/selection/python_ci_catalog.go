@@ -40,14 +40,14 @@ type ciInvocation struct {
 }
 
 // DiscoverPythonGitLabCatalog discovers jobs and asks the repository runner for its invocations.
-func DiscoverPythonGitLabCatalog(ctx context.Context, root, file string) (PythonCICommandCatalog, error) {
+func DiscoverPythonGitLabCatalog(ctx context.Context, root, file string) (CommandCatalog, error) {
 	jobs, _, err := readGitLabCommandJobs(root, file)
 	if err != nil {
-		return PythonCICommandCatalog{}, err
+		return CommandCatalog{}, err
 	}
 	data, err := discoverPythonRunner(ctx, root, jobs)
 	if ctx.Err() != nil {
-		return PythonCICommandCatalog{}, ctx.Err()
+		return CommandCatalog{}, ctx.Err()
 	}
 	var gap string
 	if err != nil {
@@ -70,8 +70,8 @@ func DiscoverPythonGitLabCatalog(ctx context.Context, root, file string) (Python
 	return result, err
 }
 
-func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []byte) (PythonCICommandCatalog, error) {
-	result := PythonCICommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, CIProvider: "gitlab", Source: file, TestLevel: "suite", Jobs: []PythonCIJob{}}
+func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []byte) (CommandCatalog, error) {
+	result := CommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, CIProvider: "gitlab", Source: file, TestLevel: "suite", Jobs: []CatalogJob{}}
 	jobs, gaps, err := readGitLabCommandJobs(root, file)
 	if err != nil {
 		return result, err
@@ -106,7 +106,7 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 		if value, ok := job.Variables["DD_GIT_REPOSITORY_URL"]; ok {
 			job.Variables["DD_GIT_REPOSITORY_URL"] = git.FilterSensitiveInfo(value)
 		}
-		described := PythonCIJob{CICommandJob: job, Commands: []PythonCICommand{}}
+		described := CatalogJob{CICommandJob: job, Commands: []CatalogCommand{}}
 		suite := job.Variables["TEST_SUITE"]
 		var hashKeys []string
 		for key := range job.Variables {
@@ -151,7 +151,7 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 					if override, exists := variables["_CI_DD_ENV"]; exists {
 						environment = override
 					}
-					entry := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{ID: id, Cwd: "."}, EnvironmentHash: hash,
+					entry := CatalogCommand{CommandInvocation: CommandInvocation{ID: id, Cwd: "."}, Framework: "pytest", EnvironmentHash: hash,
 						Service: service, Env: environment, TestLevel: "suite", Variables: catalogExecutionVariables(variables), CandidateTestFiles: []string{}}
 					switch {
 					case seen[hash]:
@@ -163,7 +163,7 @@ func discoverPythonGitLabCatalog(ctx context.Context, root, file string, data []
 					case forwardErr != nil:
 						entry.Unresolved = forwardErr.Error()
 					default:
-						entry.PythonVersion, entry.Packages = env.PythonVersion, env.Packages
+						entry.RuntimeVersion, entry.Packages = env.PythonVersion, env.Packages
 						entry.Configurations = maps.Clone(env.Configurations)
 						if entry.Configurations == nil {
 							for _, key := range []string{"DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS", "DD_TEST_OPTIMIZATION_RUNTIME_TAGS"} {

@@ -71,7 +71,7 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 // output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
 	plannerEnv := plannerEnvironment()
-	var catalog PythonCICommandCatalog
+	var catalog CommandCatalog
 	var err error
 	if options.CIConfig != "" {
 		catalog, err = discoverCI(ctx, options.CIProvider, options.CIConfig)

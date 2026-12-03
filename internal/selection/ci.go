@@ -15,22 +15,22 @@ import (
 	"github.com/DataDog/ddtest/internal/settings"
 )
 
-func discoverCI(ctx context.Context, provider, file string) (PythonCICommandCatalog, error) {
+func discoverCI(ctx context.Context, provider, file string) (CommandCatalog, error) {
 	if provider != "gitlab" {
-		return PythonCICommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports --ci-provider gitlab")
+		return CommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports --ci-provider gitlab")
 	}
 	if selected := settings.GetPlatform(); selected != "" && selected != "python" {
-		return PythonCICommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports Python only")
+		return CommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports Python only")
 	}
 	if selected := settings.GetFramework(); selected != "" && selected != "pytest" {
-		return PythonCICommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports pytest only")
+		return CommandCatalog{}, fmt.Errorf("CI catalog discovery currently supports pytest only")
 	}
 	if settings.GetRuntimeTags() != "" {
-		return PythonCICommandCatalog{}, fmt.Errorf("CI catalogs retain declared environments; do not supply host runtime tags")
+		return CommandCatalog{}, fmt.Errorf("CI catalogs retain declared environments; do not supply host runtime tags")
 	}
 	checkout, err := repositoryCheckout()
 	if err != nil {
-		return PythonCICommandCatalog{}, err
+		return CommandCatalog{}, err
 	}
 	catalog, err := DiscoverPythonGitLabCatalog(ctx, checkout.SourceRoot, file)
 	catalog.RepositoryURL, catalog.SHA = checkout.RepositoryURL, checkout.CommitSha
@@ -44,7 +44,7 @@ func discoverCI(ctx context.Context, provider, file string) (PythonCICommandCata
 	return catalog, err
 }
 
-func collectCICommands(ctx context.Context, catalog *PythonCICommandCatalog, plannerEnv map[string]string) error {
+func collectCICommands(ctx context.Context, catalog *CommandCatalog, plannerEnv map[string]string) error {
 	checkout, err := repositoryCheckout()
 	if err != nil {
 		return err

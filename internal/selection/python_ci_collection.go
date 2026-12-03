@@ -20,7 +20,7 @@ import (
 var pythonRunnerCollection string
 
 // CollectPythonCICommand collects a command in the environment declared by its runner.
-func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, command *PythonCICommand) error {
+func CollectPythonCICommand(ctx context.Context, root string, job CatalogJob, command *CatalogCommand) error {
 	if !framework.IsPytestCommand(command.Argv) {
 		return fmt.Errorf("command does not support pytest discovery")
 	}
@@ -109,8 +109,8 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 	maps.Copy(command.Configurations, declared)
 	if runtimeFile != "" {
 		for _, version := range []string{probe["runtime.version"], command.Configurations["runtime.version"]} {
-			if command.PythonVersion != "" && version != command.PythonVersion && !strings.HasPrefix(version, command.PythonVersion+".") {
-				return fmt.Errorf("collected Python version differs from the declared environment: %s", command.PythonVersion)
+			if command.RuntimeVersion != "" && version != command.RuntimeVersion && !strings.HasPrefix(version, command.RuntimeVersion+".") {
+				return fmt.Errorf("collected Python version differs from the declared environment: %s", command.RuntimeVersion)
 			}
 		}
 	}
@@ -132,7 +132,7 @@ func CollectPythonCICommand(ctx context.Context, root string, job PythonCIJob, c
 	if version := command.Configurations["runtime.version"]; runtimeFile != "" && version != "" {
 		parts := strings.Split(version, ".")
 		if len(parts) >= 2 {
-			command.PythonVersion = strings.Join(parts[:2], ".")
+			command.RuntimeVersion = strings.Join(parts[:2], ".")
 		}
 	}
 	return ctx.Err()

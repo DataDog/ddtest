@@ -77,8 +77,8 @@ with open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"],"w") as stream:
 
 func TestCollectCICommandDoesNotExecuteUnsupportedCommands(t *testing.T) {
 	for _, argv := range [][]string{{"python", "script.py"}, {"pytest", "tests", "&&", "publish"}} {
-		command := PythonCICommand{PythonCatalogCommand: PythonCatalogCommand{Argv: argv}, DiscoveryArgv: []string{"must-not-execute"}}
-		err := CollectPythonCICommand(t.Context(), t.TempDir(), PythonCIJob{}, &command)
+		command := CatalogCommand{CommandInvocation: CommandInvocation{Argv: argv}, DiscoveryArgv: []string{"must-not-execute"}}
+		err := CollectPythonCICommand(t.Context(), t.TempDir(), CatalogJob{}, &command)
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), "must-not-execute")
 	}
