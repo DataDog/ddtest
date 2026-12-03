@@ -6,6 +6,7 @@
 package onboard
 
 import (
+	"github.com/DataDog/ddtest/internal/platform"
 	"os"
 	"path"
 	"path/filepath"
@@ -118,7 +119,7 @@ func pythonHandWrittenPlugin(root, directory, run string, env map[string]string)
 		if !slices.Contains(options, "--ddtrace") {
 			continue
 		}
-		arguments, _ := pythonRunnerArguments(words, "pytest")
+		arguments, _ := platform.PythonRunnerArguments(words, "pytest")
 		switch {
 		case slices.Contains(arguments, "--ddtrace"):
 			mechanism = "--ddtrace"
@@ -366,7 +367,7 @@ func pythonClearsEnvironment(words []string) bool {
 	var args []string
 	switch {
 	case strings.HasPrefix(path.Base(words[0]), "python"):
-		if index, module := PythonModule(words[1:]); index >= 0 && slices.Contains([]string{"venv", "virtualenv"}, module[0]) {
+		if index, module := platform.PythonModule(words[1:]); index >= 0 && slices.Contains([]string{"venv", "virtualenv"}, module[0]) {
 			args = module[1:]
 		}
 	case path.Base(words[0]) == "virtualenv":
@@ -417,7 +418,7 @@ func pythonHandWrittenPip(words []string) ([]string, bool, bool, bool) {
 	case len(words) > 1 && path.Base(words[0]) == "uv" && words[1] == "pip":
 		args = words[2:]
 	case strings.HasPrefix(path.Base(words[0]), "python"):
-		if index, module := PythonModule(words[1:]); index >= 0 && module[0] == "pip" {
+		if index, module := platform.PythonModule(words[1:]); index >= 0 && module[0] == "pip" {
 			args = module[1:]
 		} else {
 			return nil, false, false, false

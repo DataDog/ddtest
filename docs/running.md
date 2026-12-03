@@ -932,3 +932,47 @@ for a fresh final response. `--report --detail plan` inspects resolved commands
 without running them. `onboard --apply --yes` adds recognized setup first. See
 [agent coordination](onboarding.md#agent-coordination-and-fresh-results) for
 bounded resume, setup facts, services, exclusions and freshness guarantees.
+
+## Select CI test commands
+
+`ddtest select` decides whether a CI test command can skip.
+Run it from the repository root in an environment that contains pytest, its plugins, project dependencies, and ddtrace with discovery support.
+Configure Datadog credentials as for normal planning.
+
+```sh
+ddtest select --output selection.json
+```
+
+This mode currently supports Python with pytest.
+It detects the platform and framework, collects the actual command, and requests suite-level TIA decisions.
+Collection imports project modules and runs collection hooks, but it does not execute test bodies.
+Pytest receives the original arguments, configuration, and inherited options.
+
+Use the existing command override to select another invocation:
+
+```sh
+ddtest select --command '.venv/bin/python -m pytest --maxfail=1 tests/unit' \
+  --output selection.json
+```
+
+Runtime configuration uses the selected Python interpreter or explicit `--runtime-tags`.
+Runtime tags come from the Python the command runs: the interpreter itself, `uv run` with its environment options or `poetry run`, or the environment of a pytest entry point such as `.venv/bin/pytest` or the `pytest` found on `PATH`.
+For other launchers, and for `uv run` options that can select another environment, such as `--with`, provide complete runtime tags.
+With `--runtime-tags`, a command whose Python is known is still probed; a different major or minor version keeps the command runnable.
+Collection runs the existing source checks for unskippable markers and records the marked files as `unskippable_files`.
+The decision reads that list instead of reading the files again.
+
+The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
+It records a decision and reason for each command and job.
+A command can skip only when every collected suite can skip.
+Discovery failures, empty inventories, incomplete identities, and disabled skipping keep the command runnable.
+With `--strict-discovery`, collection failures stop planning without replacing an existing selection file.
+Unskippable markers and Attempt to Fix tests also require execution.
+
+`select` accepts the root flags `--platform`, `--framework`, `--command`, `--test-skipping-mode`, `--strict-discovery`, and `--runtime-tags`.
+The other root flags configure `plan` and `run`, and `select` rejects them.
+
+Full collection requires the test environment during selection.
+The selected jobs can avoid test execution, but selection does not promise to avoid dependency setup.
+Existing saved worker plans and response caches remain unchanged.
+`ddtest plan` keeps its existing behavior.

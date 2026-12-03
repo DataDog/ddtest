@@ -54,6 +54,9 @@ const (
 	RunCINodeTestFilesMissing                  Code = "run_ci_node_test_files_missing"
 	RunCINodeTestFilesReadFailed               Code = "run_ci_node_test_files_read_failed"
 	RunCINodeTestsFailed                       Code = "run_ci_node_tests_failed"
+	SelectGitUnavailable                       Code = "select_git_unavailable"
+	SelectPlatformDetectionFailed              Code = "select_platform_detection_failed"
+	SelectFrameworkDetectionFailed             Code = "select_framework_detection_failed"
 )
 
 // Error associates a stable code with an underlying error while preserving

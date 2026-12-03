@@ -50,27 +50,3 @@ func TestPyTestDiscoverCommandPropagatesEnvironmentErrors(t *testing.T) {
 	require.ErrorIs(t, err, failure)
 	require.NoDirExists(t, ".testoptimization")
 }
-
-func TestIsPytestCommand(t *testing.T) {
-	for _, argv := range [][]string{
-		{"pytest", "--unknown-project-option"},
-		{".venv/bin/pytest", "--config-file=alternate.ini"},
-		{`C:\worker\pytest.exe`, "tests"},
-		{"python", "-m", "pytest", "tests"},
-		{"python3", "-m", "pytest", "--maxfail=1"},
-		{"python3.12", "-mpytest", "tests"},
-		{"worker/python3.12", "-m", "pytest"},
-		{"python3.14t", "-m", "pytest"},
-		{`C:\worker\python.exe`, "-m", "pytest"},
-	} {
-		require.True(t, IsPytestCommand(argv), argv)
-	}
-	for _, argv := range [][]string{
-		nil, {}, {""}, {"python", "tests/smoke_test.py"},
-		{"python", "helper.py", "pytest"}, {"bash", "-c", "pytest"},
-		{"python-helper", "-m", "pytest"}, {"python3..12", "-m", "pytest"},
-		{"python.py", "-m", "pytest"}, {"python", "-m", "other_module"},
-	} {
-		require.False(t, IsPytestCommand(argv), argv)
-	}
-}

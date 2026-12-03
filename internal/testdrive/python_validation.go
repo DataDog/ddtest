@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DataDog/ddtest/internal/platform"
 	"io"
 	"maps"
 	"os"
@@ -57,7 +58,7 @@ func (t *Testdrive) checkPytestPreflight(ctx context.Context, output io.Writer, 
 		check.Verdict = verdict{Status: status, Reason: err.Error()}
 		return fmt.Errorf("pytest preflight: %w", err)
 	}
-	command, prefix, err := pythonProbeCommand(t.command, t.args)
+	command, prefix, err := platform.PythonProbeCommand(t.command, t.args)
 	if err != nil {
 		return err
 	}
@@ -222,7 +223,7 @@ func checkPytestPluginOptions(addopts string, words, defaults []string) error {
 }
 
 func (t *Testdrive) verifyPytestTracer(ctx context.Context, path, expected string) error {
-	command, prefix, err := pythonProbeCommand(t.command, t.args)
+	command, prefix, err := platform.PythonProbeCommand(t.command, t.args)
 	if err != nil {
 		return err
 	}

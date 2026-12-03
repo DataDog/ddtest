@@ -1,0 +1,154 @@
+package selection
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/environment"
+	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/git"
+	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/DataDog/ddtest/internal/runmetadata"
+	"github.com/DataDog/ddtest/internal/settings"
+	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/DataDog/ddtest/internal/testoptimization"
+)
+
+// CommandPlatform is what a platform provides so select can collect its test commands: whether a command runs
+// a framework, the environment name and skipping level the command's workers report, the variables that decide
+// skipping, and the runtime tags of the interpreter the command runs. Python implements it; another platform joins select by implementing it.
+type CommandPlatform interface {
+	platform.Platform
+	CommandEnvironmentName() string
+	CommandTestSkippingLevel(override settings.TestSkippingLevel) settings.TestSkippingLevel
+	CommandVariables(service string) map[string]string
+	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
+	RunsFramework(name string, argv []string) bool
+}
+
+// CommandFramework is what a framework provides so select can collect its commands: it collects the tests a
+// command runs without running them. A framework that implements it must also be listed in decisionFramework.
+type CommandFramework interface {
+	framework.Framework
+	framework.CommandDiscoverer
+}
+
+func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (CommandCatalog, error) {
+	commandPlatform, ok := s.platform.(CommandPlatform)
+	if !ok {
+		return CommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
+	}
+	collector, ok := s.framework.(CommandFramework)
+	if !ok {
+		return CommandCatalog{}, fmt.Errorf("select does not support framework %q", s.framework.Name())
+	}
+	fw := s.framework
+	telemetry.RecordCLICommandAttributes(s.telemetryClient, telemetry.CLICommandAttributes{
+		Platform:         s.platform.Name(),
+		Framework:        fw.Name(),
+		TestSkippingMode: commandPlatform.CommandTestSkippingLevel(mode).String(),
+	})
+	checkout, err := repositoryCheckout()
+	if err != nil {
+		return CommandCatalog{}, err
+	}
+	executable, args := fw.Command()
+	argv := append([]string{executable}, args...)
+	service := runmetadata.ResolveServiceName(checkout.RepositoryURL)
+	command := CatalogCommand{CommandInvocation: CommandInvocation{ID: fw.Name(), Argv: argv, Cwd: "."}, Framework: fw.Name(), Service: service, Env: commandPlatform.CommandEnvironmentName(), TestLevel: commandPlatform.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
+	variables := commandPlatform.CommandVariables(service)
+	if !commandPlatform.RunsFramework(fw.Name(), argv) {
+		command.Unresolved = "command planning requires a " + fw.Name() + " invocation"
+	} else if reason := suitePlanningPolicy(variables); reason != "" {
+		command.Unresolved = reason
+	} else {
+		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
+		if collectErr != nil {
+			if settings.GetStrictDiscovery() {
+				return CommandCatalog{}, fmt.Errorf("full discovery failed: %w", collectErr)
+			}
+			command.Unresolved = "full discovery failed: " + collectErr.Error()
+		} else {
+			tags, configErr := commandPlatform.CommandConfigurations(ctx, argv)
+			if configErr != nil {
+				command.Unresolved = "runtime configuration unavailable: " + configErr.Error()
+			}
+			command.Configurations = tags
+			command.RuntimeVersion = majorMinor(tags["runtime.version"])
+			setCollectedTests(&command, collected)
+			command.UnskippableFiles = unskippableFiles(fw, command.CandidateTestFiles)
+			if settings.GetStrictDiscovery() && command.Unresolved != "" {
+				return CommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
+			}
+		}
+
+	}
+	return CommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha, Jobs: []CatalogJob{{CICommandJob: CICommandJob{Name: fw.Name(), Variables: variables}, Commands: []CatalogCommand{command}}}}, ctx.Err()
+}
+
+func majorMinor(version string) string {
+	parts := strings.Split(version, ".")
+	if len(parts) >= 2 {
+		return strings.Join(parts[:2], ".")
+	}
+	return version
+}
+
+// unskippableFiles runs the source checks for unskippable markers where the sources are, at collection.
+func unskippableFiles(fw framework.Framework, files []string) []string {
+	marked := []string{}
+	for _, file := range files {
+		if fw.HasUnskippableMarker(file) {
+			marked = append(marked, file)
+		}
+	}
+	return marked
+}
+
+func setCollectedTests(command *CatalogCommand, tests []testoptimization.Test) {
+	command.DiscoveredTests = tests
+	files := map[string]bool{}
+	for _, test := range tests {
+		if test.SuiteSourceFile != "" {
+			files[test.SuiteSourceFile] = true
+		}
+	}
+	command.CandidateTestFiles = append([]string{}, slices.Sorted(maps.Keys(files))...)
+	if len(tests) == 0 {
+		command.Unresolved = "full discovery returned no tests"
+	}
+}
+
+// repositoryCheckout reads the checkout identity requests use, and requires the repository root.
+func repositoryCheckout() (git.LocalGitData, error) {
+	metadata, err := git.GetLocalGitData()
+	if err != nil {
+		return git.LocalGitData{}, fmt.Errorf("read checkout metadata: %w", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return git.LocalGitData{}, err
+	}
+	sourceRoot, err := filepath.EvalSymlinks(metadata.SourceRoot)
+	if err != nil {
+		return git.LocalGitData{}, err
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return git.LocalGitData{}, err
+	}
+	if cwd != sourceRoot {
+		return git.LocalGitData{}, fmt.Errorf("run select from the repository root")
+	}
+
+	selected := environment.GetGitCheckoutTags()
+	metadata.RepositoryURL = selected[constants.GitRepositoryURL]
+	metadata.CommitSha = selected[constants.GitCommitSHA]
+	return metadata, nil
+}
