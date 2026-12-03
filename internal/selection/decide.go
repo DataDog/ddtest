@@ -13,7 +13,6 @@ import (
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/telemetry"
-	"github.com/DataDog/ddtest/internal/testoptimization/api"
 )
 
 // plannerEnvironment reads, once, the planner's values of the variables that decide what Datadog answers and
@@ -137,7 +136,7 @@ func commandPlanningGap(job onboard.PythonCIJob, command onboard.PythonCICommand
 	if inherited, exists := job.Variables["_CI_DD_TAGS"]; exists {
 		customTags = inherited
 	}
-	for key, value := range api.CustomConfigurationsFromTags(customTags) {
+	for key, value := range runmetadata.CustomConfigurations(customTags) {
 		if actual, exists := tags["test.configuration."+key]; !exists || actual != value {
 			return "worker custom configuration differs from command metadata: " + key
 		}

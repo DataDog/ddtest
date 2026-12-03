@@ -12,7 +12,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/DataDog/ddtest/internal/constants"
@@ -21,10 +20,6 @@ import (
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
-)
-
-const (
-	ddTagsDelimiter = ":"
 )
 
 type (
@@ -122,7 +117,7 @@ func newTransportWithServiceNameAndSubdomain(serviceName, subdomain string, test
 		serviceName = runmetadata.ResolveServiceName(ciTags[constants.GitRepositoryURL])
 	}
 
-	customConfiguration := CustomConfigurationsFromTags(os.Getenv("DD_TAGS"))
+	customConfiguration := runmetadata.CustomConfigurations(os.Getenv("DD_TAGS"))
 
 	// create default http headers and get base url
 	defaultHeaders := map[string]string{}
@@ -222,51 +217,6 @@ func newTransportWithServiceNameAndSubdomain(serviceName, subdomain string, test
 // NewTransportWithServiceName creates a new transport with the given service name.
 func NewTransportWithServiceName(serviceName string) Transport {
 	return NewTransportWithServiceNameAndSubdomain(serviceName, "api")
-}
-
-// CustomConfigurationsFromTags reads test identity values from DD_TAGS.
-func CustomConfigurationsFromTags(value string) map[string]string {
-	var custom map[string]string
-	for key, value := range parseTagString(value) {
-		if name, ok := strings.CutPrefix(key, "test.configuration."); ok {
-			if custom == nil {
-				custom = map[string]string{}
-			}
-			custom[name] = value
-		}
-	}
-	return custom
-}
-
-func parseTagString(str string) map[string]string {
-	res := make(map[string]string)
-	forEachStringTag(str, ddTagsDelimiter, func(key string, val string) {
-		res[key] = val
-	})
-	return res
-}
-
-func forEachStringTag(str string, delimiter string, fn func(key string, val string)) {
-	sep := " "
-	if strings.Contains(str, ",") {
-		sep = ","
-	}
-	for _, tag := range strings.Split(str, sep) {
-		tag = strings.TrimSpace(tag)
-		if tag == "" {
-			continue
-		}
-		kv := strings.SplitN(tag, delimiter, 2)
-		key := strings.TrimSpace(kv[0])
-		if key == "" {
-			continue
-		}
-		var val string
-		if len(kv) == 2 {
-			val = strings.TrimSpace(kv[1])
-		}
-		fn(key, val)
-	}
 }
 
 func cloneRawMessage(data []byte) json.RawMessage {

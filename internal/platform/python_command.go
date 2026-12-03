@@ -9,7 +9,6 @@ import (
 
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization/api"
 )
 
 // InheritedTestSkippingLevel reads the tracer mode for an existing command.
@@ -77,7 +76,7 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 	if inherited, exists := os.LookupEnv("_CI_DD_TAGS"); exists {
 		customTags = inherited
 	}
-	for key, value := range api.CustomConfigurationsFromTags(customTags) {
+	for key, value := range runmetadata.CustomConfigurations(customTags) {
 		configurations["test.configuration."+key] = value
 	}
 	for key, value := range tags {
