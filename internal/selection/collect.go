@@ -1,13 +1,18 @@
-package cmd
+package selection
 
 import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/runmetadata"
@@ -15,24 +20,17 @@ import (
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
-func collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (onboard.PythonCICommandCatalog, error) {
-	selected, err := detectPlatform()
-	if err != nil {
-		return onboard.PythonCICommandCatalog{}, fmt.Errorf("failed to detect platform: %w", err)
-	}
-	python, ok := selected.(*platform.Python)
+func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (onboard.PythonCICommandCatalog, error) {
+	python, ok := s.platform.(*platform.Python)
 	if !ok {
-		return onboard.PythonCICommandCatalog{}, fmt.Errorf("command planning does not support platform %q", selected.Name())
+		return onboard.PythonCICommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
 	}
-	fw, err := python.DetectFramework()
-	if err != nil {
-		return onboard.PythonCICommandCatalog{}, err
-	}
+	fw := s.framework
 	collector, ok := fw.(framework.CommandDiscoverer)
 	if !ok {
 		return onboard.PythonCICommandCatalog{}, fmt.Errorf("framework %s does not support command discovery", fw.Name())
 	}
-	checkout, err := planCheckout()
+	checkout, err := repositoryCheckout()
 	if err != nil {
 		return onboard.PythonCICommandCatalog{}, err
 	}
@@ -101,4 +99,32 @@ func setCollectedTests(command *onboard.PythonCICommand, tests []testoptimizatio
 	if len(tests) == 0 {
 		command.Unresolved = "full discovery returned no tests"
 	}
+}
+
+// repositoryCheckout reads the checkout identity requests use, and requires the repository root.
+func repositoryCheckout() (git.LocalGitData, error) {
+	metadata, err := git.GetLocalGitData()
+	if err != nil {
+		return git.LocalGitData{}, fmt.Errorf("read checkout metadata: %w", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return git.LocalGitData{}, err
+	}
+	sourceRoot, err := filepath.EvalSymlinks(metadata.SourceRoot)
+	if err != nil {
+		return git.LocalGitData{}, err
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return git.LocalGitData{}, err
+	}
+	if cwd != sourceRoot {
+		return git.LocalGitData{}, fmt.Errorf("run select from the repository root")
+	}
+
+	selected := environment.GetGitCheckoutTags()
+	metadata.RepositoryURL = selected[constants.GitRepositoryURL]
+	metadata.CommitSha = selected[constants.GitCommitSHA]
+	return metadata, nil
 }

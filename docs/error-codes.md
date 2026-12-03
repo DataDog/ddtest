@@ -66,3 +66,5 @@ or API cause. Existing codes must not be reused for a different condition.
 | Code | Condition |
 | --- | --- |
 | `select_git_unavailable` | Git was not installed or could not be found before selection. |
+| `select_platform_detection_failed` | The configured platform could not be selected. |
+| `select_framework_detection_failed` | The configured test framework is not supported or could not be initialized for the selected platform. |

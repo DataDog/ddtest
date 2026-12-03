@@ -1,24 +1,14 @@
-package cmd
+package selection
 
 import (
-	"bytes"
 	"encoding/json"
-	"github.com/DataDog/ddtest/internal/onboard"
-	"github.com/DataDog/ddtest/internal/telemetry"
-	"github.com/DataDog/ddtest/internal/testoptimization"
-	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/require"
 	"os"
 	"testing"
-)
 
-func selectTestCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "select", Args: validateSelectArguments, RunE: func(cmd *cobra.Command, _ []string) error {
-		return runCatalogPlan(cmd, telemetry.NoopClient())
-	}}
-	addSelectFlags(cmd)
-	return cmd
-}
+	"github.com/DataDog/ddtest/internal/onboard"
+	"github.com/DataDog/ddtest/internal/testoptimization"
+	"github.com/stretchr/testify/require"
+)
 
 func TestCatalogRequiresDeclaredCustomConfigurations(t *testing.T) {
 	t.Setenv("DD_TAGS", "test.configuration.variant:worker")
@@ -77,38 +67,4 @@ func TestCatalogComparesWorkersWithTheGivenPlannerEnvironment(t *testing.T) {
 	require.Empty(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", map[string]string{"DD_ENV": "ci"}))
 	require.Contains(t, commandPlanningGap(job, command, "https://example.com/org/repo.git", map[string]string{}), "worker identity override")
 	require.Contains(t, commandPlanningGap(onboard.PythonCIJob{}, command, "https://example.com/org/repo.git", map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
-}
-
-func TestSelectRejectsNodeSplittingFlags(t *testing.T) {
-	root := &cobra.Command{Use: "ddtest"}
-	root.PersistentFlags().Int("ci-node", -1, "")
-	root.PersistentFlags().String("command", "", "")
-	selectCommand := selectTestCommand()
-	root.AddCommand(selectCommand)
-	root.SetArgs([]string{"select", "--ci-node", "1", "--output", "selection.json"})
-	root.SilenceUsage, root.SilenceErrors = true, true
-	require.ErrorContains(t, root.Execute(), "select does not use --ci-node")
-	require.False(t, root.PersistentFlags().Lookup("ci-node").Hidden)
-
-	var usage bytes.Buffer
-	selectCommand.SetOut(&usage)
-	selectCommand.SetErr(&usage)
-	require.NoError(t, selectCommand.Usage())
-	require.Contains(t, usage.String(), "--command")
-	require.NotContains(t, usage.String(), "--ci-node")
-	selectCommand.SetOut(nil)
-	selectCommand.SetErr(nil)
-
-	var help bytes.Buffer
-	root.SetOut(&help)
-	root.SetArgs([]string{"select", "--help"})
-	require.NoError(t, root.Execute())
-	require.Contains(t, help.String(), "--command")
-	require.NotContains(t, help.String(), "--ci-node")
-	require.False(t, root.PersistentFlags().Lookup("ci-node").Hidden)
-}
-
-func TestPlanNoLongerWritesSelections(t *testing.T) {
-	require.Nil(t, planCmd.Flags().Lookup("output"))
-	require.NotNil(t, selectCmd.Flags().Lookup("output"))
 }

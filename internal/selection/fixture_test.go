@@ -1,4 +1,4 @@
-package cmd
+package selection
 
 import (
 	"os/exec"

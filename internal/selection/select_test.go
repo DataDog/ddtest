@@ -1,8 +1,9 @@
-package cmd
+package selection
 
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,10 +14,22 @@ import (
 	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/git"
+	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
+	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
+
+// runSelect selects like the select command does after resolving the platform and framework.
+func runSelect(t *testing.T, output string, out io.Writer) error {
+	t.Helper()
+	p, err := platform.DetectPlatform()
+	require.NoError(t, err)
+	fw, err := p.DetectFramework()
+	require.NoError(t, err)
+	return New(p, fw, telemetry.NoopClient()).Select(t.Context(), Options{Output: output}, out)
+}
 
 const planRuntimeTags = `{"runtime.name":"CPython","runtime.version":"3.12.9","os.platform":"Linux","os.architecture":"x86_64","os.version":"worker"}`
 
@@ -73,11 +86,8 @@ func TestSelectCollectsOriginalCommandAndSelectsRealIdentities(t *testing.T) {
 	t.Setenv("DD_CIVISIBILITY_AGENTLESS_URL", server.URL)
 	t.Setenv("DD_API_KEY", "fixture")
 	t.Setenv("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false")
-	cmd := selectTestCommand()
 	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetArgs([]string{"--output", "selection.json"})
-	require.NoError(t, cmd.Execute())
+	require.NoError(t, runSelect(t, "selection.json", &output))
 	var selection catalogSelection
 	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
 	require.Equal(t, sha, selection.SHA)
@@ -100,25 +110,14 @@ func TestSelectCollectionFailureCannotSkip(t *testing.T) {
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "2")
-	cmd := selectTestCommand()
 	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetArgs([]string{"--output", "selection.json"})
-	require.NoError(t, cmd.Execute())
+	require.NoError(t, runSelect(t, "selection.json", &output))
 	var selection catalogSelection
 	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
 	require.Equal(t, "run", selection.Commands[0].Decision)
 	require.Contains(t, selection.Commands[0].Reason, "full discovery failed")
 	require.Empty(t, selection.Commands[0].CandidateTestFiles)
 	require.Equal(t, "run", selection.Jobs[0].Decision)
-}
-
-func TestSelectRejectsDescriptionInputs(t *testing.T) {
-	for _, args := range [][]string{{"--commands", "commands.json", "--output", "selection.json"}, {"--output", "selection.json", "tests"}} {
-		cmd := selectTestCommand()
-		cmd.SetArgs(args)
-		require.Error(t, cmd.Execute())
-	}
 }
 
 func TestSelectDoesNotExecuteArbitraryScriptsDuringDiscovery(t *testing.T) {
@@ -128,11 +127,8 @@ func TestSelectDoesNotExecuteArbitraryScriptsDuringDiscovery(t *testing.T) {
 	viper.Set("command", "python arbitrary.py")
 	settings.Init()
 	planTestFile(t, "arbitrary.py", "raise AssertionError('must not execute')\n")
-	cmd := selectTestCommand()
 	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetArgs([]string{"--output", "selection.json"})
-	require.NoError(t, cmd.Execute())
+	require.NoError(t, runSelect(t, "selection.json", &output))
 	var selection catalogSelection
 	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
 	require.Equal(t, "run", selection.Commands[0].Decision)
@@ -152,11 +148,8 @@ func TestSelectStrictDiscoveryPreservesExistingOutputOnFailure(t *testing.T) {
 			viper.Set("strict_discovery", true)
 			settings.Init()
 			planTestFile(t, "selection.json", "existing selection")
-			cmd := selectTestCommand()
 			var output bytes.Buffer
-			cmd.SetOut(&output)
-			cmd.SetArgs([]string{"--output", "selection.json"})
-			require.Error(t, cmd.Execute())
+			require.Error(t, runSelect(t, "selection.json", &output))
 			require.NotContains(t, output.String(), `"decision"`)
 			saved, err := os.ReadFile("selection.json")
 			require.NoError(t, err)

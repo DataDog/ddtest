@@ -245,7 +245,7 @@ func runPlanCommand(cmd *cobra.Command, args []string) {
 func runSelectCommand(cmd *cobra.Command, args []string) {
 	ctx := commandContext(cmd)
 	err := runWithTelemetry(ctx, telemetry.CLICommandSelect, func(telemetryClient telemetry.Client) error {
-		return runCatalogPlan(cmd, telemetryClient)
+		return runSelection(cmd, telemetryClient)
 	})
 	if err != nil {
 		slog.Error("Selection failed", "error", err)
