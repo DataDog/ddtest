@@ -77,8 +77,16 @@ var planCmd = &cobra.Command{
 		constants.TestFilesOutputPath,
 		constants.SkippablePercentageOutputPath,
 	),
-	Args: validatePlanArguments,
+	Args: usePositionalTestPatterns,
 	Run:  runPlanCommand,
+}
+
+var selectCmd = &cobra.Command{
+	Use:   "select",
+	Short: "Decide which CI test commands can skip",
+	Long:  "Collects the project's test command as CI runs it and decides, with suite-level Test Impact Analysis, whether the command can skip. Writes the decisions as JSON to --output. Collection imports project modules but does not run test bodies. Supports Python with pytest.",
+	Args:  validateSelectArguments,
+	Run:   runSelectCommand,
 }
 
 var runCmd = &cobra.Command{
@@ -162,8 +170,9 @@ func init() {
 		os.Exit(1)
 	}
 
-	addCatalogPlanFlags(planCmd)
+	addSelectFlags(selectCmd)
 	rootCmd.AddCommand(planCmd)
+	rootCmd.AddCommand(selectCmd)
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(onboardCmd)
 	rootCmd.AddCommand(testdriveCmd)
@@ -214,6 +223,8 @@ func gitAvailabilityTelemetryContext(cmd *cobra.Command) (telemetry.CLICommandTy
 		return telemetry.CLICommandPlan, errcode.PlanGitUnavailable, true
 	case string(telemetry.CLICommandRun):
 		return telemetry.CLICommandRun, errcode.RunGitUnavailable, true
+	case string(telemetry.CLICommandSelect):
+		return telemetry.CLICommandSelect, errcode.SelectGitUnavailable, true
 	default:
 		return "", errcode.Unknown, false
 	}
@@ -222,13 +233,22 @@ func gitAvailabilityTelemetryContext(cmd *cobra.Command) (telemetry.CLICommandTy
 func runPlanCommand(cmd *cobra.Command, args []string) {
 	ctx := commandContext(cmd)
 	err := runWithTelemetry(ctx, telemetry.CLICommandPlan, func(telemetryClient telemetry.Client) error {
-		if isCatalogPlan(cmd) {
-			return runCatalogPlan(cmd, telemetryClient)
-		}
 		return planCommand(ctx, telemetryClient)
 	})
 	if err != nil {
 		slog.Error("Planner failed", "error", err)
+		exitProcess(1)
+		return
+	}
+}
+
+func runSelectCommand(cmd *cobra.Command, args []string) {
+	ctx := commandContext(cmd)
+	err := runWithTelemetry(ctx, telemetry.CLICommandSelect, func(telemetryClient telemetry.Client) error {
+		return runCatalogPlan(cmd, telemetryClient)
+	})
+	if err != nil {
+		slog.Error("Selection failed", "error", err)
 		exitProcess(1)
 		return
 	}

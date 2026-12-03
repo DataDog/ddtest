@@ -28,8 +28,9 @@ const (
 type CLICommandType string
 
 const (
-	CLICommandPlan CLICommandType = "plan"
-	CLICommandRun  CLICommandType = "run"
+	CLICommandPlan   CLICommandType = "plan"
+	CLICommandRun    CLICommandType = "run"
+	CLICommandSelect CLICommandType = "select"
 )
 
 // TestDiscoveryMode identifies the discovery strategy selected by the planner.

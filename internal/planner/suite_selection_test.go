@@ -36,7 +36,7 @@ func TestSuiteSelectionKeepsNewAndUnskippableFiles(t *testing.T) {
 		}},
 	}
 	fw := &collectionCountingPytest{Framework: framework.NewPytest(nil)}
-	selected, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_old.py", "tests/test_new.py", "tests/test_marked.py"), fw, client)
+	selected, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_old.py", "tests/test_new.py", "tests/test_marked.py"), fw, nil, client)
 	require.NoError(t, err)
 	require.Equal(t, []string{"tests/test_marked.py", "tests/test_new.py"}, selected.RunnableFiles)
 	require.Equal(t, 1, selected.UnskippableSuites)
@@ -49,12 +49,12 @@ func TestSuiteSelectionWithoutSettingsRunsAllFiles(t *testing.T) {
 	require.NoError(t, os.MkdirAll("tests", 0755))
 	require.NoError(t, os.WriteFile("tests/test_new.py", []byte(""), 0644))
 	files := []string{"tests/test_new.py"}
-	result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), &MockTestOptimizationClient{})
+	result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), nil, &MockTestOptimizationClient{})
 	require.NoError(t, err)
 	require.Equal(t, files, result.RunnableFiles)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = selectSuiteTests(ctx, suiteTestRecords(files...), framework.NewPytest(nil), nil)
+	_, err = selectSuiteTests(ctx, suiteTestRecords(files...), framework.NewPytest(nil), nil, nil)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -67,12 +67,12 @@ func TestSuiteSelectionHonorsSkippingControls(t *testing.T) {
 		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", "unresolved"},
 	} {
 		t.Run(control.key+control.value, func(t *testing.T) {
-			t.Setenv(control.key, control.value)
 			t.Chdir(t.TempDir())
 			require.NoError(t, os.MkdirAll("tests", 0755))
 			require.NoError(t, os.WriteFile("tests/test_case.py", []byte(""), 0644))
 			files := []string{"tests/test_case.py"}
-			result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), nil)
+			controls := map[string]string{control.key: control.value}
+			result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), framework.NewPytest(nil), controls, nil)
 			require.NoError(t, err)
 			require.Equal(t, files, result.RunnableFiles)
 		})
@@ -97,7 +97,7 @@ func TestSuiteSelectionRetainsAttemptToFixSuites(t *testing.T) {
 					}}}},
 				}}
 			}
-			result, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_case.py"), framework.NewPytest(nil), client)
+			result, err := selectSuiteTests(t.Context(), suiteTestRecords("tests/test_case.py"), framework.NewPytest(nil), nil, client)
 			require.NoError(t, err)
 			if mode == "ordinary" {
 				require.Empty(t, result.RunnableFiles)
@@ -123,12 +123,56 @@ func TestSuiteSelectionUsesCollectedIdentity(t *testing.T) {
 	require.NoError(t, os.WriteFile("tests/check_custom.py", []byte(""), 0644))
 	tests := []testoptimization.Test{{Module: "actual.module", Suite: "actual-suite", Name: "parametrized-case", SuiteSourceFile: "tests/check_custom.py"}}
 	client := &MockTestOptimizationClient{Settings: testOptimizationSettings(true, true, false), Skippables: api.Skippables{Suites: api.SkippableSuites{{Module: "guessed.module", Suite: "check_custom.py"}: true}}, Durations: map[string]map[string]api.TestSuiteDurationInfo{"guessed.module": {"check_custom.py": {SourceFile: "tests/check_custom.py"}}}}
-	result, err := selectSuiteTests(t.Context(), tests, framework.NewPytest(nil), client)
+	result, err := selectSuiteTests(t.Context(), tests, framework.NewPytest(nil), nil, client)
 	require.NoError(t, err)
 	require.Equal(t, []string{"tests/check_custom.py"}, result.RunnableFiles)
 	client.Skippables.Suites = api.SkippableSuites{{Module: "actual.module", Suite: "actual-suite"}: true}
 	client.Durations = map[string]map[string]api.TestSuiteDurationInfo{"actual.module": {"actual-suite": {SourceFile: "tests/check_custom.py"}}}
-	result, err = selectSuiteTests(t.Context(), tests, framework.NewPytest(nil), client)
+	result, err = selectSuiteTests(t.Context(), tests, framework.NewPytest(nil), nil, client)
 	require.NoError(t, err)
 	require.Empty(t, result.RunnableFiles)
+}
+
+func TestSuiteSelectionUsesMarkersFoundAtCollection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("tests", 0755))
+	files := []string{"tests/test_old.py", "tests/test_marked.py"}
+	for _, file := range files {
+		require.NoError(t, os.WriteFile(file, []byte("raise AssertionError('must not import')\n"), 0644))
+	}
+	newClient := func() *MockTestOptimizationClient {
+		return &MockTestOptimizationClient{
+			Settings: testOptimizationSettings(true, true, false),
+			Skippables: api.Skippables{Suites: api.SkippableSuites{
+				{Module: "tests", Suite: "test_old.py"}:    true,
+				{Module: "tests", Suite: "test_marked.py"}: true,
+			}},
+			Durations: map[string]map[string]api.TestSuiteDurationInfo{"tests": {
+				"test_old.py":    {SourceFile: "tests/test_old.py"},
+				"test_marked.py": {SourceFile: "tests/test_marked.py"},
+			}},
+		}
+	}
+	for _, scenario := range []struct {
+		name     string
+		marked   []string
+		runnable []string
+	}{
+		{"collected marker without a marker in the file", []string{"./tests/test_marked.py"}, []string{"tests/test_marked.py"}},
+		{"no markers found", []string{}, []string{}},
+		{"markers not checked", nil, files},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			fw := WithUnskippableFiles(framework.NewPytest(nil), scenario.marked)
+			result, err := selectSuiteTests(t.Context(), suiteTestRecords(files...), fw, nil, newClient())
+			require.NoError(t, err)
+			require.ElementsMatch(t, scenario.runnable, result.RunnableFiles)
+		})
+	}
+}
+
+func TestSuiteSelectionPolicyIgnoresTheProcessEnvironment(t *testing.T) {
+	t.Setenv("DD_CIVISIBILITY_ITR_ENABLED", "false")
+	require.Empty(t, SuiteSelectionPolicyReason(nil))
+	require.Contains(t, SuiteSelectionPolicyReason(map[string]string{"DD_CIVISIBILITY_ITR_ENABLED": "false"}), "worker skipping disabled")
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DataDog/ddtest/internal/environment"
+	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/spf13/viper"
@@ -47,7 +48,7 @@ func installCommandCollector(t *testing.T, status string) {
 	settings.Init()
 }
 
-func TestPlanCollectsOriginalCommandAndSelectsRealIdentities(t *testing.T) {
+func TestSelectCollectsOriginalCommandAndSelectsRealIdentities(t *testing.T) {
 	sha := planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "0")
@@ -72,7 +73,7 @@ func TestPlanCollectsOriginalCommandAndSelectsRealIdentities(t *testing.T) {
 	t.Setenv("DD_CIVISIBILITY_AGENTLESS_URL", server.URL)
 	t.Setenv("DD_API_KEY", "fixture")
 	t.Setenv("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false")
-	cmd := catalogTestCommand()
+	cmd := selectTestCommand()
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--output", "selection.json"})
@@ -85,6 +86,7 @@ func TestPlanCollectsOriginalCommandAndSelectsRealIdentities(t *testing.T) {
 	require.Equal(t, "skip", selection.Jobs[0].Decision)
 	require.Equal(t, "actual-suite", selection.Commands[0].DiscoveredTests[0].Suite)
 	require.Equal(t, []string{"tests/test_actual.py"}, selection.Commands[0].CandidateTestFiles)
+	require.Equal(t, []string{}, selection.Commands[0].UnskippableFiles)
 	require.Equal(t, 1, requests)
 	args, err := os.ReadFile("arguments.txt")
 	require.NoError(t, err)
@@ -94,11 +96,11 @@ func TestPlanCollectsOriginalCommandAndSelectsRealIdentities(t *testing.T) {
 	require.Equal(t, "saved worker plan", string(saved))
 }
 
-func TestPlanCollectionFailureCannotSkip(t *testing.T) {
+func TestSelectCollectionFailureCannotSkip(t *testing.T) {
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "2")
-	cmd := catalogTestCommand()
+	cmd := selectTestCommand()
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--output", "selection.json"})
@@ -111,22 +113,22 @@ func TestPlanCollectionFailureCannotSkip(t *testing.T) {
 	require.Equal(t, "run", selection.Jobs[0].Decision)
 }
 
-func TestPlanNoLongerAcceptsDescriptionInputs(t *testing.T) {
+func TestSelectRejectsDescriptionInputs(t *testing.T) {
 	for _, args := range [][]string{{"--commands", "commands.json", "--output", "selection.json"}, {"--output", "selection.json", "tests"}} {
-		cmd := catalogTestCommand()
+		cmd := selectTestCommand()
 		cmd.SetArgs(args)
 		require.Error(t, cmd.Execute())
 	}
 }
 
-func TestPlanDoesNotExecuteArbitraryScriptsDuringDiscovery(t *testing.T) {
+func TestSelectDoesNotExecuteArbitraryScriptsDuringDiscovery(t *testing.T) {
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	planTestFile(t, "pytest.ini", "[pytest]\n")
 	viper.Set("command", "python arbitrary.py")
 	settings.Init()
 	planTestFile(t, "arbitrary.py", "raise AssertionError('must not execute')\n")
-	cmd := catalogTestCommand()
+	cmd := selectTestCommand()
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--output", "selection.json"})
@@ -137,7 +139,7 @@ func TestPlanDoesNotExecuteArbitraryScriptsDuringDiscovery(t *testing.T) {
 	require.Equal(t, "command planning requires a pytest invocation", selection.Commands[0].Reason)
 }
 
-func TestPlanStrictDiscoveryPreservesExistingOutputOnFailure(t *testing.T) {
+func TestSelectStrictDiscoveryPreservesExistingOutputOnFailure(t *testing.T) {
 	for _, scenario := range []string{"failed", "empty"} {
 		t.Run(scenario, func(t *testing.T) {
 			planRepositoryFixture(t)
@@ -150,7 +152,7 @@ func TestPlanStrictDiscoveryPreservesExistingOutputOnFailure(t *testing.T) {
 			viper.Set("strict_discovery", true)
 			settings.Init()
 			planTestFile(t, "selection.json", "existing selection")
-			cmd := catalogTestCommand()
+			cmd := selectTestCommand()
 			var output bytes.Buffer
 			cmd.SetOut(&output)
 			cmd.SetArgs([]string{"--output", "selection.json"})
@@ -161,4 +163,14 @@ func TestPlanStrictDiscoveryPreservesExistingOutputOnFailure(t *testing.T) {
 			require.Equal(t, "existing selection", string(saved))
 		})
 	}
+}
+
+func TestCollectionRecordsUnskippableFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	planTestFile(t, "tests/test_plain.py", "def test_plain(): pass\n")
+	planTestFile(t, "tests/marked/conftest.py", "# datadog_itr_unskippable\n")
+	planTestFile(t, "tests/marked/test_case.py", "def test_case(): pass\n")
+	fw := framework.NewPytest(nil)
+	require.Equal(t, []string{"tests/marked/test_case.py"}, unskippableFiles(fw, []string{"tests/marked/test_case.py", "tests/test_plain.py"}))
+	require.Equal(t, []string{}, unskippableFiles(fw, []string{"tests/test_plain.py"}))
 }

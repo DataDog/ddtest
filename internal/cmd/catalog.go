@@ -29,7 +29,7 @@ func planCheckout() (git.LocalGitData, error) {
 		return git.LocalGitData{}, err
 	}
 	if cwd != sourceRoot {
-		return git.LocalGitData{}, fmt.Errorf("run plan from the repository root")
+		return git.LocalGitData{}, fmt.Errorf("run select from the repository root")
 	}
 
 	selected := environment.GetGitCheckoutTags()

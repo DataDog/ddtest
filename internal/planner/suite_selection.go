@@ -24,14 +24,35 @@ type SuiteFileSelection struct {
 }
 
 // SelectDiscoveredSuiteTests selects collected suite identities without writing a worker plan.
-func SelectDiscoveredSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, tags map[string]string, telemetryClient telemetry.Client) (SuiteFileSelection, error) {
+// controls holds the skipping controls of the planning environment.
+func SelectDiscoveredSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, tags map[string]string, controls map[string]string, telemetryClient telemetry.Client) (SuiteFileSelection, error) {
 	if !completeRuntimeTags(tags) {
 		return SuiteFileSelection{}, fmt.Errorf("suite selection requires complete worker runtime tags")
 	}
-	return selectSuiteTests(ctx, tests, fw, testoptimization.NewSuiteSelectionClient(tags, telemetryClient))
+	return selectSuiteTests(ctx, tests, fw, controls, testoptimization.NewSuiteSelectionClient(tags, telemetryClient))
 }
 
-func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, client testOptimizationClient) (SuiteFileSelection, error) {
+// WithUnskippableFiles answers unskippable-marker checks from files found at collection instead of reading sources.
+// A nil list means collection did not check, so every file counts as unskippable.
+func WithUnskippableFiles(fw framework.Framework, files []string) framework.Framework {
+	marked := map[string]bool{}
+	for _, file := range files {
+		marked[normalizeSuiteSourceFile(file)] = true
+	}
+	return collectedMarkers{Framework: fw, checked: files != nil, marked: marked}
+}
+
+type collectedMarkers struct {
+	framework.Framework
+	checked bool
+	marked  map[string]bool
+}
+
+func (c collectedMarkers) HasUnskippableMarker(testFile string) bool {
+	return !c.checked || c.marked[normalizeSuiteSourceFile(testFile)]
+}
+
+func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, controls map[string]string, client testOptimizationClient) (SuiteFileSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return SuiteFileSelection{}, err
 	}
@@ -52,7 +73,7 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 		}
 		tp.testFiles[file] = struct{}{}
 	}
-	if SuiteSelectionPolicyReason(nil) != "" {
+	if SuiteSelectionPolicyReason(controls) != "" {
 		return SuiteFileSelection{RunnableFiles: slices.Sorted(maps.Keys(tp.testFiles))}, nil
 	}
 	if err := client.Initialize(nil); err != nil {
@@ -100,7 +121,7 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 	}, nil
 }
 
-// SuiteSelectionPolicyReason reports worker controls that require execution.
+// SuiteSelectionPolicyReason reports skipping controls in variables that require execution.
 func SuiteSelectionPolicyReason(variables map[string]string) string {
 	for _, control := range []struct {
 		key      string
@@ -110,9 +131,6 @@ func SuiteSelectionPolicyReason(variables map[string]string) string {
 		{"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING", true},
 	} {
 		value, exists := variables[control.key]
-		if !exists {
-			value, exists = os.LookupEnv(control.key)
-		}
 		if !exists {
 			continue
 		}

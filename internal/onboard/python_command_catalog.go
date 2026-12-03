@@ -27,6 +27,7 @@ type PythonCICommand struct {
 	PythonVersion      string            `json:"python_version"`
 	Packages           string            `json:"packages"`
 	CandidateTestFiles []string          `json:"candidate_test_files"`
+	UnskippableFiles   []string          `json:"unskippable_files"`
 	Unresolved         string            `json:"unresolved,omitempty"`
 }
 type PythonCatalogCommand struct {

@@ -933,13 +933,14 @@ without running them. `onboard --apply --yes` adds recognized setup first. See
 [agent coordination](onboarding.md#agent-coordination-and-fresh-results) for
 bounded resume, setup facts, services, exclusions and freshness guarantees.
 
-## Plan command decisions
+## Select CI test commands
 
-Run command planning from the repository root in an environment that contains pytest, its plugins, project dependencies, and ddtrace with discovery support.
+`ddtest select` decides whether a CI test command can skip.
+Run it from the repository root in an environment that contains pytest, its plugins, project dependencies, and ddtrace with discovery support.
 Configure Datadog credentials as for normal planning.
 
 ```sh
-ddtest plan --output selection.json
+ddtest select --output selection.json
 ```
 
 This mode currently supports Python with pytest.
@@ -950,13 +951,14 @@ Pytest receives the original arguments, configuration, and inherited options.
 Use the existing command override to select another invocation:
 
 ```sh
-ddtest plan --command '.venv/bin/python -m pytest --maxfail=1 tests/unit' \
+ddtest select --command '.venv/bin/python -m pytest --maxfail=1 tests/unit' \
   --output selection.json
 ```
 
 Runtime configuration uses the selected Python interpreter or explicit `--runtime-tags`.
 For a `pytest` entry point, provide complete runtime tags or use `python -m pytest` so the interpreter is explicit.
-The planner uses its existing source checks for unskippable markers.
+Collection runs the existing source checks for unskippable markers and records the marked files as `unskippable_files`.
+The decision reads that list instead of reading the files again.
 
 The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
 It records a decision and reason for each command and job.
@@ -965,7 +967,10 @@ Discovery failures, empty inventories, incomplete identities, and disabled skipp
 With `--strict-discovery`, collection failures stop planning without replacing an existing selection file.
 Unskippable markers and Attempt to Fix tests also require execution.
 
-Full collection requires the test environment during planning.
-The selected jobs can avoid test execution, but planning does not promise to avoid dependency setup.
+`select` accepts the root flags `--platform`, `--framework`, `--command`, `--test-skipping-mode`, `--strict-discovery`, and `--runtime-tags`.
+The other root flags configure `plan` and `run`, and `select` rejects them.
+
+Full collection requires the test environment during selection.
+The selected jobs can avoid test execution, but selection does not promise to avoid dependency setup.
 Existing saved worker plans and response caches remain unchanged.
-Without `--output`, normal planning retains its existing behavior.
+`ddtest plan` keeps its existing behavior.

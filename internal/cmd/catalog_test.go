@@ -32,7 +32,7 @@ func TestPlanCheckoutUsesSelectedGitIdentity(t *testing.T) {
 	require.NoError(t, os.Mkdir("nested", 0755))
 	t.Chdir("nested")
 	_, err = planCheckout()
-	require.ErrorContains(t, err, "run plan from the repository root")
+	require.ErrorContains(t, err, "run select from the repository root")
 }
 
 func TestWriteSelectionWritesACompleteResult(t *testing.T) {

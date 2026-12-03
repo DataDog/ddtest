@@ -60,6 +60,7 @@ func collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel)
 			command.Configurations = tags
 			command.PythonVersion = pythonMajorMinor(tags["runtime.version"])
 			setCollectedTests(&command, collected)
+			command.UnskippableFiles = unskippableFiles(fw, command.CandidateTestFiles)
 			if settings.GetStrictDiscovery() && command.Unresolved != "" {
 				return onboard.PythonCICommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
 			}
@@ -75,6 +76,17 @@ func pythonMajorMinor(version string) string {
 		return strings.Join(parts[:2], ".")
 	}
 	return version
+}
+
+// unskippableFiles runs the source checks for unskippable markers where the sources are, at collection.
+func unskippableFiles(fw framework.Framework, files []string) []string {
+	marked := []string{}
+	for _, file := range files {
+		if fw.HasUnskippableMarker(file) {
+			marked = append(marked, file)
+		}
+	}
+	return marked
 }
 
 func setCollectedTests(command *onboard.PythonCICommand, tests []testoptimization.Test) {
