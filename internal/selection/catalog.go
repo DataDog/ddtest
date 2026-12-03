@@ -2,8 +2,6 @@ package selection
 
 import "github.com/DataDog/ddtest/internal/testoptimization"
 
-const CommandCatalogSchemaVersion = 1
-
 // CICommandJob retains the commands declared by one concrete CI job.
 type CICommandJob struct {
 	Name         string            `json:"name"`
@@ -16,16 +14,6 @@ type CICommandJob struct {
 	Unresolved   []string          `json:"unresolved,omitempty"`
 }
 
-type CommandCatalog struct {
-	SchemaVersion int          `json:"schema_version"`
-	CIProvider    string       `json:"ci_provider,omitempty"`
-	Source        string       `json:"source"`
-	TestLevel     string       `json:"test_level"`
-	RepositoryURL string       `json:"repository_url"`
-	SHA           string       `json:"sha"`
-	Jobs          []CatalogJob `json:"jobs"`
-	Unresolved    []string     `json:"unresolved,omitempty"`
-}
 type CatalogJob struct {
 	CICommandJob
 	Commands []CatalogCommand `json:"commands"`

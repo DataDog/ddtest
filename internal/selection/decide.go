@@ -2,90 +2,223 @@ package selection
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/telemetry"
 )
 
-// plannerEnvironment reads, once, the planner's values of the variables that decide what Datadog answers and
-// whether skipping can happen. Selection compares the workers' declared values with these.
-func plannerEnvironment() map[string]string {
-	environment := map[string]string{}
-	for _, key := range []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
-		if value, exists := os.LookupEnv(key); exists {
-			environment[key] = value
-		}
-	}
-	return environment
-}
+// plannerVariables are the identity variables the planner's requests use, and the skipping controls.
+var plannerVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"}
 
-func selectCatalogCommands(ctx context.Context, catalog CommandCatalog, plannerEnv map[string]string, telemetryClient telemetry.Client) (catalogSelection, error) {
+// requestVariables are the identity variables Datadog requests read from the process environment.
+var requestVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS"}
+
+// ignoredSelectVariables are the identity variables of the select process that an inventory overrides.
+var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TEST_MANAGEMENT_ENABLED"}
+
+// decideInventories decides every command of the inventories. checkout reports whether this process collected
+// them in its own checkout; otherwise the inventories' git values and identities are the ones Datadog is asked about.
+func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, telemetryClient telemetry.Client) (catalogSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return catalogSelection{}, err
 	}
-	seen := map[string]bool{}
-	for _, job := range catalog.Jobs {
-		for _, command := range job.Commands {
-			if seen[command.ID] {
-				return catalogSelection{}, fmt.Errorf("duplicate command identity %q", command.ID)
-			}
-			seen[command.ID] = true
+	if err := checkInventories(inventories); err != nil {
+		return catalogSelection{}, err
+	}
+	result := catalogSelection{SchemaVersion: 1, TestLevel: "suite", Commands: []commandSelection{}, Jobs: []jobSelection{}}
+	if len(inventories) > 0 {
+		git := inventories[0].Git
+		result.RepositoryURL, result.SHA = git[constants.GitRepositoryURL], git[constants.GitCommitSHA]
+		if !checkout {
+			environment.AddCITagsMap(git)
 		}
 	}
-	result := catalogSelection{SchemaVersion: 1, RepositoryURL: catalog.RepositoryURL, SHA: catalog.SHA,
-		TestLevel: "suite", Commands: []commandSelection{}, Jobs: []jobSelection{}, Unresolved: catalog.Unresolved}
-	for _, job := range catalog.Jobs {
-		planned := jobSelection{CICommandJob: job.CICommandJob, Decision: "run",
-			Reason: "job contains unresolved commands", Commands: []string{}}
-		allSkip := len(job.Commands) > 0 && len(job.Unresolved) == 0
-		for _, command := range job.Commands {
-			if err := ctx.Err(); err != nil {
-				return catalogSelection{}, err
+	// The select process can only turn skipping off. With live collection its controls are the inventory's.
+	selectControls := disablingSkippingControls()
+	noticed := map[string]bool{}
+	for _, inventory := range inventories {
+		for _, inventoryJob := range inventory.Jobs {
+			job := CatalogJob{CICommandJob: CICommandJob{Name: inventoryJob.Name, Unresolved: inventoryJob.Unresolved}}
+			if len(inventoryJob.Commands) > 0 {
+				job.Variables = workerVariables(inventoryJob.Commands[0])
 			}
-			decision := commandSelection{CatalogCommand: command, Job: job.Name, Decision: "run",
-				RunnableFiles: slices.Clone(command.CandidateTestFiles)}
-			decision.Reason = commandPlanningGap(job, command, catalog.RepositoryURL, plannerEnv)
-			if decision.Reason == "" {
-				base, _ := decisionFramework(command.Framework)
-				fw := planner.WithUnskippableFiles(base, command.UnskippableFiles)
-				selected, err := planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, plannerEnv, telemetryClient)
-				switch {
-				case ctx.Err() != nil:
-					return catalogSelection{}, ctx.Err()
-				case err != nil:
-					decision.Reason = "suite planning unavailable: " + err.Error()
-				default:
-					decision.RunnableFiles = selected.RunnableFiles
-					decision.UnskippableSuites = selected.UnskippableSuites
-					decision.Reason = "runnable suites"
-					if selected.UnskippableSuites > 0 {
-						decision.Reason = "unskippable suites require execution"
-					}
-					if len(selected.RunnableFiles) == 0 {
-						decision.Decision, decision.Reason = "skip", "all current suites skippable"
-					}
+			planned := jobSelection{CICommandJob: job.CICommandJob, Decision: "run",
+				Reason: "job contains unresolved commands", Commands: []string{}}
+			allSkip := len(inventoryJob.Commands) > 0 && len(job.Unresolved) == 0
+			for _, inventoryCommand := range inventoryJob.Commands {
+				if err := ctx.Err(); err != nil {
+					return catalogSelection{}, err
 				}
+				if !checkout {
+					noticeIgnoredSelectVariables(inventoryCommand.Identity, noticed)
+				}
+				job.Variables = workerVariables(inventoryCommand)
+				command := catalogCommand(inventoryCommand)
+				if command.Unresolved == "" && !checkout {
+					command.Unresolved = suitePlanningPolicy(selectControls)
+				}
+				decision, err := decideCommand(ctx, job, command, inventoryCommand.Identity, selectControls, result.RepositoryURL, checkout, telemetryClient)
+				if err != nil {
+					return catalogSelection{}, err
+				}
+				allSkip = allSkip && decision.Decision == "skip"
+				planned.Commands = append(planned.Commands, command.ID)
+				result.Commands = append(result.Commands, decision)
 			}
-			allSkip = allSkip && decision.Decision == "skip"
-			planned.Commands = append(planned.Commands, command.ID)
-			result.Commands = append(result.Commands, decision)
+			if allSkip {
+				planned.Decision, planned.Reason = "skip", "all commands skippable"
+			} else if len(job.Unresolved) == 0 && len(inventoryJob.Commands) > 0 {
+				planned.Reason = "a command requires execution"
+			}
+			result.Jobs = append(result.Jobs, planned)
 		}
-		if allSkip {
-			planned.Decision, planned.Reason = "skip", "all commands skippable"
-		} else if len(job.Unresolved) == 0 && len(job.Commands) > 0 {
-			planned.Reason = "a command requires execution"
-		}
-		result.Jobs = append(result.Jobs, planned)
 	}
+	recordSelectedJobs(telemetryClient, result.Jobs)
 	return result, nil
+}
+
+func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, identity, selectControls map[string]string, repositoryURL string, checkout bool, telemetryClient telemetry.Client) (commandSelection, error) {
+	plannerEnv := map[string]string{}
+	for _, key := range plannerVariables {
+		if value, exists := identity[key]; exists {
+			plannerEnv[key] = value
+		}
+	}
+	maps.Copy(plannerEnv, selectControls)
+	decision := commandSelection{CatalogCommand: command, Job: job.Name, Decision: "run",
+		RunnableFiles: slices.Clone(command.CandidateTestFiles)}
+	decision.Reason = commandPlanningGap(job, command, repositoryURL, plannerEnv)
+	if decision.Reason != "" {
+		return decision, nil
+	}
+	base, _ := decisionFramework(command.Framework)
+	fw := planner.WithUnskippableFiles(base, command.UnskippableFiles)
+	var selected planner.SuiteFileSelection
+	err := withRequestIdentity(identity, !checkout, func() error {
+		var err error
+		selected, err = planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, plannerEnv, checkout, telemetryClient)
+		return err
+	})
+	switch {
+	case ctx.Err() != nil:
+		return commandSelection{}, ctx.Err()
+	case err != nil:
+		decision.Reason = "suite planning unavailable: " + err.Error()
+	default:
+		decision.RunnableFiles = selected.RunnableFiles
+		decision.UnskippableSuites = selected.UnskippableSuites
+		decision.Reason = "runnable suites"
+		if selected.UnskippableSuites > 0 {
+			decision.Reason = "unskippable suites require execution"
+		}
+		if len(selected.RunnableFiles) == 0 {
+			decision.Decision, decision.Reason = "skip", "all current suites skippable"
+		}
+	}
+	return decision, nil
+}
+
+// catalogCommand is the selection record of an inventory command.
+func catalogCommand(command InventoryCommand) CatalogCommand {
+	return CatalogCommand{
+		DiscoveredTests:    command.Tests,
+		CommandInvocation:  CommandInvocation{ID: command.ID, Argv: command.Argv, Cwd: command.Cwd},
+		Framework:          command.Framework,
+		Service:            command.Service,
+		Env:                command.Env,
+		TestLevel:          command.TestLevel,
+		Configurations:     command.Configurations,
+		RuntimeVersion:     majorMinor(command.Configurations["runtime.version"]),
+		CandidateTestFiles: candidateTestFiles(command.Tests),
+		UnskippableFiles:   command.UnskippableFiles,
+		Unresolved:         command.usableReason(),
+	}
+}
+
+// workerVariables are the identity and skipping controls the command's workers run with.
+func workerVariables(command InventoryCommand) map[string]string {
+	variables := map[string]string{"DD_SERVICE": command.Service, "DD_ENV": command.Env}
+	for _, key := range []string{"DD_TAGS", "_CI_DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
+		if value, exists := command.Identity[key]; exists {
+			variables[key] = value
+		}
+	}
+	return variables
+}
+
+// disablingSkippingControls returns the skipping controls of this process that turn skipping off, or can't be read.
+func disablingSkippingControls() map[string]string {
+	controls := map[string]string{}
+	for _, key := range []string{"DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
+		if value, exists := os.LookupEnv(key); exists && suitePlanningPolicy(map[string]string{key: value}) != "" {
+			controls[key] = value
+		}
+	}
+	return controls
+}
+
+// noticeIgnoredSelectVariables says, once per variable, that the select process's value doesn't apply.
+func noticeIgnoredSelectVariables(identity map[string]string, noticed map[string]bool) {
+	for _, key := range ignoredSelectVariables {
+		value, exists := os.LookupEnv(key)
+		recorded, recordedExists := identity[key]
+		if noticed[key] || (exists == recordedExists && value == recorded) {
+			continue
+		}
+		noticed[key] = true
+		slog.Info("Ignoring the select process's value; the inventory sets it", "variable", key)
+	}
+}
+
+// withRequestIdentity runs fn with the process's request identity set to the inventory's, when apply is true.
+func withRequestIdentity(identity map[string]string, apply bool, fn func() error) error {
+	if !apply {
+		return fn()
+	}
+	previous := map[string]*string{}
+	for _, key := range requestVariables {
+		if value, exists := os.LookupEnv(key); exists {
+			previous[key] = &value
+		} else {
+			previous[key] = nil
+		}
+		if value, exists := identity[key]; exists {
+			_ = os.Setenv(key, value)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	}
+	defer func() {
+		for key, value := range previous {
+			if value == nil {
+				_ = os.Unsetenv(key)
+			} else {
+				_ = os.Setenv(key, *value)
+			}
+		}
+	}()
+	return fn()
+}
+
+// recordSelectedJobs reports how many jobs select decided and how many it skips.
+func recordSelectedJobs(telemetryClient telemetry.Client, jobs []jobSelection) {
+	skipped := 0
+	for _, job := range jobs {
+		if job.Decision == "skip" {
+			skipped++
+		}
+	}
+	telemetry.SelectionJobs(telemetryClient, len(jobs), len(jobs)-skipped, skipped)
 }
 
 func commandPlanningGap(job CatalogJob, command CatalogCommand, repositoryURL string, plannerEnv map[string]string) string {
@@ -110,7 +243,7 @@ func commandPlanningGap(job CatalogJob, command CatalogCommand, repositoryURL st
 		if command.TestLevel != "suite" {
 			return "command planning supports suite level only"
 		}
-		if command.Service != runmetadata.ResolveServiceName(repositoryURL) || command.Env != runmetadata.EnvironmentName(plannerEnv["DD_ENV"]) {
+		if command.Service != planningIdentityValue("DD_SERVICE", plannerEnv["DD_SERVICE"], repositoryURL) || command.Env != runmetadata.EnvironmentName(plannerEnv["DD_ENV"]) {
 			return "worker identity override requires separate planning"
 		}
 	}

@@ -117,14 +117,3 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 	}
 	return configurations, nil
 }
-
-// CommandVariables retains identity and execution controls for later planning.
-func (p *Python) CommandVariables(service string) map[string]string {
-	variables := map[string]string{"DD_SERVICE": service, "DD_ENV": p.CommandEnvironmentName()}
-	for _, key := range []string{"DD_TAGS", "_CI_DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
-		if value, exists := os.LookupEnv(key); exists {
-			variables[key] = value
-		}
-	}
-	return variables
-}

@@ -274,6 +274,13 @@ func TestDiscovery(client Client, mode TestDiscoveryMode, success bool, platform
 	}
 }
 
+// SelectionJobs records how many jobs one selection decided, how many must run and how many it skips.
+func SelectionJobs(client Client, discovered, runnable, skipped int) {
+	distribution(client, "ddtest.planning.jobs", []string{"state:discovered"}, float64(discovered))
+	distribution(client, "ddtest.planning.jobs", []string{"state:runnable"}, float64(runnable))
+	distribution(client, "ddtest.planning.jobs", []string{"state:fully_skipped"}, float64(skipped))
+}
+
 // Planning records the decisions and estimates from one completed plan.
 func Planning(client Client, metrics PlanningMetrics) {
 	commonTags := planningTags(metrics.Attributes)

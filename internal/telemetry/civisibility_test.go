@@ -400,3 +400,18 @@ func assertRecordedMetrics(t *testing.T, got, want []recordedMetric) {
 		}
 	}
 }
+
+func TestSelectionJobs(t *testing.T) {
+	client := &recordingClient{}
+	SelectionJobs(client, 3, 1, 2)
+	want := []recordedMetric{
+		{kind: "distribution", name: "ddtest.planning.jobs", tags: []string{"state:discovered"}, value: 3},
+		{kind: "distribution", name: "ddtest.planning.jobs", tags: []string{"state:runnable"}, value: 1},
+		{kind: "distribution", name: "ddtest.planning.jobs", tags: []string{"state:fully_skipped"}, value: 2},
+	}
+	if !slices.EqualFunc(client.metrics, want, func(a, b recordedMetric) bool {
+		return a.kind == b.kind && a.name == b.name && slices.Equal(a.tags, b.tags) && a.value == b.value
+	}) {
+		t.Fatalf("SelectionJobs() metrics = %#v, want %#v", client.metrics, want)
+	}
+}

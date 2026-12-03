@@ -976,3 +976,39 @@ Full collection requires the test environment during selection.
 The selected jobs can avoid test execution, but selection does not promise to avoid dependency setup.
 Existing saved worker plans and response caches remain unchanged.
 `ddtest plan` keeps its existing behavior.
+
+### Collect in one place, select in another
+
+Collection needs the test environment; the decision needs Datadog credentials.
+To keep credentials out of the test environment, split the two:
+
+```sh
+# in the test environment, at the repository root; no credentials needed
+ddtest collect --command '.venv/bin/python -m pytest tests/unit' --output inventory.json
+
+# where the credentials are; no checkout, test files or Python needed
+ddtest select --inventory inventory.json --output selection.json
+```
+
+`ddtest collect` accepts the same root flags as `select` and collects exactly as `select` does.
+It writes one inventory file: the checkout's git values, and for each job its commands with their collected tests, runtime configuration, unskippable files, and the identity their workers report.
+The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
+`collect` sends nothing to Datadog, and turns off the instrumentation telemetry of the command it collects.
+Only the variables that change the decision are recorded: `DD_SERVICE`, `DD_ENV`, `_CI_DD_ENV`, `DD_TAGS`, `_CI_DD_TAGS`, `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, `DD_TEST_OPTIMIZATION_RUNTIME_TAGS`, `DD_CIVISIBILITY_ITR_ENABLED`, `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING`, `_DD_CIVISIBILITY_ITR_SUITE_MODE`, and `DD_TEST_MANAGEMENT_ENABLED`.
+No other variable, and no credential, reaches the file.
+
+`ddtest select --inventory` decides as `select` with live collection would have, and writes the same selection file.
+It takes no collection flags or test patterns.
+Repeat `--inventory` when jobs were collected in different places.
+Datadog is asked about the inventory's repository, commit and worker identity, not the select process's:
+
+- `DD_SERVICE`, `DD_ENV`, `DD_TAGS` and `DD_TEST_MANAGEMENT_ENABLED` of the select process are ignored, with a notice.
+- `DD_CIVISIBILITY_ITR_ENABLED=false` and `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=true` apply and keep every command runnable. The select process can turn skipping off, never on.
+- When `DD_GIT_REPOSITORY_URL` or `DD_GIT_COMMIT_SHA` is set and differs from the inventory, select fails.
+- Select uploads no git metadata from its working directory. The commit's git metadata must reach Datadog from the checkout, as it does for any Test Impact Analysis run.
+
+An inventory is untrusted input, since repository code produced it.
+A command whose entry is incomplete, records collection errors, or lacks its identity or unskippable files stays runnable.
+An inventory of a schema version this ddtest doesn't know is ignored with a warning, and its jobs get no decision.
+Select fails, and leaves an existing selection file in place, when an inventory doesn't decode, is larger than 256 MiB, has no repository URL or commit SHA, names a test or unskippable file outside the repository, or repeats a command ID, or when a job appears in two inventories or the inventories name different commits.
+A job that is in no inventory gets no decision; run every job without a decision.

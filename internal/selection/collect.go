@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/DataDog/ddtest/internal/buildinfo"
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
@@ -21,13 +23,12 @@ import (
 )
 
 // CommandPlatform is what a platform provides so select can collect its test commands: whether a command runs
-// a framework, the environment name and skipping level the command's workers report, the variables that decide
-// skipping, and the runtime tags of the interpreter the command runs. Python implements it; another platform joins select by implementing it.
+// a framework, the environment name and skipping level the command's workers report, and the runtime tags of the
+// interpreter the command runs. Python implements it; another platform joins select by implementing it.
 type CommandPlatform interface {
 	platform.Platform
 	CommandEnvironmentName() string
 	CommandTestSkippingLevel(override settings.TestSkippingLevel) settings.TestSkippingLevel
-	CommandVariables(service string) map[string]string
 	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
 	RunsFramework(name string, argv []string) bool
 }
@@ -39,14 +40,14 @@ type CommandFramework interface {
 	framework.CommandDiscoverer
 }
 
-func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (CommandCatalog, error) {
+func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (Inventory, error) {
 	commandPlatform, ok := s.platform.(CommandPlatform)
 	if !ok {
-		return CommandCatalog{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
+		return Inventory{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
 	}
 	collector, ok := s.framework.(CommandFramework)
 	if !ok {
-		return CommandCatalog{}, fmt.Errorf("select does not support framework %q", s.framework.Name())
+		return Inventory{}, fmt.Errorf("select does not support framework %q", s.framework.Name())
 	}
 	fw := s.framework
 	telemetry.RecordCLICommandAttributes(s.telemetryClient, telemetry.CLICommandAttributes{
@@ -56,40 +57,60 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 	})
 	checkout, err := repositoryCheckout()
 	if err != nil {
-		return CommandCatalog{}, err
+		return Inventory{}, err
 	}
 	executable, args := fw.Command()
 	argv := append([]string{executable}, args...)
-	service := runmetadata.ResolveServiceName(checkout.RepositoryURL)
-	command := CatalogCommand{CommandInvocation: CommandInvocation{ID: fw.Name(), Argv: argv, Cwd: "."}, Framework: fw.Name(), Service: service, Env: commandPlatform.CommandEnvironmentName(), TestLevel: commandPlatform.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
-	variables := commandPlatform.CommandVariables(service)
+	identity := collectionIdentity()
+	command := InventoryCommand{ID: fw.Name(), Argv: argv, Cwd: ".", Framework: fw.Name(),
+		Service: runmetadata.ResolveServiceName(checkout.RepositoryURL), Env: commandPlatform.CommandEnvironmentName(),
+		TestLevel: commandPlatform.CommandTestSkippingLevel(mode).String(), Identity: identity, Errors: []string{}}
 	if !commandPlatform.RunsFramework(fw.Name(), argv) {
-		command.Unresolved = "command planning requires a " + fw.Name() + " invocation"
-	} else if reason := suitePlanningPolicy(variables); reason != "" {
-		command.Unresolved = reason
+		command.Errors = append(command.Errors, "command planning requires a "+fw.Name()+" invocation")
+	} else if reason := suitePlanningPolicy(identity); reason != "" {
+		command.Errors = append(command.Errors, reason)
 	} else {
 		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		if collectErr != nil {
 			if settings.GetStrictDiscovery() {
-				return CommandCatalog{}, fmt.Errorf("full discovery failed: %w", collectErr)
+				return Inventory{}, fmt.Errorf("full discovery failed: %w", collectErr)
 			}
-			command.Unresolved = "full discovery failed: " + collectErr.Error()
+			command.Errors = append(command.Errors, "full discovery failed: "+collectErr.Error())
 		} else {
 			tags, configErr := commandPlatform.CommandConfigurations(ctx, argv)
 			if configErr != nil {
-				command.Unresolved = "runtime configuration unavailable: " + configErr.Error()
+				command.Errors = append(command.Errors, "runtime configuration unavailable: "+configErr.Error())
 			}
 			command.Configurations = tags
-			command.RuntimeVersion = majorMinor(tags["runtime.version"])
-			setCollectedTests(&command, collected)
-			command.UnskippableFiles = unskippableFiles(fw, command.CandidateTestFiles)
-			if settings.GetStrictDiscovery() && command.Unresolved != "" {
-				return CommandCatalog{}, fmt.Errorf("%s", command.Unresolved)
+			command.Tests = collected
+			if len(collected) == 0 {
+				command.Errors = append(command.Errors, "full discovery returned no tests")
+			}
+			command.UnskippableFiles = unskippableFiles(fw, candidateTestFiles(collected))
+			if settings.GetStrictDiscovery() && len(command.Errors) > 0 {
+				return Inventory{}, fmt.Errorf("%s", strings.Join(command.Errors, "; "))
 			}
 		}
-
 	}
-	return CommandCatalog{SchemaVersion: CommandCatalogSchemaVersion, Source: "project", TestLevel: "suite", RepositoryURL: checkout.RepositoryURL, SHA: checkout.CommitSha, Jobs: []CatalogJob{{CICommandJob: CICommandJob{Name: fw.Name(), Variables: variables}, Commands: []CatalogCommand{command}}}}, ctx.Err()
+	command.Complete = len(command.Errors) == 0
+	return Inventory{
+		SchemaVersion: InventorySchemaVersion,
+		Producer:      InventoryProducer{Name: "ddtest", Version: buildinfo.CurrentVersion(), CreatedAt: time.Now().UTC().Format(time.RFC3339)},
+		Source:        "project",
+		Git:           checkout.Tags,
+		Jobs:          []InventoryJob{{Name: fw.Name(), Unresolved: []string{}, Commands: []InventoryCommand{command}}},
+	}, ctx.Err()
+}
+
+// collectionIdentity reads the allowlisted variables of the collection environment.
+func collectionIdentity() map[string]string {
+	identity := map[string]string{}
+	for _, key := range inventoryIdentityVariables {
+		if value, exists := os.LookupEnv(key); exists {
+			identity[key] = value
+		}
+	}
+	return identity
 }
 
 func majorMinor(version string) string {
@@ -111,44 +132,49 @@ func unskippableFiles(fw framework.Framework, files []string) []string {
 	return marked
 }
 
-func setCollectedTests(command *CatalogCommand, tests []testoptimization.Test) {
-	command.DiscoveredTests = tests
+// candidateTestFiles are the source files of the collected tests, sorted.
+func candidateTestFiles(tests []testoptimization.Test) []string {
 	files := map[string]bool{}
 	for _, test := range tests {
 		if test.SuiteSourceFile != "" {
 			files[test.SuiteSourceFile] = true
 		}
 	}
-	command.CandidateTestFiles = append([]string{}, slices.Sorted(maps.Keys(files))...)
-	if len(tests) == 0 {
-		command.Unresolved = "full discovery returned no tests"
-	}
+	return append([]string{}, slices.Sorted(maps.Keys(files))...)
+}
+
+// collectedCheckout is the checkout a collection reads: its git values as requests send them.
+type collectedCheckout struct {
+	RepositoryURL string
+	Tags          map[string]string
 }
 
 // repositoryCheckout reads the checkout identity requests use, and requires the repository root.
-func repositoryCheckout() (git.LocalGitData, error) {
+func repositoryCheckout() (collectedCheckout, error) {
 	metadata, err := git.GetLocalGitData()
 	if err != nil {
-		return git.LocalGitData{}, fmt.Errorf("read checkout metadata: %w", err)
+		return collectedCheckout{}, fmt.Errorf("read checkout metadata: %w", err)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return git.LocalGitData{}, err
+		return collectedCheckout{}, err
 	}
 	sourceRoot, err := filepath.EvalSymlinks(metadata.SourceRoot)
 	if err != nil {
-		return git.LocalGitData{}, err
+		return collectedCheckout{}, err
 	}
 	cwd, err = filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return git.LocalGitData{}, err
+		return collectedCheckout{}, err
 	}
 	if cwd != sourceRoot {
-		return git.LocalGitData{}, fmt.Errorf("run select from the repository root")
+		return collectedCheckout{}, fmt.Errorf("run select from the repository root")
 	}
 
 	selected := environment.GetGitCheckoutTags()
-	metadata.RepositoryURL = selected[constants.GitRepositoryURL]
-	metadata.CommitSha = selected[constants.GitCommitSHA]
-	return metadata, nil
+	tags := map[string]string{}
+	for _, key := range inventoryGitTags {
+		tags[key] = selected[key]
+	}
+	return collectedCheckout{RepositoryURL: tags[constants.GitRepositoryURL], Tags: tags}, nil
 }

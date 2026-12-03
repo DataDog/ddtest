@@ -25,11 +25,12 @@ type SuiteFileSelection struct {
 
 // SelectDiscoveredSuiteTests selects collected suite identities without writing a worker plan.
 // controls holds the skipping controls of the planning environment.
-func SelectDiscoveredSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, tags map[string]string, controls map[string]string, telemetryClient telemetry.Client) (SuiteFileSelection, error) {
+// checkout reports whether the process runs in the repository's checkout, which can upload its git metadata.
+func SelectDiscoveredSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, tags map[string]string, controls map[string]string, checkout bool, telemetryClient telemetry.Client) (SuiteFileSelection, error) {
 	if !completeRuntimeTags(tags) {
 		return SuiteFileSelection{}, fmt.Errorf("suite selection requires complete worker runtime tags")
 	}
-	return selectSuiteTests(ctx, tests, fw, controls, testoptimization.NewSuiteSelectionClient(tags, telemetryClient))
+	return selectSuiteTests(ctx, tests, fw, controls, testoptimization.NewSuiteSelectionClient(tags, checkout, telemetryClient))
 }
 
 // WithUnskippableFiles answers unskippable-marker checks from files found at collection instead of reading sources.
@@ -66,10 +67,6 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 		file := normalizeSuiteSourceFile(test.SuiteSourceFile)
 		if test.Name == "" || test.Suite == "" || file == "" || !filepath.IsLocal(file) {
 			return SuiteFileSelection{}, fmt.Errorf("full discovery returned an incomplete test identity or source file")
-		}
-		info, err := os.Stat(filepath.FromSlash(file))
-		if err != nil || info.IsDir() {
-			return SuiteFileSelection{}, fmt.Errorf("full discovery source file is unavailable: %s", file)
 		}
 		// The collected command runs every file it collected. A ddtest runner exclusion from the environment
 		// filters tests inside the shared discovery step, but must not turn their files into skips.

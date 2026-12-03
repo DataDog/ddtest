@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -13,11 +14,23 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// selectRootFlags are the root flags that apply to select; the others configure node splitting and running.
-var selectRootFlags = []string{"platform", "framework", "command", "test-skipping-mode", "strict-discovery", "runtime-tags"}
+// collectionRootFlags are the root flags that apply to collection, in collect and select; the others configure
+// node splitting and running.
+var collectionRootFlags = []string{"platform", "framework", "command", "test-skipping-mode", "strict-discovery", "runtime-tags"}
 
 func addSelectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write CI command decisions as JSON")
+	cmd.Flags().StringArray("inventory", nil, "Decide from an inventory that ddtest collect wrote, instead of collecting (repeat for inventories collected in different places)")
+	showOnlyCollectionRootFlags(cmd)
+}
+
+func addCollectFlags(cmd *cobra.Command) {
+	cmd.Flags().String("output", "", "Write the collected test commands as an inventory JSON file")
+	showOnlyCollectionRootFlags(cmd)
+}
+
+// showOnlyCollectionRootFlags makes help and usage list only the root flags that apply to collection.
+func showOnlyCollectionRootFlags(cmd *cobra.Command) {
 	// The root's help and usage functions render the command they are given.
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
 		defer hideOtherRootFlags(c)()
@@ -34,11 +47,11 @@ func addSelectFlags(cmd *cobra.Command) {
 	})
 }
 
-// hideOtherRootFlags hides the inherited flags select doesn't use and returns a function that shows them again.
+// hideOtherRootFlags hides the inherited flags collection doesn't use and returns a function that shows them again.
 func hideOtherRootFlags(cmd *cobra.Command) func() {
 	var hidden []*pflag.Flag
 	cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
-		if !flag.Hidden && !slices.Contains(selectRootFlags, flag.Name) {
+		if !flag.Hidden && !slices.Contains(collectionRootFlags, flag.Name) {
 			flag.Hidden = true
 			hidden = append(hidden, flag)
 		}
@@ -55,36 +68,84 @@ func selectFlag(cmd *cobra.Command, name string) string {
 	return value
 }
 
+func selectInventories(cmd *cobra.Command) []string {
+	inventories, _ := cmd.Flags().GetStringArray("inventory")
+	return inventories
+}
+
 func validateSelectArguments(cmd *cobra.Command, args []string) error {
 	if selectFlag(cmd, "output") == "" {
 		return fmt.Errorf("select requires --output")
 	}
+	if len(selectInventories(cmd)) > 0 {
+		var collection []string
+		cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
+			if flag.Changed {
+				collection = append(collection, "--"+flag.Name)
+			}
+		})
+		if len(collection) > 0 || len(args) != 0 || settings.GetTestsLocation() != "" {
+			return fmt.Errorf("select --inventory decides from the inventory; it does not collect, so drop %s", strings.Join(append(collection, args...), ", "))
+		}
+		return nil
+	}
+	return validateCollectionArguments(cmd, args)
+}
+
+func validateCollectArguments(cmd *cobra.Command, args []string) error {
+	if selectFlag(cmd, "output") == "" {
+		return fmt.Errorf("collect requires --output")
+	}
+	return validateCollectionArguments(cmd, args)
+}
+
+func validateCollectionArguments(cmd *cobra.Command, args []string) error {
 	var unsupported []string
 	cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
-		if flag.Changed && !slices.Contains(selectRootFlags, flag.Name) {
+		if flag.Changed && !slices.Contains(collectionRootFlags, flag.Name) {
 			unsupported = append(unsupported, "--"+flag.Name)
 		}
 	})
 	if len(unsupported) > 0 {
-		return fmt.Errorf("select does not use %s", strings.Join(unsupported, ", "))
+		return fmt.Errorf("%s does not use %s", cmd.Name(), strings.Join(unsupported, ", "))
 	}
 	if len(args) != 0 || settings.GetTestsLocation() != "" || settings.GetTestDiscoveryCache() != "" {
-		return fmt.Errorf("select takes test selection from the command arguments")
+		return fmt.Errorf("%s takes test selection from the command arguments", cmd.Name())
 	}
 	if cmd.Flags().Changed("test-skipping-mode") && settings.GetTestSkippingLevel() != settings.TestSkippingLevelSuite {
-		return fmt.Errorf("select supports suite level only")
+		return fmt.Errorf("%s supports suite level only", cmd.Name())
 	}
 	return nil
 }
 
-func runSelection(cmd *cobra.Command, telemetryClient telemetry.Client) error {
-	p, fw, err := resolveTestEnvironment(errcode.SelectPlatformDetectionFailed, errcode.SelectFrameworkDetectionFailed)
-	if err != nil {
-		return err
-	}
+func collectionOptions(cmd *cobra.Command) selection.Options {
 	options := selection.Options{Output: selectFlag(cmd, "output")}
 	if cmd.Flags().Changed("test-skipping-mode") {
 		options.TestSkippingLevel = settings.GetTestSkippingLevel()
 	}
-	return selection.New(p, fw, telemetryClient).Select(commandContext(cmd), options, cmd.OutOrStdout())
+	return options
+}
+
+func runSelection(cmd *cobra.Command, telemetryClient telemetry.Client) error {
+	if inventories := selectInventories(cmd); len(inventories) > 0 {
+		return selection.SelectInventories(commandContext(cmd), inventories, selectFlag(cmd, "output"), cmd.OutOrStdout(), telemetryClient)
+	}
+	p, fw, err := resolveTestEnvironment(errcode.SelectPlatformDetectionFailed, errcode.SelectFrameworkDetectionFailed)
+	if err != nil {
+		return err
+	}
+	return selection.New(p, fw, telemetryClient).Select(commandContext(cmd), collectionOptions(cmd), cmd.OutOrStdout())
+}
+
+// runCollection writes the project's inventory. Collection sends nothing to Datadog, and neither does the tracer
+// inside the collected command.
+func runCollection(cmd *cobra.Command) error {
+	if err := os.Setenv("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false"); err != nil {
+		return err
+	}
+	p, fw, err := resolveTestEnvironment(errcode.CollectPlatformDetectionFailed, errcode.CollectFrameworkDetectionFailed)
+	if err != nil {
+		return err
+	}
+	return selection.New(p, fw, telemetry.NoopClient()).Collect(commandContext(cmd), collectionOptions(cmd))
 }

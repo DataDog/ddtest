@@ -1,6 +1,6 @@
 // Package selection decides which CI test commands can skip. It collects each
-// command as CI runs it and asks suite-level Test Impact Analysis about the
-// collected suites.
+// command as CI runs it into an inventory, and decides from inventories with
+// suite-level Test Impact Analysis, in the same process or another one.
 package selection
 
 import (
@@ -42,15 +42,15 @@ type catalogSelection struct {
 	Unresolved    []string           `json:"unresolved,omitempty"`
 }
 
-// Options configures one selection.
+// Options configures one selection or collection.
 type Options struct {
-	// Output is the file that receives the decisions.
+	// Output is the file that receives the decisions, or the inventory.
 	Output string
 	// TestSkippingLevel is an explicit skipping level, or empty to use the command's environment.
 	TestSkippingLevel settings.TestSkippingLevel
 }
 
-// Selector decides which commands of a project can skip.
+// Selector collects the commands of a project and decides which can skip.
 type Selector struct {
 	platform        platform.Platform
 	framework       framework.Framework
@@ -62,19 +62,43 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 	return &Selector{platform: p, framework: fw, telemetryClient: telemetryClient}
 }
 
-// Select collects the project's test command, decides whether it can skip, and writes the
-// decisions to options.Output and to out. A failure leaves an existing output file unchanged.
+// Select collects the project's test command, decides whether it can skip, and writes the decisions to
+// options.Output and to out. It decides from the same inventory that Collect writes. A failure leaves an existing
+// output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
-	plannerEnv := plannerEnvironment()
-	catalog, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	inventory, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
 	if err != nil {
 		return err
 	}
-	selection, err := selectCatalogCommands(ctx, catalog, plannerEnv, s.telemetryClient)
+	selection, err := decideInventories(ctx, []Inventory{inventory}, true, s.telemetryClient)
 	if err != nil {
 		return err
 	}
 	return write(out, options.Output, selection)
+}
+
+// Collect collects the project's test command and writes its inventory to options.Output. It sends nothing to
+// Datadog. A failure leaves an existing inventory unchanged.
+func (s *Selector) Collect(ctx context.Context, options Options) error {
+	inventory, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	if err != nil {
+		return err
+	}
+	return writeInventory(options.Output, inventory)
+}
+
+// SelectInventories decides from inventories that collect wrote, without a checkout, and writes the decisions to
+// output and to out. An inconsistent inventory is an error, and an existing output file is left unchanged.
+func SelectInventories(ctx context.Context, inventories []string, output string, out io.Writer, telemetryClient telemetry.Client) error {
+	read, err := readInventories(inventories)
+	if err != nil {
+		return err
+	}
+	selection, err := decideInventories(ctx, read, false, telemetryClient)
+	if err != nil {
+		return err
+	}
+	return write(out, output, selection)
 }
 
 func write(out io.Writer, output string, selection any) error {
