@@ -86,3 +86,9 @@ func TestCatalogGuardsWorkerGitAndManagementContext(t *testing.T) {
 	}
 	require.Empty(t, workerPlanningContextGap(map[string]string{"DD_GIT_REPOSITORY_URL": "https://example.com/org/repo.git", "DD_TEST_MANAGEMENT_ENABLED": "0"}, "https://example.com/org/repo.git", plannerEnvironment()))
 }
+
+func TestCatalogRequiresThePlannerToShareTheWorkersDefaultTestManagement(t *testing.T) {
+	require.NotEmpty(t, workerPlanningContextGap(map[string]string{}, "https://example.com/org/repo.git", map[string]string{"DD_TEST_MANAGEMENT_ENABLED": "false"}))
+	require.Empty(t, workerPlanningContextGap(map[string]string{}, "https://example.com/org/repo.git", map[string]string{}))
+	require.Empty(t, workerPlanningContextGap(map[string]string{"DD_TEST_MANAGEMENT_ENABLED": "false"}, "https://example.com/org/repo.git", map[string]string{"DD_TEST_MANAGEMENT_ENABLED": "false"}))
+}

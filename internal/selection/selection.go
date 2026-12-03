@@ -74,6 +74,9 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 	var catalog CommandCatalog
 	var err error
 	if options.CIConfig != "" {
+		telemetry.RecordCLICommandAttributes(s.telemetryClient, telemetry.CLICommandAttributes{
+			Platform: "python", Framework: "pytest", TestSkippingMode: "suite",
+		})
 		catalog, err = discoverCI(ctx, options.CIProvider, options.CIConfig)
 		if err == nil {
 			err = collectCICommands(ctx, &catalog, plannerEnv)

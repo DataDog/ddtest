@@ -216,11 +216,18 @@ func workerPlanningContextGap(variables map[string]string, repositoryURL string,
 			return "worker Git override requires separate planning: " + variable
 		}
 	}
+	// Workers run Attempt to Fix only with Test Management on, which is the default. The planner must agree, or
+	// it would fetch no Attempt to Fix data and skip suites the workers have to run.
+	workerTestManagement := true
 	if value, declared := variables["DD_TEST_MANAGEMENT_ENABLED"]; declared {
 		enabled, err := strconv.ParseBool(value)
-		if err != nil || enabled != plannerTestManagementEnabled(plannerEnv) {
+		if err != nil {
 			return "worker Test Management override requires separate planning"
 		}
+		workerTestManagement = enabled
+	}
+	if workerTestManagement != plannerTestManagementEnabled(plannerEnv) {
+		return "worker Test Management override requires separate planning"
 	}
 	return ""
 }

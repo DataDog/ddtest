@@ -21,7 +21,7 @@ var pythonRunnerCollection string
 
 // CollectPythonCICommand collects a command in the environment declared by its runner.
 func CollectPythonCICommand(ctx context.Context, root string, job CatalogJob, command *CatalogCommand) error {
-	if !framework.IsPytestCommand(command.Argv) {
+	if !platform.NewPython().RunsFramework("pytest", command.Argv) {
 		return fmt.Errorf("command does not support pytest discovery")
 	}
 	for _, arg := range command.Argv {

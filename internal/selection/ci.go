@@ -59,10 +59,12 @@ func collectCICommands(ctx context.Context, catalog *CommandCatalog, plannerEnv 
 			if command.Unresolved != "" || len(job.Unresolved) > 0 {
 				continue
 			}
+			workerVariables := map[string]string{}
+			maps.Copy(workerVariables, job.Variables)
+			maps.Copy(workerVariables, command.Variables)
 			variables := maps.Clone(plannerEnv)
-			maps.Copy(variables, job.Variables)
-			maps.Copy(variables, command.Variables)
-			if reason := workerPlanningContextGap(variables, catalog.RepositoryURL, plannerEnv); reason != "" {
+			maps.Copy(variables, workerVariables)
+			if reason := workerPlanningContextGap(workerVariables, catalog.RepositoryURL, plannerEnv); reason != "" {
 				command.Unresolved = reason
 				continue
 			}
