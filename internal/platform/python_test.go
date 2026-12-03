@@ -655,12 +655,12 @@ func TestPythonCreateTagsMapForInterpreterUsesTheSelectedInterpreter(t *testing.
 		if name != "worker-python" {
 			t.Errorf("interpreter = %q", name)
 		}
-		if err := os.WriteFile(args[2], []byte(`{"runtime.version":"3.12.9"}`), 0644); err != nil {
+		if err := os.WriteFile(args[len(args)-1], []byte(`{"runtime.version":"3.12.9"}`), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}}
 	python := &Python{executor: executor}
-	tags, err := python.CreateTagsMapForInterpreter(context.Background(), "worker-python")
+	tags, err := python.CreateTagsMapForInterpreter(context.Background(), "worker-python", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

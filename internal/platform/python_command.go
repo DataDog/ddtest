@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/runmetadata"
@@ -53,11 +52,15 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 			return nil, err
 		}
 	} else {
-		if len(argv) == 0 || strings.EqualFold(strings.TrimSuffix(filepath.Base(argv[0]), ".exe"), "pytest") {
-			return nil, fmt.Errorf("supply complete --runtime-tags or invoke Python with -m pytest")
+		if len(argv) == 0 {
+			return nil, fmt.Errorf("supply complete --runtime-tags or a command that names its Python")
+		}
+		interpreter, prefix, ok := commandPythonInterpreter(argv[0], argv[1:])
+		if !ok {
+			return nil, fmt.Errorf("supply complete --runtime-tags, or run pytest through Python, uv run, poetry run or an environment's pytest")
 		}
 		var err error
-		tags, err = p.CreateTagsMapForInterpreter(ctx, argv[0])
+		tags, err = p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
 		if err != nil {
 			return nil, err
 		}

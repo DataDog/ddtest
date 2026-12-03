@@ -116,11 +116,12 @@ func (p *Python) baseEnv() map[string]string {
 }
 
 func (p *Python) CreateTagsMap(ctx context.Context) (map[string]string, error) {
-	return p.CreateTagsMapForInterpreter(ctx, "python")
+	return p.CreateTagsMapForInterpreter(ctx, "python", nil)
 }
 
-// CreateTagsMapForInterpreter probes the supplied Python interpreter.
-func (p *Python) CreateTagsMapForInterpreter(ctx context.Context, interpreter string) (map[string]string, error) {
+// CreateTagsMapForInterpreter probes the supplied Python interpreter. prefix holds the arguments that
+// select Python through a launcher, such as "run python" for uv or poetry.
+func (p *Python) CreateTagsMapForInterpreter(ctx context.Context, interpreter string, prefix []string) (map[string]string, error) {
 	tags := make(map[string]string)
 	tags["language"] = p.Name()
 
@@ -134,7 +135,7 @@ func (p *Python) CreateTagsMapForInterpreter(ctx context.Context, interpreter st
 	defer func() { _ = os.Remove(tempFile) }()
 
 	// Execute the embedded Python script to get runtime tags
-	args := []string{"-c", pythonEnvScript, tempFile}
+	args := append(slices.Clone(prefix), "-c", pythonEnvScript, tempFile)
 	if output, err := p.executor.CombinedOutput(ctx, interpreter, args, nil); err != nil {
 		return nil, runtimeTagProbeError("failed to execute Python script", output, err)
 	}
@@ -194,28 +195,37 @@ func (p *Python) DetectTracer(ctx context.Context, options TracerOptions) (strin
 const detectPythonTracer = "import importlib.metadata, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(importlib.metadata.version(sys.argv[1]))"
 
 func pythonInterpreter(command string, args []string) (string, []string) {
+	if interpreter, prefix, ok := commandPythonInterpreter(command, args); ok {
+		return interpreter, prefix
+	}
+	if _, err := exec.LookPath("python"); err == nil {
+		return "python", nil
+	}
+	return "python3", nil
+}
+
+// commandPythonInterpreter returns the Python that the command runs, and false when the command does not
+// name one: a Python executable, uv or poetry run, or a pytest entry point inside an environment.
+func commandPythonInterpreter(command string, args []string) (string, []string, bool) {
 	base := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
 	if IsPythonExecutable(base) {
-		return command, nil
+		return command, nil, true
 	}
 	if (base == "uv" || base == "poetry") && len(args) > 0 && args[0] == "run" {
 		prefix := []string{"run"}
 		if base == "uv" {
 			prefix = append(prefix, "--no-sync")
 		}
-		return command, append(prefix, "python")
+		return command, append(prefix, "python"), true
 	}
 	if strings.HasPrefix(base, "pytest") && filepath.Dir(command) != "." {
 		interpreter := filepath.Join(filepath.Dir(command), "python")
 		if strings.HasSuffix(base, ".exe") {
 			interpreter += ".exe"
 		}
-		return interpreter, nil
+		return interpreter, nil, true
 	}
-	if _, err := exec.LookPath("python"); err == nil {
-		return "python", nil
-	}
-	return "python3", nil
+	return "", nil, false
 }
 
 var pythonExecutableName = regexp.MustCompile(`^python(?:[0-9]+(?:\.[0-9]+)*[dt]?)?(?:_d)?(?:\.exe)?$`)

@@ -3,6 +3,7 @@ package platform
 import (
 	"github.com/spf13/viper"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/DataDog/ddtest/internal/settings"
@@ -68,7 +69,7 @@ func TestPythonCommandConfigurationsUsesSelectedInterpreter(t *testing.T) {
 	t.Chdir(t.TempDir())
 	python := &Python{executor: &mockCommandExecutor{onCombinedOutput: func(name string, args []string, _ map[string]string) {
 		require.Equal(t, "worker/python", name)
-		require.NoError(t, os.WriteFile(args[2], []byte(`{"runtime.name":"CPython","runtime.version":"3.13.4","os.platform":"Linux","os.architecture":"x86_64","os.version":"worker"}`), 0644))
+		require.NoError(t, os.WriteFile(args[len(args)-1], []byte(`{"runtime.name":"CPython","runtime.version":"3.13.4","os.platform":"Linux","os.architecture":"x86_64","os.version":"worker"}`), 0644))
 	}}}
 	t.Setenv("DD_TAGS", "test.configuration.variant:worker")
 	tags, err := python.CommandConfigurations(t.Context(), []string{"worker/python", "-m", "pytest"})
@@ -85,6 +86,38 @@ func TestPythonCommandConfigurationsRequiresTagsForEntryPoint(t *testing.T) {
 	viper.Reset()
 	settings.Init()
 	t.Cleanup(func() { viper.Reset(); settings.Init() })
-	_, err := NewPython().CommandConfigurations(t.Context(), []string{"worker/pytest", "tests"})
-	require.ErrorContains(t, err, "--runtime-tags")
+	for _, argv := range [][]string{{"pytest", "tests"}, {"tox", "-e", "py312"}, {}} {
+		_, err := NewPython().CommandConfigurations(t.Context(), argv)
+		require.ErrorContains(t, err, "--runtime-tags", argv)
+	}
+}
+
+func TestPythonCommandConfigurationsProbesTheCommandsPython(t *testing.T) {
+	viper.Reset()
+	settings.Init()
+	t.Cleanup(func() { viper.Reset(); settings.Init() })
+	t.Chdir(t.TempDir())
+	for _, scenario := range []struct {
+		argv        []string
+		interpreter string
+		prefix      []string
+	}{
+		{[]string{".venv/bin/pytest", "tests"}, filepath.Join(".venv/bin", "python"), nil},
+		{[]string{"uv", "run", "pytest", "tests"}, "uv", []string{"run", "--no-sync", "python"}},
+		{[]string{"poetry", "run", "pytest"}, "poetry", []string{"run", "python"}},
+		{[]string{"python3.12", "-m", "pytest"}, "python3.12", nil},
+	} {
+		python := &Python{executor: &mockCommandExecutor{onCombinedOutput: func(name string, args []string, _ map[string]string) {
+			require.Equal(t, scenario.interpreter, name)
+			if scenario.prefix == nil {
+				require.Empty(t, args[:len(args)-3])
+			} else {
+				require.Equal(t, scenario.prefix, args[:len(args)-3])
+			}
+			require.NoError(t, os.WriteFile(args[len(args)-1], []byte(`{"runtime.name":"CPython","runtime.version":"3.12.9","os.platform":"Linux","os.architecture":"x86_64","os.version":"worker"}`), 0644))
+		}}}
+		tags, err := python.CommandConfigurations(t.Context(), scenario.argv)
+		require.NoError(t, err, scenario.argv)
+		require.Equal(t, "3.12.9", tags["runtime.version"])
+	}
 }
