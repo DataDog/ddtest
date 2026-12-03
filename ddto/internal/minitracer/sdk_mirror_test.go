@@ -56,8 +56,17 @@ func TestSDKMirrorCaptureOwnsFinalData(t *testing.T) {
 	if e.Type != "span" || e.Version != 1 || e.Content.Name != "final" || e.Content.Duration != 200 || e.Content.Meta.asMap()["custom"] != "final" || e.Content.Metrics.asMap()["custom"] != 42 || e.Content.Meta.asMap()["apm.span_id"] != "101" {
 		t.Fatalf("finalized data lost: %+v", e)
 	}
-	if e.common != owner.event.common || e.Content.SessionID != 11 || e.Content.ModuleID != 22 || e.Content.SuiteID != 33 || e.Content.Meta.asMap()["_dd.origin"] != "ciapp-test" {
+	if e.common != owner.event.common || e.Content.Meta.asMap()["_dd.origin"] != "ciapp-test" {
 		t.Fatal("CI ownership was replaced by APM metadata")
+	}
+	// The citestcycle schema rejects span events with hierarchy IDs.
+	if e.Content.SessionID != 0 || e.Content.ModuleID != 0 || e.Content.SuiteID != 0 {
+		t.Fatalf("span event carries the test's hierarchy: %d/%d/%d", e.Content.SessionID, e.Content.ModuleID, e.Content.SuiteID)
+	}
+	for _, key := range hierarchyKeys {
+		if _, exists := e.Content.Meta.asMap()[key]; exists {
+			t.Fatalf("span event carries %s in meta", key)
+		}
 	}
 	if _, exists := e.Content.Metrics.asMap()["_sampling_priority_v1"]; exists {
 		t.Fatal("APM sampling leaked into CI")

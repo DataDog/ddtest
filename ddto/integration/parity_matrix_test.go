@@ -324,6 +324,12 @@ func validateEventGraph(events []map[string]any) error {
 			if content["trace_id"] == nil || content["trace_id"] == uint64(0) {
 				return fmt.Errorf("missing distributed identity")
 			}
+			// The citestcycle schema has no hierarchy fields on span events.
+			for _, field := range fields {
+				if _, present := content[field]; present && event["type"] == "span" {
+					return fmt.Errorf("span event carries %s", field)
+				}
+			}
 		}
 	}
 	for _, event := range events {
