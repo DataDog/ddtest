@@ -49,9 +49,9 @@ func TestMiniBazelRetryDeadline(t *testing.T) {
 			env := testEnv("DD_CIVISIBILITY_ENABLED=true", "DD_TEST_OPTIMIZATION_PAYLOADS_IN_FILES=true",
 				"DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED=true",
 				"DD_TEST_OPTIMIZATION_MANIFEST_FILE="+filepath.Join(cache, "manifest.txt"),
-				"TEST_UNDECLARED_OUTPUTS_DIR="+output, "TEST_TIMEOUT=5",
+				"TEST_UNDECLARED_OUTPUTS_DIR="+output, "TEST_TIMEOUT=10",
 				"DD_CIVISIBILITY_RETRY_EXECUTION_MODE="+tc.mode)
-			args := []string{"-test.run=^TestBudget$", "-test.timeout=5s"}
+			args := []string{"-test.run=^TestBudget$", "-test.timeout=10s"}
 			wantCode := 0
 			if tc.failfast {
 				env = append(env, "DEADLINE_FAIL_SECOND=true")
@@ -104,9 +104,12 @@ func TestMiniBazelRetryDeadline(t *testing.T) {
 					sessionID = event["content"].(map[string]any)["test_session_id"]
 				}
 			}
-			// Five seconds cannot fit the initial two-second attempt, another
-			// child and the existing process teardown reserve. It must retain
-			// the initial success without emitting an artificial child timeout.
+			// Bazel's margin leaves five of the ten seconds. In process, they
+			// fit the initial two-second attempt and one more; without the
+			// margin, three more would fit. They cannot fit the initial
+			// attempt, another child and the process teardown reserve, so
+			// process mode must retain the initial success without emitting an
+			// artificial child timeout.
 			if sessions != 1 || tc.mode == "process" && tests != 1 || tc.mode == "in_process" && tests != 2 || tc.failfast && failed != 1 {
 				t.Fatalf("unexpected deadline accounting: %d tests and %d sessions\n%s\n%s", tests, sessions, stdout, stderr)
 			}

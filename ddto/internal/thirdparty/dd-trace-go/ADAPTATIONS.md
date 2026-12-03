@@ -3081,7 +3081,10 @@ can fit the larger of the first and latest observed execution durations plus
 finalization time. `TEST_TIMEOUT` and `TEST_UNDECLARED_OUTPUTS_DIR` are read
 once during package initialization, before consumer `TestMain` preparation;
 malformed, nonpositive or overflowing timeouts select no extra deadline.
-In-process execution reserves 100 ms. Process mode adds the observed startup
+The Bazel deadline ends a tenth of the budget early, at least 15 seconds and at
+most half of the budget: Bazel's clock starts before the binary, and teardown,
+payload writing and Bazel's output collection follow the last sample within the
+same timeout. In-process execution reserves 100 ms. Process mode adds the observed startup
 duration to its existing child teardown reserve, because each child repeats
 that preparation. A child rejected at admission is never launched and does not
 produce a synthetic timeout failure. Deferred process groups check again when preparing a child;
@@ -3095,8 +3098,10 @@ retry admission policies retain their existing semantics; process children are
 also capped by the earlier Bazel deadline. Failfast failure bookkeeping
 precedes the deadline decision, so rejecting another sample cannot hide an
 already-observed failure. An estimate cannot guarantee that a later, slower
-execution finishes; startup before Mini initializes is not measured, and hard
-termination can still prevent a final flush.
+execution finishes; startup before Mini initializes is not measured beyond
+that margin, and hard termination can still prevent a final flush. Checks:
+`TestCaptureBazelRetryDeadline` and `TestMiniBazelRetryDeadline`, which fail
+without the margin.
 
 `retry_deadline_test.go` covers fixed-time admission boundaries, failfast and
 retry-family precedence, simulated `TestMain` preparation, repeated child
