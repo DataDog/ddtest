@@ -52,6 +52,21 @@ func TestSuitesAndModulesDeriveTheirStatus(t *testing.T) {
 		{"a benchmark that fails", func(suite TestSuite) {
 			closeExecution(suite, "BenchmarkFails", ResultStatusFail, "")
 		}, constants.TestStatusFail},
+		// -count and -cpu repeat a test in independent runs, each with its
+		// own final status, unlike a retry: one failed run fails it.
+		{"a repeated test that fails once", func(suite TestSuite) {
+			closeExecution(suite, "TestRepeated", ResultStatusFail, constants.TestStatusFail)
+			closeExecution(suite, "TestRepeated", ResultStatusPass, constants.TestStatusPass)
+		}, constants.TestStatusFail},
+		{"a repeated benchmark that fails once", func(suite TestSuite) {
+			closeExecution(suite, "BenchmarkRepeated", ResultStatusFail, "")
+			closeExecution(suite, "BenchmarkRepeated", ResultStatusPass, "")
+		}, constants.TestStatusFail},
+		{"a repeated test whose retries pass", func(suite TestSuite) {
+			closeExecution(suite, "TestFlaky", ResultStatusFail, "")
+			closeExecution(suite, "TestFlaky", ResultStatusPass, constants.TestStatusPass)
+			closeExecution(suite, "TestFlaky", ResultStatusPass, constants.TestStatusPass)
+		}, constants.TestStatusPass},
 		{"only skips", func(suite TestSuite) {
 			closeExecution(suite, "TestSkips", ResultStatusSkip, constants.TestStatusSkip)
 		}, constants.TestStatusSkip},

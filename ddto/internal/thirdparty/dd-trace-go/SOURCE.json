@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "c8151857f7946008d41f81953f47048cae4bb90347c0351811b8950911cf1cc2",
+      "sha256": "e844c2fdb5b6610827ebf1d97a5ecaf4a2e56bd1cf412b411369dc19f7ad1e7a",
       "role": "local"
     },
     {
@@ -975,7 +975,7 @@
     },
     {
       "path": "civisibility/integrations/manual_api_status_test.go",
-      "sha256": "419a65427e43cbb678f223b5c339970c9557168d4ad8e4917b6ccf44c633ab3a",
+      "sha256": "11aba2e688107ee71c06d1c848500834f7b1a8f92598eda4809b049d31524d14",
       "role": "local"
     },
     {
@@ -1008,7 +1008,7 @@
     },
     {
       "path": "civisibility/integrations/manual_api_ddtestsuite.go",
-      "sha256": "c1a67bc9b9b9e3178458cc2ff5c3c079764dbd6a92ccdf5010404d9539899bdf",
+      "sha256": "334e5ed9ad3ccebcaa9470c60436da1ec29b7e894219fad901c1b1dfa5876d1a",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtestsuite.go",
       "source_sha256": "e9d5e02d4d3e13c7b865bd041e9581af760f0ee5da993f324a0a728bf8aae7e6"

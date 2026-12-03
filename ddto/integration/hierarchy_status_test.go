@@ -9,17 +9,16 @@ import (
 // that the CI spec gives suites and modules, which the SDK sends without one
 // and Mini derives: a suite fails if one of its tests failed, and otherwise
 // passes if one passed or else skips; a module does the same over its suites.
-// A test counts with its final status, which replaces the statuses of its
-// earlier executions, or with its own status when it has none, as a benchmark.
+// A test counts with all its final statuses, one per run that -count or -cpu
+// repeats, which replace the statuses of its executions without one, as a
+// retried run's earlier ones; a test that never has one, as a benchmark, counts
+// with the statuses of all its executions.
 // A status that the SDK set stays. Comparisons apply this to the SDK's side
 // only, so Mini's derived status is checked against this independent one
 // instead of being hidden. Events that change are copied; others are shared.
 func withSpecHierarchyStatus(events []map[string]any) []map[string]any {
-	type outcome struct {
-		status any
-		final  bool
-	}
-	tests := map[string]map[string]outcome{}
+	type outcome struct{ finals, others []any }
+	tests := map[string]map[string]*outcome{}
 	for _, event := range events {
 		if event["type"] != "test" {
 			continue
@@ -28,12 +27,15 @@ func withSpecHierarchyStatus(events []map[string]any) []map[string]any {
 		meta, _ := content["meta"].(map[string]any)
 		suite, name := fmt.Sprint(content["test_suite_id"]), fmt.Sprint(meta["test.name"])
 		if tests[suite] == nil {
-			tests[suite] = map[string]outcome{}
+			tests[suite] = map[string]*outcome{}
+		}
+		if tests[suite][name] == nil {
+			tests[suite][name] = &outcome{}
 		}
 		if final, ok := meta["test.final_status"]; ok {
-			tests[suite][name] = outcome{final, true}
-		} else if previous, ok := tests[suite][name]; !ok || !previous.final {
-			tests[suite][name] = outcome{meta["test.status"], false}
+			tests[suite][name].finals = append(tests[suite][name].finals, final)
+		} else {
+			tests[suite][name].others = append(tests[suite][name].others, meta["test.status"])
 		}
 	}
 	derive := func(statuses []any) string {
@@ -85,7 +87,11 @@ func withSpecHierarchyStatus(events []map[string]any) []map[string]any {
 		status := withStatus(i, func() string {
 			var statuses []any
 			for _, test := range tests[suite] {
-				statuses = append(statuses, test.status)
+				if len(test.finals) > 0 {
+					statuses = append(statuses, derive(test.finals))
+				} else {
+					statuses = append(statuses, derive(test.others))
+				}
 			}
 			return derive(statuses)
 		})
@@ -117,9 +123,14 @@ func TestWithSpecHierarchyStatus(t *testing.T) {
 		event("test_suite_end", map[string]any{"test_suite_id": 6, "test_module_id": 2}, map[string]any{"test.status": "skip"}),
 		event("test_module_end", map[string]any{"test_module_id": 2}, map[string]any{}),
 		event("test_module_end", map[string]any{"test_module_id": 5}, map[string]any{}),
+		// -count repeats a test in independent runs: its one failed run fails it.
+		event("test", map[string]any{"test_suite_id": 7}, map[string]any{"test.name": "TestRepeated", "test.status": "fail", "test.final_status": "fail"}),
+		event("test", map[string]any{"test_suite_id": 7}, map[string]any{"test.name": "TestRepeated", "test.status": "pass", "test.final_status": "pass"}),
+		event("test_suite_end", map[string]any{"test_suite_id": 7, "test_module_id": 8}, map[string]any{}),
+		event("test_module_end", map[string]any{"test_module_id": 8}, map[string]any{}),
 	}
 	got := withSpecHierarchyStatus(sdk)
-	for i, want := range []any{nil, nil, nil, "pass", "fail", "skip", "pass", "fail"} {
+	for i, want := range []any{nil, nil, nil, "pass", "fail", "skip", "pass", "fail", nil, nil, "fail", "fail"} {
 		status := got[i]["content"].(map[string]any)["meta"].(map[string]any)["test.status"]
 		if sdk[i]["type"] != "test" && status != want {
 			t.Fatalf("event %d %s: test.status=%v, want %v", i, sdk[i]["type"], status, want)

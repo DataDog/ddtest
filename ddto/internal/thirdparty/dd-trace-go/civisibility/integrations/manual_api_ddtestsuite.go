@@ -46,41 +46,62 @@ type tslvTestSuite struct {
 // any passed or else skips. dd-trace-go leaves suites and modules without one,
 // so they derive it from their tests and suites as they close.
 
-// suiteOutcomes keeps the latest status of each of a suite's tests. A test's
-// final status replaces the statuses of its earlier executions, which a
-// retried test closes without one; a test that only has its own status, such
-// as a benchmark, counts with it.
+// suiteOutcomes records the outcomes of each of a suite's tests by name. Every
+// run of a test that -count or -cpu repeats ends with its own final status,
+// and each counts: one failed run fails the test. A retried run's earlier
+// executions close without one, so once a test has a final status, its
+// executions without one no longer count. A test that never has one, such as a
+// benchmark, counts with the statuses of all its executions.
 type suiteOutcomes struct {
 	mu     sync.Mutex
-	byTest map[string]testOutcome
+	byTest map[string]*testOutcome
 }
 
 type testOutcome struct {
-	status any
-	final  bool
+	final, other statusFlags
+	hasFinal     bool
+}
+
+// statusFlags records whether any of a set of executions passed or failed.
+type statusFlags struct{ passed, failed bool }
+
+func (f *statusFlags) add(status any) {
+	f.passed = f.passed || status == constants.TestStatusPass
+	f.failed = f.failed || status == constants.TestStatusFail
 }
 
 func (o *suiteOutcomes) observe(test string, status any, final bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if previous, ok := o.byTest[test]; ok && previous.final && !final {
-		return
+	outcome := o.byTest[test]
+	if outcome == nil {
+		if o.byTest == nil {
+			o.byTest = make(map[string]*testOutcome)
+		}
+		outcome = &testOutcome{}
+		o.byTest[test] = outcome
 	}
-	if o.byTest == nil {
-		o.byTest = make(map[string]testOutcome)
+	if final {
+		outcome.hasFinal = true
+		outcome.final.add(status)
+	} else {
+		outcome.other.add(status)
 	}
-	o.byTest[test] = testOutcome{status: status, final: final}
 }
 
 func (o *suiteOutcomes) status() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var passed, failed bool
+	var suite statusFlags
 	for _, outcome := range o.byTest {
-		passed = passed || outcome.status == constants.TestStatusPass
-		failed = failed || outcome.status == constants.TestStatusFail
+		test := outcome.other
+		if outcome.hasFinal {
+			test = outcome.final
+		}
+		suite.passed = suite.passed || test.passed
+		suite.failed = suite.failed || test.failed
 	}
-	return derivedStatus(passed, failed)
+	return derivedStatus(suite.passed, suite.failed)
 }
 
 // moduleOutcomes records whether any of a module's suites passed or failed.
