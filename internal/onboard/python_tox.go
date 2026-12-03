@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"fmt"
+	"github.com/DataDog/ddtest/internal/platform"
 	"maps"
 	"os"
 	"path/filepath"
@@ -137,7 +138,7 @@ func readPythonTox(root string, args []string) (pythonTox, error) {
 			}
 			words = append(words, selected...)
 		}
-		if args, ok := pythonRunnerArguments(words, "pytest"); ok && pythonMetadataQuery(args) {
+		if args, ok := platform.PythonRunnerArguments(words, "pytest"); ok && pythonMetadataQuery(args) {
 			continue
 		}
 		if pythonInvocation(words) {

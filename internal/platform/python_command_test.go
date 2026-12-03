@@ -121,3 +121,63 @@ func TestPythonCommandConfigurationsProbesTheCommandsPython(t *testing.T) {
 		require.Equal(t, "3.12.9", tags["runtime.version"])
 	}
 }
+
+func TestPythonCommandConfigurationsChecksRuntimeTagsAgainstTheCommandsPython(t *testing.T) {
+	viper.Reset()
+	viper.Set("runtime_tags", `{"runtime.name":"CPython","runtime.version":"3.12.9","os.platform":"Linux","os.architecture":"x86_64","os.version":"worker"}`)
+	settings.Init()
+	t.Cleanup(func() { viper.Reset(); settings.Init() })
+	t.Chdir(t.TempDir())
+	for collecting, wantErr := range map[string]bool{"3.12.4": false, "3.13.1": true} {
+		python := &Python{executor: &mockCommandExecutor{onCombinedOutput: func(name string, args []string, _ map[string]string) {
+			require.Equal(t, "worker/python", name)
+			require.NoError(t, os.WriteFile(args[len(args)-1], []byte(`{"runtime.name":"CPython","runtime.version":"`+collecting+`","os.platform":"Linux","os.architecture":"x86_64","os.version":"host"}`), 0644))
+		}}}
+		tags, err := python.CommandConfigurations(t.Context(), []string{"worker/python", "-m", "pytest"})
+		if wantErr {
+			require.ErrorContains(t, err, "but the command collects with Python 3.13.1")
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, "3.12.9", tags["runtime.version"])
+		require.Equal(t, "worker", tags["os.version"])
+	}
+	_, err := NewPython().CommandConfigurations(t.Context(), []string{"pytest", "tests"})
+	require.NoError(t, err, "a bare pytest cannot be probed, so its runtime tags are used as given")
+}
+
+func TestPythonRunsFramework(t *testing.T) {
+	python := NewPython()
+	for _, argv := range [][]string{
+		{"pytest", "tests"}, {"python", "-m", "pytest"}, {"python3.12", "-I", "-m", "pytest"}, {".venv/bin/pytest"},
+		{".venv/bin/pytest", "--config-file=alternate.ini"}, {`C:\worker\pytest.exe`, "tests"}, {"python3.12", "-mpytest", "tests"},
+		{"worker/python3.12", "-m", "pytest"}, {"python3.14t", "-m", "pytest"}, {`C:\worker\python.exe`, "-m", "pytest"},
+		{"uv", "run", "pytest", "tests"}, {"uv", "run", "--no-sync", "python", "-m", "pytest"}, {"poetry", "run", "pytest"},
+	} {
+		require.True(t, python.RunsFramework("pytest", argv), argv)
+	}
+	for _, argv := range [][]string{
+		{"uv", "run"}, {"uv", "run", "tox"}, {"poetry", "install"}, {"tox", "-e", "py312"}, {}, nil, {""},
+		{"python", "tests/smoke_test.py"}, {"python", "helper.py", "pytest"}, {"bash", "-c", "pytest"},
+		{"python-helper", "-m", "pytest"}, {"python3..12", "-m", "pytest"}, {"python.py", "-m", "pytest"}, {"python", "-m", "other_module"},
+	} {
+		require.False(t, python.RunsFramework("pytest", argv), argv)
+	}
+}
+
+func TestPythonModuleNormalizesClusteredInterpreterFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args, options []string
+	}{
+		{[]string{"-Im", "pytest"}, []string{"-I"}},
+		{[]string{"-IBu", "-m", "pytest"}, []string{"-I", "-B", "-u"}},
+		{[]string{"-X", "dev", "-Werror", "-mpytest"}, []string{"-X", "dev", "-W", "error"}},
+		{[]string{"-bW", "ignore", "-Ximporttime", "-Em", "pytest"}, []string{"-b", "-W", "ignore", "-X", "importtime", "-E"}},
+	} {
+		options, ok := PythonInterpreterOptions(tc.args)
+		require.True(t, ok, "%v", tc.args)
+		require.Equal(t, tc.options, options, "%v", tc.args)
+		_, module := PythonModule(tc.args)
+		require.Equal(t, "pytest", module[0], "%v", tc.args)
+	}
+}

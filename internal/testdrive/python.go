@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/platform"
 )
 
@@ -81,7 +80,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(result))
 func pythonProbeCommand(command string, args []string) (string, []string, error) {
 	base := strings.TrimSuffix(filepath.Base(command), ".exe")
 	if platform.IsPythonExecutable(command) {
-		if options, ok := onboard.PythonInterpreterOptions(args); ok {
+		if options, ok := platform.PythonInterpreterOptions(args); ok {
 			return command, options, nil
 		}
 		return command, nil, nil

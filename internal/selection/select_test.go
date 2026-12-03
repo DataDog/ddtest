@@ -55,7 +55,8 @@ func installCommandCollector(t *testing.T, status string) {
 	planTestFile(t, "pytest.ini", "[pytest]\n")
 	planTestFile(t, "tests/test_actual.py", "def test_actual(): raise AssertionError('must not execute')\n")
 	planTestFile(t, "identities.json", `{"module":"actual.module","suite":"actual-suite","name":"actual-test","suiteSourceFile":"tests/test_actual.py"}`+"\n")
-	planTestFile(t, "collector/python", "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments.txt\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\nexit "+status+"\n")
+	planTestFile(t, "runtime.json", planRuntimeTags)
+	planTestFile(t, "collector/python", "#!/bin/sh\nif [ \"$1\" = -c ]; then cat runtime.json > \"$3\"; exit 0; fi\nprintf '%s\\n' \"$@\" > arguments.txt\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\nexit "+status+"\n")
 	require.NoError(t, os.Chmod("collector/python", 0755))
 	viper.Set("command", "./collector/python -m pytest --maxfail=1 -c alternate.ini tests/test_actual.py::actual-test")
 	settings.Init()
@@ -172,4 +173,17 @@ func TestSelectRejectsPlatformsWithoutCommandSupport(t *testing.T) {
 	ruby := platform.NewRuby(settings.TestSkippingLevelSuite)
 	err := New(ruby, framework.NewRSpec(ruby), telemetry.NoopClient()).Select(t.Context(), Options{Output: "selection.json"}, io.Discard)
 	require.ErrorContains(t, err, `select does not support platform "ruby"`)
+}
+
+func TestSelectRecordsTheResolvedCommandAttributes(t *testing.T) {
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	tracker := telemetry.NewCLICommandAttributeTracker(telemetry.NoopClient())
+	p, err := platform.DetectPlatform()
+	require.NoError(t, err)
+	fw, err := p.DetectFramework()
+	require.NoError(t, err)
+	_ = New(p, fw, tracker).Select(t.Context(), Options{Output: "selection.json"}, io.Discard)
+	require.Equal(t, telemetry.CLICommandAttributes{Platform: "python", Framework: "pytest", TestSkippingMode: "suite"}, tracker.Attributes())
 }

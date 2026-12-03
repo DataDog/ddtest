@@ -16,27 +16,27 @@ import (
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
+	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
-// CommandPlatform is what a platform provides so select can collect its test commands: the environment name
-// and skipping level the command's workers report, the variables that decide skipping, and the runtime tags of
-// the interpreter the command runs. Python implements it; another platform joins select by implementing it.
+// CommandPlatform is what a platform provides so select can collect its test commands: whether a command runs
+// a framework, the environment name and skipping level the command's workers report, the variables that decide
+// skipping, and the runtime tags of the interpreter the command runs. Python implements it; another platform joins select by implementing it.
 type CommandPlatform interface {
 	platform.Platform
 	CommandEnvironmentName() string
 	CommandTestSkippingLevel(override settings.TestSkippingLevel) settings.TestSkippingLevel
 	CommandVariables(service string) map[string]string
 	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
+	RunsFramework(name string, argv []string) bool
 }
 
-// CommandFramework is what a framework provides so select can collect its commands: it recognizes an
-// invocation of itself and collects the tests that invocation runs without running them. A framework that
-// implements it must also be listed in decisionFramework.
+// CommandFramework is what a framework provides so select can collect its commands: it collects the tests a
+// command runs without running them. A framework that implements it must also be listed in decisionFramework.
 type CommandFramework interface {
 	framework.Framework
 	framework.CommandDiscoverer
-	RecognizesCommand(argv []string) bool
 }
 
 func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.TestSkippingLevel) (CommandCatalog, error) {
@@ -49,6 +49,11 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 		return CommandCatalog{}, fmt.Errorf("select does not support framework %q", s.framework.Name())
 	}
 	fw := s.framework
+	telemetry.RecordCLICommandAttributes(s.telemetryClient, telemetry.CLICommandAttributes{
+		Platform:         s.platform.Name(),
+		Framework:        fw.Name(),
+		TestSkippingMode: commandPlatform.CommandTestSkippingLevel(mode).String(),
+	})
 	checkout, err := repositoryCheckout()
 	if err != nil {
 		return CommandCatalog{}, err
@@ -58,7 +63,7 @@ func (s *Selector) collectProjectCommand(ctx context.Context, mode settings.Test
 	service := runmetadata.ResolveServiceName(checkout.RepositoryURL)
 	command := CatalogCommand{CommandInvocation: CommandInvocation{ID: fw.Name(), Argv: argv, Cwd: "."}, Framework: fw.Name(), Service: service, Env: commandPlatform.CommandEnvironmentName(), TestLevel: commandPlatform.CommandTestSkippingLevel(mode).String(), CandidateTestFiles: []string{}}
 	variables := commandPlatform.CommandVariables(service)
-	if !collector.RecognizesCommand(argv) {
+	if !commandPlatform.RunsFramework(fw.Name(), argv) {
 		command.Unresolved = "command planning requires a " + fw.Name() + " invocation"
 	} else if reason := suitePlanningPolicy(variables); reason != "" {
 		command.Unresolved = reason

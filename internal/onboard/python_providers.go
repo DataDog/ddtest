@@ -8,6 +8,7 @@ package onboard
 import (
 	"context"
 	"errors"
+	"github.com/DataDog/ddtest/internal/platform"
 	"path"
 	"regexp"
 	"slices"
@@ -254,7 +255,7 @@ func pythonPathCommands(commands [][]string) []pythonPathCommand {
 		if err != nil || !set || pythonKeepsTracerPath(value) {
 			continue
 		}
-		if _, tox := pythonRunnerArguments(command, "tox"); !tox && !pythonInvocation(command) {
+		if _, tox := platform.PythonRunnerArguments(command, "tox"); !tox && !pythonInvocation(command) {
 			continue
 		}
 		needed = append(needed, pythonPathCommand{words, command, value})

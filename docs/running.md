@@ -958,6 +958,7 @@ ddtest select --command '.venv/bin/python -m pytest --maxfail=1 tests/unit' \
 Runtime configuration uses the selected Python interpreter or explicit `--runtime-tags`.
 Runtime tags come from the Python the command runs: the interpreter itself, `uv run` or `poetry run`, or the environment of a pytest entry point such as `.venv/bin/pytest`.
 For other launchers, including a bare `pytest`, provide complete runtime tags.
+With `--runtime-tags`, a command whose Python is known is still probed; a different major or minor version keeps the command runnable.
 Collection runs the existing source checks for unskippable markers and records the marked files as `unskippable_files`.
 The decision reads that list instead of reading the files again.
 

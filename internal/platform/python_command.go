@@ -42,6 +42,22 @@ func (p *Python) CommandTestSkippingLevel(override settings.TestSkippingLevel) s
 	return settings.TestSkippingLevelSuite
 }
 
+// RunsFramework reports whether argv runs the named framework: directly, as `python -m`, or through `uv run`
+// or `poetry run`.
+func (p *Python) RunsFramework(name string, argv []string) bool {
+	_, ok := PythonRunnerArguments(argv, name)
+	return ok
+}
+
+// majorMinorVersion keeps the major and minor parts of a version.
+func majorMinorVersion(version string) string {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) >= 2 {
+		return parts[0] + "." + parts[1]
+	}
+	return version
+}
+
 // CommandConfigurations uses the selected interpreter or explicit worker tags.
 func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error) {
 	var tags map[string]string
@@ -73,6 +89,19 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 		}
 		if tags[key] != "" {
 			configurations[key] = tags[key]
+		}
+	}
+	if settings.GetRuntimeTags() != "" && len(argv) > 0 {
+		// The override names the workers' runtime, but collection runs the command's own Python. When their
+		// versions differ, the collected tests may not be the ones the workers run.
+		if interpreter, prefix, ok := commandPythonInterpreter(argv[0], argv[1:]); ok {
+			collecting, err := p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
+			if err != nil {
+				return nil, err
+			}
+			if majorMinorVersion(collecting["runtime.version"]) != majorMinorVersion(tags["runtime.version"]) {
+				return nil, fmt.Errorf("--runtime-tags declare Python %s, but the command collects with Python %s", tags["runtime.version"], collecting["runtime.version"])
+			}
 		}
 	}
 	customTags := os.Getenv("DD_TAGS")
