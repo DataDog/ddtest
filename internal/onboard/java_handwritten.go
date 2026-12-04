@@ -213,6 +213,7 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 		}
 		return ""
 	}
+	readable := true
 	var statement func(stmt *syntax.Stmt, conditional bool)
 	// nested visits the statements inside node, as a command substitution's,
 	// each of which may not run.
@@ -261,6 +262,10 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 				statement(inner, conditional)
 			}
 		case *syntax.DeclClause:
+			if len(command.Assigns) > 0 {
+				readable = false
+				return
+			}
 			assign(command.Args, conditional)
 			for _, argument := range command.Args {
 				nested(argument)
@@ -276,7 +281,7 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 	for _, stmt := range file.Stmts {
 		statement(stmt, false)
 	}
-	return commands, changesDirectory, true
+	return commands, changesDirectory, readable
 }
 
 // javaSimpleDownload reads a command of the simple form's download: curl
@@ -418,8 +423,8 @@ func javaHandWrittenTracer(setup *handWrittenSetup, jar string, workflow ciWorkf
 		// Each step reads its own environment.
 		commands, changesDirectory, readable := javaAgentCommands(step.Run, handWrittenEnvironment(workflow, job, step), jar)
 		switch {
-		case !readable && strings.Contains(strings.ToLower(step.Run), "dd-java-agent"):
-			javaSimpleFormGap(setup, "names the agent in a step that is not shell ddtest can read")
+		case !readable:
+			javaSimpleFormGap(setup, "uses shell syntax ddtest cannot follow before the tests")
 			return ""
 		case changesDirectory:
 			javaSimpleFormGap(setup, "changes directory with cd or pushd before the tests")
