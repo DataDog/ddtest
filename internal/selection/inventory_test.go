@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,8 +92,8 @@ func collectFixtureInventory(t *testing.T) (string, string) {
 	sha := planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "0")
-	output := filepath.Join(t.TempDir(), "inventory.json")
-	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: output}))
+	output := filepath.Join(t.TempDir(), "inventory.json.gz")
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: output}, io.Discard))
 	return output, sha
 }
 
@@ -118,16 +119,24 @@ func selectFromInventories(t *testing.T, paths ...string) (catalogSelection, err
 
 func readFixtureInventory(t *testing.T, path string) Inventory {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readInventoryBytes(path)
 	require.NoError(t, err)
 	var inventory Inventory
 	require.NoError(t, json.Unmarshal(data, &inventory))
 	return inventory
 }
 
-func writeFixtureInventory(t *testing.T, path string, inventory any) {
+// writeFixtureInventory writes an inventory with its keys and digest recomputed, as collect would have written it.
+func writeFixtureInventory(t *testing.T, path string, inventory Inventory) {
 	t.Helper()
-	data, err := json.Marshal(inventory)
+	require.NoError(t, inventory.seal())
+	writeRawInventory(t, path, inventory)
+}
+
+// writeRawInventory writes v as plain JSON, without recomputing anything.
+func writeRawInventory(t *testing.T, path string, v any) {
+	t.Helper()
+	data, err := json.Marshal(v)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0644))
 }
@@ -170,35 +179,105 @@ func TestCollectWritesTheInventoryFormat(t *testing.T) {
 	clearIdentityVariables(t)
 	t.Setenv("DD_ENV", "ci")
 	t.Setenv("DD_TEST_MANAGEMENT_ENABLED", "true")
+	t.Setenv("GITHUB_RUN_ID", "12345")
+	t.Setenv("CI_JOB_IMAGE", "")
 	newSkippableBackend(t)
 	t.Setenv("DD_API_KEY", "secret-key")
 	t.Setenv("DD_TRACE_DEBUG", "true")
-	path, sha := collectFixtureInventory(t)
-	data, err := os.ReadFile(path)
+	sha := planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	planTestFile(t, "alternate.ini", "[pytest]\n")
+	planTestFile(t, "uv.lock", "lock contents")
+	output := filepath.Join(t.TempDir(), "inventory.json.gz")
+	var printed bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: output, EnvHash: "py312-default"}, &printed))
+
+	data, err := os.ReadFile(output)
 	require.NoError(t, err)
-	require.NotContains(t, string(data), "secret-key")
-	inventory := readFixtureInventory(t, path)
+	require.Equal(t, []byte{0x1f, 0x8b}, data[:2], "the inventory is gzipped")
+	decompressed, err := readInventoryBytes(output)
+	require.NoError(t, err)
+	require.NotContains(t, string(decompressed), "secret-key")
+	inventory := readFixtureInventory(t, output)
 	require.Equal(t, InventorySchemaVersion, inventory.SchemaVersion)
 	require.Equal(t, "ddtest", inventory.Producer.Name)
 	require.NotEmpty(t, inventory.Producer.CreatedAt)
-	require.Equal(t, "project", inventory.Source)
-	require.Equal(t, sha, inventory.Git[constants.GitCommitSHA])
-	require.Equal(t, "https://example.com/org/repo.git", inventory.Git[constants.GitRepositoryURL])
-	require.Equal(t, "initial", inventory.Git[constants.GitCommitMessage])
-	require.Len(t, inventory.Git, len(inventoryGitTags))
-	require.Contains(t, inventory.Git, constants.GitTag)
-	command := inventory.Jobs[0].Commands[0]
-	require.True(t, command.Complete)
-	require.Empty(t, command.Errors)
-	require.Equal(t, map[string]string{"DD_ENV": "ci", "DD_TEST_MANAGEMENT_ENABLED": "true"}, command.Identity)
-	require.Equal(t, "ci", command.Env)
-	require.Equal(t, "repo", command.Service)
-	require.Equal(t, "suite", command.TestLevel)
-	require.Equal(t, []string{"./collector/python", "-m", "pytest", "--maxfail=1", "-c", "alternate.ini", "tests/test_actual.py::actual-test"}, command.Argv)
-	require.Equal(t, "actual-suite", command.Tests[0].Suite)
-	require.Equal(t, "tests/test_actual.py", command.Tests[0].SuiteSourceFile)
-	require.Equal(t, []string{}, command.UnskippableFiles)
-	require.Equal(t, "CPython", command.Configurations["runtime.name"])
+
+	require.Equal(t, InventoryIdentity{Repo: "example.com/org/repo", Commit: sha, Job: "pytest", EnvHash: "py312-default",
+		Argv: []string{"./collector/python", "-m", "pytest", "--maxfail=1", "-c", "alternate.ini", "tests/test_actual.py::actual-test"}, Cwd: ".",
+		PytestConfig: InventoryFileDigest{File: "alternate.ini", SHA256: sha256Hex([]byte("[pytest]\n"))}}, inventory.Identity)
+
+	inputs := inventory.Inputs
+	require.Equal(t, []string{"uv.lock"}, inputs.LockFiles)
+	require.Equal(t, sha256Hex([]byte("lock contents")), inputs.LockSHA256)
+	require.Equal(t, sha256Hex([]byte("ddtrace==4.16.1\npytest==9.1.1")), inputs.VenvSHA256)
+	require.Equal(t, map[string]string{"ddtrace": "4.16.1", "pytest": "9.1.1"}, inputs.Plugins)
+	require.Equal(t, "CPython", inputs.Configurations["runtime.name"])
+	require.Equal(t, "sha256:"+sha256Hex([]byte("ci")), inputs.Env["DD_ENV"])
+	require.NotContains(t, inputs.Env, "DD_API_KEY")
+	require.NotContains(t, inputs.Env, "GITHUB_RUN_ID")
+	require.Contains(t, inputs.EnvExcluded, "GITHUB_RUN_ID")
+	require.Contains(t, inputs.EnvSetByProducer, "DD_API_KEY")
+	require.Contains(t, inputs.EnvSetByProducer, "PYTEST_ADDOPTS")
+	require.Contains(t, inputs.EnvSetByProducer, "DD_TEST_OPTIMIZATION_DISCOVERY_FILE")
+
+	require.Equal(t, "pytest", inventory.Datadog.Framework)
+	require.Equal(t, "repo", inventory.Datadog.Service)
+	require.Equal(t, "ci", inventory.Datadog.Env)
+	require.Equal(t, "suite", inventory.Datadog.TestLevel)
+	require.Equal(t, map[string]string{"DD_ENV": "ci", "DD_TEST_MANAGEMENT_ENABLED": "true"}, inventory.Datadog.Variables)
+	require.Equal(t, sha, inventory.Datadog.Git[constants.GitCommitSHA])
+	require.Equal(t, "https://example.com/org/repo.git", inventory.Datadog.Git[constants.GitRepositoryURL])
+	require.Equal(t, "initial", inventory.Datadog.Git[constants.GitCommitMessage])
+	require.Len(t, inventory.Datadog.Git, len(inventoryGitTags))
+
+	require.True(t, inventory.Complete)
+	require.Empty(t, inventory.Errors)
+	require.Equal(t, "actual-suite", inventory.Tests[0].Suite)
+	require.Equal(t, "tests/test_actual.py", inventory.Tests[0].SuiteSourceFile)
+	require.Equal(t, []string{}, inventory.UnskippableFiles)
+	require.Equal(t, InventoryCounts{Files: 1, Cases: 1}, inventory.Counts)
+	require.Empty(t, inventory.usableReason(), "the keys and digest match the contents")
+	require.Len(t, inventory.Keys.Environment, 64)
+	require.NotEqual(t, inventory.Keys.Environment, inventory.Keys.Exact)
+
+	var keys InventoryKeys
+	require.NoError(t, json.Unmarshal(printed.Bytes(), &keys))
+	require.Equal(t, inventory.Keys, keys, "collect prints the keys")
+}
+
+func TestInventoryKeys(t *testing.T) {
+	newSkippableBackend(t)
+	path, _ := collectFixtureInventory(t)
+	base := readFixtureInventory(t, path)
+	keys := func(change func(*Inventory)) InventoryKeys {
+		inventory := readFixtureInventory(t, path)
+		change(&inventory)
+		require.NoError(t, inventory.seal())
+		return inventory.Keys
+	}
+	otherCommit := keys(func(i *Inventory) { i.Identity.Commit = strings.Repeat("2", 40) })
+	require.Equal(t, base.Keys.Environment, otherCommit.Environment, "the environment key is the same on another commit")
+	require.NotEqual(t, base.Keys.Exact, otherCommit.Exact)
+	for name, change := range map[string]func(*Inventory){
+		"job":         func(i *Inventory) { i.Identity.Job = "other" },
+		"env hash":    func(i *Inventory) { i.Identity.EnvHash = "py313" },
+		"argv":        func(i *Inventory) { i.Identity.Argv = append(i.Identity.Argv, "-x") },
+		"config":      func(i *Inventory) { i.Identity.PytestConfig.SHA256 = "changed" },
+		"lock":        func(i *Inventory) { i.Inputs.LockSHA256 = "changed" },
+		"venv":        func(i *Inventory) { i.Inputs.VenvSHA256 = "changed" },
+		"image":       func(i *Inventory) { i.Inputs.Image = "sha256:other" },
+		"runtime":     func(i *Inventory) { i.Inputs.Configurations["runtime.version"] = "3.13.0" },
+		"plugins":     func(i *Inventory) { i.Inputs.Plugins["pytest-xdist"] = "3.6.1" },
+		"environment": func(i *Inventory) { i.Inputs.Env["PYTHONHASHSEED"] = "sha256:0" },
+	} {
+		require.NotEqual(t, base.Keys.Environment, keys(change).Environment, name)
+	}
+	unchanged := keys(func(i *Inventory) {
+		i.Datadog.Service, i.Producer.CreatedAt, i.Tests = "other", "2000-01-01T00:00:00Z", nil
+	})
+	require.Equal(t, base.Keys, unchanged, "the keys cover the identity and inputs only")
 }
 
 func TestCollectUploadsGitMetadataWithAnAPIKey(t *testing.T) {
@@ -216,12 +295,12 @@ func TestCollectedCommandNeverSeesTheAPIKey(t *testing.T) {
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "0")
-	// The collector records the key each process it runs sees: the runtime probe, then discovery.
+	// The collector records the key each process it runs sees: the probes, then discovery.
 	collector, err := os.ReadFile("collector/python")
 	require.NoError(t, err)
 	recorded := strings.Replace(string(collector), "#!/bin/sh\n", "#!/bin/sh\nprintf '%s\\n' \"${DD_API_KEY-unset}\" >> keys.txt\n", 1)
 	require.NoError(t, os.WriteFile("collector/python", []byte(recorded), 0755))
-	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json"}))
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
 	keys, err := os.ReadFile("keys.txt")
 	require.NoError(t, err)
 	require.NotContains(t, string(keys), "secret-key")
@@ -242,23 +321,32 @@ func TestCollectFailureLeavesTheExistingInventory(t *testing.T) {
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "2")
-	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json"}))
-	inventory := readFixtureInventory(t, "inventory.json")
-	require.False(t, inventory.Jobs[0].Commands[0].Complete)
-	require.Contains(t, inventory.Jobs[0].Commands[0].Errors[0], "full discovery failed")
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
+	inventory := readFixtureInventory(t, "inventory.json.gz")
+	require.False(t, inventory.Complete)
+	require.Contains(t, inventory.Errors[0], "full discovery failed")
 
-	planTestFile(t, "inventory.json", "existing inventory")
+	planTestFile(t, "inventory.json.gz", "existing inventory")
 	viper.Set("strict_discovery", true)
 	settings.Init()
-	require.Error(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json"}))
-	saved, err := os.ReadFile("inventory.json")
+	require.Error(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
+	saved, err := os.ReadFile("inventory.json.gz")
 	require.NoError(t, err)
 	require.Equal(t, "existing inventory", string(saved))
 	entries, err := os.ReadDir(".")
 	require.NoError(t, err)
 	for _, entry := range entries {
-		require.False(t, strings.HasPrefix(entry.Name(), ".inventory.json."), "temporary inventory left behind: %s", entry.Name())
+		require.False(t, strings.HasPrefix(entry.Name(), ".inventory.json.gz."), "temporary inventory left behind: %s", entry.Name())
 	}
+}
+
+func TestCollectRejectsAMissingLockFile(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	err := newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz", LockFiles: []string{"missing.lock"}}, io.Discard)
+	require.ErrorContains(t, err, "missing.lock")
 }
 
 func TestSelectKeepsUnusableInventoryCommandsAtRun(t *testing.T) {
@@ -266,22 +354,22 @@ func TestSelectKeepsUnusableInventoryCommandsAtRun(t *testing.T) {
 	path, _ := collectFixtureInventory(t)
 	base := readFixtureInventory(t, path)
 	leaveCheckout(t)
-	for name, change := range map[string]func(*InventoryCommand){
-		"incomplete":         func(c *InventoryCommand) { c.Complete = false },
-		"errors":             func(c *InventoryCommand) { c.Errors = []string{"collection failed"} },
-		"no identity":        func(c *InventoryCommand) { c.Identity = nil },
-		"no unskippable":     func(c *InventoryCommand) { c.UnskippableFiles = nil },
-		"marked unskippable": func(c *InventoryCommand) { c.UnskippableFiles = []string{"tests/test_actual.py"} },
+	unusable := func(change func(*Inventory)) Inventory {
+		inventory := readFixtureInventory(t, path)
+		inventory.Identity.Job = "unusable"
+		change(&inventory)
+		return inventory
+	}
+	for name, inventory := range map[string]Inventory{
+		"incomplete":         unusable(func(i *Inventory) { i.Complete = false }),
+		"errors":             unusable(func(i *Inventory) { i.Errors = []string{"collection failed"} }),
+		"no identity":        unusable(func(i *Inventory) { i.Datadog.Variables = nil }),
+		"no unskippable":     unusable(func(i *Inventory) { i.UnskippableFiles = nil }),
+		"marked unskippable": unusable(func(i *Inventory) { i.UnskippableFiles = []string{"tests/test_actual.py"} }),
 	} {
 		t.Run(name, func(t *testing.T) {
-			inventory := readFixtureInventory(t, path)
-			unusable := inventory.Jobs[0]
-			unusable.Commands = slices.Clone(unusable.Commands)
-			unusable.Name, unusable.Commands[0].ID = "unusable", "unusable"
-			change(&unusable.Commands[0])
-			inventory.Jobs = append(inventory.Jobs, unusable)
-			writeFixtureInventory(t, "inventory.json", inventory)
-			selection, err := selectFromInventories(t, "inventory.json")
+			writeFixtureInventory(t, "unusable.json", inventory)
+			selection, err := selectFromInventories(t, path, "unusable.json")
 			require.NoError(t, err)
 			require.Equal(t, "skip", selection.Commands[0].Decision, "the usable command is still decided")
 			require.Equal(t, "run", selection.Commands[1].Decision)
@@ -289,27 +377,92 @@ func TestSelectKeepsUnusableInventoryCommandsAtRun(t *testing.T) {
 		})
 	}
 
-	t.Run("unknown fields", func(t *testing.T) {
-		var raw map[string]any
-		data, err := json.Marshal(base)
-		require.NoError(t, err)
-		require.NoError(t, json.Unmarshal(data, &raw))
+	sealed := unusable(func(*Inventory) {})
+	require.NoError(t, sealed.seal())
+	for name, change := range map[string]func(*Inventory){
+		"keys differ from the inputs":  func(i *Inventory) { i.Inputs.VenvSHA256 = "changed" },
+		"tests differ from the digest": func(i *Inventory) { i.Tests[0].Name = "changed" },
+		"counts differ from the tests": func(i *Inventory) { i.Counts.Cases = 7 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			inventory := sealed
+			inventory.Tests = slices.Clone(sealed.Tests)
+			change(&inventory)
+			writeRawInventory(t, "unusable.json", inventory)
+			selection, err := selectFromInventories(t, path, "unusable.json")
+			require.NoError(t, err)
+			require.Equal(t, "run", selection.Commands[1].Decision)
+			require.Contains(t, selection.Commands[1].Reason, "do not match")
+		})
+	}
+
+	t.Run("unknown top-level field", func(t *testing.T) {
+		raw := rawInventory(t, base)
 		raw["future"] = "value"
-		raw["jobs"].([]any)[0].(map[string]any)["commands"].([]any)[0].(map[string]any)["future"] = true
-		writeFixtureInventory(t, "inventory.json", raw)
+		writeRawInventory(t, "inventory.json", raw)
 		selection, err := selectFromInventories(t, "inventory.json")
 		require.NoError(t, err)
 		require.Equal(t, "skip", selection.Commands[0].Decision)
 	})
 
+	t.Run("unknown input", func(t *testing.T) {
+		// A newer ddtest with another input computes its keys over it too.
+		raw := rawInventory(t, base)
+		inputs := raw["inputs"].(map[string]any)
+		inputs["future"] = "value"
+		identity := maps.Clone(raw["identity"].(map[string]any))
+		delete(identity, "commit")
+		environmentKey, err := canonicalSHA256(map[string]any{"identity": identity, "inputs": inputs})
+		require.NoError(t, err)
+		exactKey, err := canonicalSHA256(map[string]any{"environment": environmentKey, "commit": base.Identity.Commit})
+		require.NoError(t, err)
+		raw["keys"] = map[string]any{"environment": environmentKey, "exact": exactKey}
+		writeRawInventory(t, "inventory.json", raw)
+		selection, err := selectFromInventories(t, "inventory.json")
+		require.NoError(t, err)
+		require.Equal(t, "run", selection.Commands[0].Decision, "a field the keys cover but this ddtest doesn't know is a mismatch")
+	})
+
 	t.Run("unknown schema version", func(t *testing.T) {
 		inventory := base
 		inventory.SchemaVersion = InventorySchemaVersion + 1
-		writeFixtureInventory(t, "inventory.json", inventory)
+		writeRawInventory(t, "inventory.json", inventory)
 		selection, err := selectFromInventories(t, "inventory.json")
 		require.NoError(t, err)
-		require.Empty(t, selection.Jobs, "an unknown inventory gives its jobs no decision, so they run")
+		require.Empty(t, selection.Jobs, "an unknown inventory gives its job no decision, so it runs")
 	})
+}
+
+func rawInventory(t *testing.T, inventory Inventory) map[string]any {
+	t.Helper()
+	data, err := json.Marshal(inventory)
+	require.NoError(t, err)
+	raw := map[string]any{}
+	require.NoError(t, json.Unmarshal(data, &raw))
+	return raw
+}
+
+func TestSelectSkipsOnlyFromTheSelectedCommit(t *testing.T) {
+	newSkippableBackend(t)
+	path, sha := collectFixtureInventory(t)
+	leaveCheckout(t)
+	other := readFixtureInventory(t, path)
+	other.Identity.Job, other.Identity.Commit = "earlier", strings.Repeat("2", 40)
+	other.Datadog.Git[constants.GitCommitSHA] = other.Identity.Commit
+	writeFixtureInventory(t, "earlier.json", other)
+
+	t.Setenv("DD_GIT_COMMIT_SHA", sha)
+	selection, err := selectFromInventories(t, path, "earlier.json")
+	require.NoError(t, err)
+	require.Equal(t, sha, selection.SHA)
+	require.Equal(t, "skip", selection.Jobs[0].Decision)
+	require.Equal(t, "run", selection.Jobs[1].Decision)
+	require.Contains(t, selection.Commands[1].Reason, "another commit's inventory is never used to skip")
+
+	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+	selection, err = selectFromInventories(t, path)
+	require.NoError(t, err)
+	require.Equal(t, "run", selection.Commands[0].Decision, "an inventory of another commit is valid but never skips")
 }
 
 func TestSelectRejectsInconsistentInventories(t *testing.T) {
@@ -324,7 +477,7 @@ func TestSelectRejectsInconsistentInventories(t *testing.T) {
 	}
 	for name, inventories := range map[string]func(t *testing.T) []string{
 		"malformed": func(t *testing.T) []string {
-			planTestFile(t, "inventory.json", `{"schema_version": 1, "jobs": [`)
+			planTestFile(t, "inventory.json", `{"schema_version": 1, "identity": {`)
 			return []string{"inventory.json"}
 		},
 		"over the size cap": func(t *testing.T) []string {
@@ -334,40 +487,35 @@ func TestSelectRejectsInconsistentInventories(t *testing.T) {
 			return []string{path}
 		},
 		"no git": func(t *testing.T) []string {
-			return []string{write(t, "inventory.json", func(i *Inventory) { i.Git = nil })}
+			return []string{write(t, "inventory.json", func(i *Inventory) { i.Datadog.Git = nil })}
 		},
-		"another commit": func(t *testing.T) []string {
-			t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("1", 40))
-			return []string{path}
+		"no repository": func(t *testing.T) []string {
+			return []string{write(t, "inventory.json", func(i *Inventory) { i.Identity.Repo = "" })}
+		},
+		"git commit differs from the identity": func(t *testing.T) []string {
+			return []string{write(t, "inventory.json", func(i *Inventory) { i.Datadog.Git[constants.GitCommitSHA] = strings.Repeat("2", 40) })}
 		},
 		"another repository": func(t *testing.T) []string {
 			t.Setenv("DD_GIT_REPOSITORY_URL", "https://example.com/org/other.git")
 			return []string{path}
 		},
-		"inventories of different commits": func(t *testing.T) []string {
-			other := write(t, "other.json", func(i *Inventory) {
-				i.Git[constants.GitCommitSHA] = strings.Repeat("2", 40)
-				i.Jobs[0].Name, i.Jobs[0].Commands[0].ID = "other", "other"
-			})
-			return []string{path, other}
+		"inventories of different repositories": func(t *testing.T) []string {
+			return []string{path, write(t, "other.json", func(i *Inventory) { i.Identity.Repo, i.Identity.Job = "example.com/org/other", "other" })}
 		},
-		"parent path": func(t *testing.T) []string {
-			return []string{write(t, "inventory.json", func(i *Inventory) { i.Jobs[0].Commands[0].Tests[0].SuiteSourceFile = "../outside.py" })}
-		},
-		"absolute path": func(t *testing.T) []string {
-			return []string{write(t, "inventory.json", func(i *Inventory) { i.Jobs[0].Commands[0].UnskippableFiles = []string{"/etc/passwd"} })}
-		},
-		"duplicate command ids": func(t *testing.T) []string {
-			return []string{write(t, "inventory.json", func(i *Inventory) {
-				job := i.Jobs[0]
-				job.Name = "other"
-				job.Commands = slices.Clone(job.Commands)
-				i.Jobs = append(i.Jobs, job)
+		"inventories of different commits without DD_GIT_COMMIT_SHA": func(t *testing.T) []string {
+			return []string{path, write(t, "other.json", func(i *Inventory) {
+				i.Identity.Commit, i.Identity.Job = strings.Repeat("2", 40), "other"
+				i.Datadog.Git[constants.GitCommitSHA] = i.Identity.Commit
 			})}
 		},
-		"a job in two files": func(t *testing.T) []string {
-			other := write(t, "other.json", func(i *Inventory) { i.Jobs[0].Commands[0].ID = "other" })
-			return []string{path, other}
+		"parent path": func(t *testing.T) []string {
+			return []string{write(t, "inventory.json", func(i *Inventory) { i.Tests[0].SuiteSourceFile = "../outside.py" })}
+		},
+		"absolute path": func(t *testing.T) []string {
+			return []string{write(t, "inventory.json", func(i *Inventory) { i.UnskippableFiles = []string{"/etc/passwd"} })}
+		},
+		"the same command twice": func(t *testing.T) []string {
+			return []string{path, path}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -383,8 +531,9 @@ func TestSelectRejectsInconsistentInventories(t *testing.T) {
 	t.Run("matching DD_GIT values", func(t *testing.T) {
 		t.Setenv("DD_GIT_COMMIT_SHA", strings.ToUpper(sha))
 		t.Setenv("DD_GIT_REPOSITORY_URL", "https://user:token@example.com/org/repo.git")
-		_, err := selectFromInventories(t, path)
+		selection, err := selectFromInventories(t, path)
 		require.NoError(t, err)
+		require.Equal(t, "skip", selection.Commands[0].Decision)
 	})
 	t.Run("credentials stay out of the mismatch error", func(t *testing.T) {
 		t.Setenv("DD_GIT_REPOSITORY_URL", "https://user:token@example.com/org/other.git")
@@ -441,7 +590,7 @@ func TestSelectAsksAboutTheInventoryIdentity(t *testing.T) {
 
 	t.Run("skipping turned off at collection", func(t *testing.T) {
 		inventory := readFixtureInventory(t, path)
-		inventory.Jobs[0].Commands[0].Identity["DD_CIVISIBILITY_ITR_ENABLED"] = "false"
+		inventory.Datadog.Variables["DD_CIVISIBILITY_ITR_ENABLED"] = "false"
 		writeFixtureInventory(t, "inventory.json", inventory)
 		t.Setenv("DD_CIVISIBILITY_ITR_ENABLED", "true")
 		selection, err := selectFromInventories(t, "inventory.json")
@@ -474,7 +623,7 @@ func TestSelectPathsDoNotDependOnTheSelectWorkingDirectory(t *testing.T) {
 	newSkippableBackend(t)
 	path, _ := collectFixtureInventory(t)
 	inventory := readFixtureInventory(t, path)
-	inventory.Jobs[0].Commands[0].UnskippableFiles = []string{"tests/test_actual.py"}
+	inventory.UnskippableFiles = []string{"tests/test_actual.py"}
 
 	// Select inside another checkout, from a subdirectory named like the inventory's test directory.
 	planRepositoryFixture(t)
@@ -489,17 +638,17 @@ func TestSelectPathsDoNotDependOnTheSelectWorkingDirectory(t *testing.T) {
 	require.Equal(t, []string{"tests/test_actual.py"}, selection.Commands[0].RunnableFiles)
 }
 
-func TestSelectCombinesInventoriesOfNamedJobs(t *testing.T) {
+func TestSelectCombinesInventoriesOfJobs(t *testing.T) {
 	newSkippableBackend(t)
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "0")
 	directory := t.TempDir()
 	paths := []string{}
-	for _, job := range []string{"unit", "integration"} {
-		output := filepath.Join(directory, job+".json")
-		require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: output, Job: job}))
-		paths = append(paths, output)
+	for _, options := range []Options{{Job: "unit"}, {Job: "integration", EnvHash: "py312"}, {Job: "integration", EnvHash: "py313"}} {
+		options.Output = filepath.Join(directory, options.Job+options.EnvHash+".json.gz")
+		require.NoError(t, newFixtureSelector(t).Collect(t.Context(), options, io.Discard))
+		paths = append(paths, options.Output)
 	}
 	leaveCheckout(t)
 	selection, err := selectFromInventories(t, paths...)
@@ -507,5 +656,9 @@ func TestSelectCombinesInventoriesOfNamedJobs(t *testing.T) {
 	require.Len(t, selection.Jobs, 2)
 	require.Equal(t, "unit", selection.Jobs[0].Name)
 	require.Equal(t, []string{"unit"}, selection.Jobs[0].Commands)
-	require.Equal(t, "integration", selection.Commands[1].ID)
+	require.Equal(t, "integration", selection.Jobs[1].Name)
+	require.Len(t, selection.Jobs[1].Commands, 2, "two inventories of one job are its two commands")
+	require.True(t, strings.HasPrefix(selection.Jobs[1].Commands[0], "integration:"))
+	require.NotEqual(t, selection.Jobs[1].Commands[0], selection.Jobs[1].Commands[1])
+	require.Equal(t, "skip", selection.Jobs[1].Decision)
 }

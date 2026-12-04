@@ -51,6 +51,12 @@ type Options struct {
 	TestSkippingLevel settings.TestSkippingLevel
 	// Job names the collected job and its command, or empty to name both after the framework.
 	Job string
+	// EnvHash is the CI job's environment hash, such as the one a test matrix runner computes, or empty.
+	EnvHash string
+	// LockFiles are the lock files the job installs from, or empty to detect the platform's lock files.
+	LockFiles []string
+	// Image is the digest of the image the job runs in, or empty to read it from the CI provider.
+	Image string
 }
 
 // Selector collects the commands of a project and decides which can skip.
@@ -69,7 +75,7 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 // options.Output and to out. It decides from the same inventory that Collect writes. A failure leaves an existing
 // output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
-	inventory, err := s.collectProjectCommand(ctx, options)
+	inventory, err := s.collectProjectCommand(ctx, options, collectionEnviron())
 	if err != nil {
 		return err
 	}
@@ -80,19 +86,23 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 	return write(out, options.Output, selection)
 }
 
-// Collect collects the project's test command and writes its inventory to options.Output. With a Datadog API key,
-// it also uploads the checkout's git metadata, which select needs and can't upload without the checkout; the
-// collected command never gets the key. Without one, it sends nothing to Datadog. A failure leaves an existing
-// inventory unchanged.
-func (s *Selector) Collect(ctx context.Context, options Options) error {
+// Collect collects the project's test command, writes its inventory to options.Output as gzipped JSON, and
+// writes the inventory's keys to out. With a Datadog API key, it also uploads the checkout's git metadata, which
+// select needs and can't upload without the checkout; the collected command never gets the key. Without one, it
+// sends nothing to Datadog. A failure leaves an existing inventory unchanged.
+func (s *Selector) Collect(ctx context.Context, options Options, out io.Writer) error {
+	environ := collectionEnviron()
 	uploaded, restore := startGitMetadataUpload()
 	defer restore()
-	inventory, err := s.collectProjectCommand(ctx, options)
+	inventory, err := s.collectProjectCommand(ctx, options, environ)
 	waitGitMetadataUpload(uploaded)
 	if err != nil {
 		return err
 	}
-	return writeInventory(options.Output, inventory)
+	if err := writeInventory(options.Output, inventory); err != nil {
+		return err
+	}
+	return write(out, "", inventory.Keys)
 }
 
 // SelectInventories decides from inventories that collect wrote, without a checkout, and writes the decisions to

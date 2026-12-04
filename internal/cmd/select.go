@@ -27,6 +27,9 @@ func addSelectFlags(cmd *cobra.Command) {
 func addCollectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write the collected test commands as an inventory JSON file")
 	cmd.Flags().String("job", "", "Name of the collected CI job and its command in the inventory and the selection (default: the framework name); give each collection that select reads together its own name")
+	cmd.Flags().String("env-hash", "", "Environment hash of the CI job, such as a test matrix runner computes, recorded in the inventory's identity")
+	cmd.Flags().StringArray("lock-file", nil, "Lock file the job installs from (repeatable; default: the platform's lock files at the repository root)")
+	cmd.Flags().String("image", "", "Digest of the image the job runs in (default: CI_JOB_IMAGE when set)")
 	showOnlyCollectionRootFlags(cmd)
 }
 
@@ -153,5 +156,10 @@ func runCollection(cmd *cobra.Command) error {
 	}
 	options := collectionOptions(cmd)
 	options.Job = selectFlag(cmd, "job")
-	return selection.New(p, fw, telemetry.NoopClient()).Collect(commandContext(cmd), options)
+	options.EnvHash = selectFlag(cmd, "env-hash")
+	options.Image = selectFlag(cmd, "image")
+	if options.LockFiles, err = cmd.Flags().GetStringArray("lock-file"); err != nil {
+		return err
+	}
+	return selection.New(p, fw, telemetry.NoopClient()).Collect(commandContext(cmd), options, cmd.OutOrStdout())
 }

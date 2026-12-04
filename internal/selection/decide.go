@@ -15,6 +15,7 @@ import (
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
 // plannerVariables are the identity variables the planner's requests use, and the skipping controls.
@@ -27,65 +28,105 @@ var requestVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TEST_MANA
 // ignoredSelectVariables are the identity variables of the select process that an inventory overrides.
 var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TEST_MANAGEMENT_ENABLED"}
 
-// decideInventories decides every command of the inventories. checkout reports whether this process collected
-// them in its own checkout; otherwise the inventories' git values and identities are the ones Datadog is asked about.
+// decideInventories decides the command of every inventory, grouped by job in the order the inventories name
+// them. checkout reports whether this process collected them in its own checkout; otherwise the inventories' git
+// values and identities are the ones Datadog is asked about. Only an inventory of the commit select decides for can
+// skip; another commit's inventory keeps its command at run.
 func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, telemetryClient telemetry.Client) (catalogSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return catalogSelection{}, err
 	}
-	if err := checkInventories(inventories); err != nil {
+	commit, err := selectionCommit(inventories)
+	if err != nil {
 		return catalogSelection{}, err
 	}
-	result := catalogSelection{SchemaVersion: 1, TestLevel: "suite", Commands: []commandSelection{}, Jobs: []jobSelection{}}
-	if len(inventories) > 0 {
-		git := inventories[0].Git
-		result.RepositoryURL, result.SHA = git[constants.GitRepositoryURL], git[constants.GitCommitSHA]
-		if !checkout {
-			environment.AddCITagsMap(git)
+	result := catalogSelection{SchemaVersion: 1, SHA: commit, TestLevel: "suite", Commands: []commandSelection{}, Jobs: []jobSelection{}}
+	jobs, byJob := []string{}, map[string][]Inventory{}
+	for _, inventory := range inventories {
+		if result.RepositoryURL == "" {
+			result.RepositoryURL = inventory.Datadog.Git[constants.GitRepositoryURL]
 		}
+		if !checkout && strings.EqualFold(inventory.Identity.Commit, commit) {
+			environment.AddCITagsMap(inventory.Datadog.Git)
+		}
+		if _, seen := byJob[inventory.Identity.Job]; !seen {
+			jobs = append(jobs, inventory.Identity.Job)
+		}
+		byJob[inventory.Identity.Job] = append(byJob[inventory.Identity.Job], inventory)
 	}
 	// The select process can only turn skipping off. With live collection its controls are the inventory's.
 	selectControls := disablingSkippingControls()
 	noticed := map[string]bool{}
-	for _, inventory := range inventories {
-		for _, inventoryJob := range inventory.Jobs {
-			job := CatalogJob{CICommandJob: CICommandJob{Name: inventoryJob.Name, Unresolved: inventoryJob.Unresolved}}
-			if len(inventoryJob.Commands) > 0 {
-				job.Variables = workerVariables(inventoryJob.Commands[0])
+	for _, name := range jobs {
+		job := CatalogJob{CICommandJob: CICommandJob{Name: name}}
+		planned := jobSelection{CICommandJob: job.CICommandJob, Decision: "run", Commands: []string{}}
+		allSkip := true
+		for _, inventory := range byJob[name] {
+			if err := ctx.Err(); err != nil {
+				return catalogSelection{}, err
 			}
-			planned := jobSelection{CICommandJob: job.CICommandJob, Decision: "run",
-				Reason: "job contains unresolved commands", Commands: []string{}}
-			allSkip := len(inventoryJob.Commands) > 0 && len(job.Unresolved) == 0
-			for _, inventoryCommand := range inventoryJob.Commands {
-				if err := ctx.Err(); err != nil {
-					return catalogSelection{}, err
-				}
-				if !checkout {
-					noticeIgnoredSelectVariables(inventoryCommand.Identity, noticed)
-				}
-				job.Variables = workerVariables(inventoryCommand)
-				command := catalogCommand(inventoryCommand)
-				if command.Unresolved == "" && !checkout {
-					command.Unresolved = suitePlanningPolicy(selectControls)
-				}
-				decision, err := decideCommand(ctx, job, command, inventoryCommand.Identity, selectControls, result.RepositoryURL, checkout, telemetryClient)
-				if err != nil {
-					return catalogSelection{}, err
-				}
-				allSkip = allSkip && decision.Decision == "skip"
-				planned.Commands = append(planned.Commands, command.ID)
-				result.Commands = append(result.Commands, decision)
+			if !checkout {
+				noticeIgnoredSelectVariables(inventory.Datadog.Variables, noticed)
 			}
-			if allSkip {
-				planned.Decision, planned.Reason = "skip", "all commands skippable"
-			} else if len(job.Unresolved) == 0 && len(inventoryJob.Commands) > 0 {
-				planned.Reason = "a command requires execution"
+			collected := collectedCommandOf(inventory, commandID(inventory, len(byJob[name])))
+			job.Variables = workerVariables(collected)
+			command := catalogCommand(collected)
+			if command.Unresolved == "" && !strings.EqualFold(inventory.Identity.Commit, commit) {
+				command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + "; another commit's inventory is never used to skip"
 			}
-			result.Jobs = append(result.Jobs, planned)
+			if command.Unresolved == "" && !checkout {
+				command.Unresolved = suitePlanningPolicy(selectControls)
+			}
+			decision, err := decideCommand(ctx, job, command, collected.Identity, selectControls, result.RepositoryURL, checkout, telemetryClient)
+			if err != nil {
+				return catalogSelection{}, err
+			}
+			allSkip = allSkip && decision.Decision == "skip"
+			planned.Commands = append(planned.Commands, command.ID)
+			result.Commands = append(result.Commands, decision)
 		}
+		if allSkip {
+			planned.Decision, planned.Reason = "skip", "all commands skippable"
+		} else {
+			planned.Reason = "a command requires execution"
+		}
+		result.Jobs = append(result.Jobs, planned)
 	}
 	recordSelectedJobs(telemetryClient, result.Jobs)
 	return result, nil
+}
+
+// commandID names an inventory's command in the selection: its job, and the start of its exact key when the job
+// has more than one command.
+func commandID(inventory Inventory, commandsInJob int) string {
+	if commandsInJob == 1 {
+		return inventory.Identity.Job
+	}
+	return inventory.Identity.Job + ":" + inventory.Keys.Exact[:min(12, len(inventory.Keys.Exact))]
+}
+
+// collectedCommand is an inventory's command as select decides it.
+type collectedCommand struct {
+	ID               string
+	Argv             []string
+	Cwd              string
+	Framework        string
+	Service          string
+	Env              string
+	TestLevel        string
+	Identity         map[string]string
+	Configurations   map[string]string
+	Tests            []testoptimization.Test
+	UnskippableFiles []string
+	Unusable         string
+}
+
+func collectedCommandOf(inventory Inventory, id string) collectedCommand {
+	return collectedCommand{ID: id, Argv: inventory.Identity.Argv, Cwd: inventory.Identity.Cwd,
+		Framework: inventory.Datadog.Framework, Service: inventory.Datadog.Service, Env: inventory.Datadog.Env,
+		TestLevel: inventory.Datadog.TestLevel, Identity: inventory.Datadog.Variables,
+		Configurations: inventory.Inputs.Configurations, Tests: inventory.Tests,
+		UnskippableFiles: inventory.UnskippableFiles, Unusable: inventory.usableReason()}
 }
 
 func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, identity, selectControls map[string]string, repositoryURL string, checkout bool, telemetryClient telemetry.Client) (commandSelection, error) {
@@ -130,7 +171,7 @@ func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, 
 }
 
 // catalogCommand is the selection record of an inventory command.
-func catalogCommand(command InventoryCommand) CatalogCommand {
+func catalogCommand(command collectedCommand) CatalogCommand {
 	return CatalogCommand{
 		DiscoveredTests:    command.Tests,
 		CommandInvocation:  CommandInvocation{ID: command.ID, Argv: command.Argv, Cwd: command.Cwd},
@@ -142,12 +183,12 @@ func catalogCommand(command InventoryCommand) CatalogCommand {
 		RuntimeVersion:     majorMinor(command.Configurations["runtime.version"]),
 		CandidateTestFiles: candidateTestFiles(command.Tests),
 		UnskippableFiles:   command.UnskippableFiles,
-		Unresolved:         command.usableReason(),
+		Unresolved:         command.Unusable,
 	}
 }
 
 // workerVariables are the identity and skipping controls the command's workers run with.
-func workerVariables(command InventoryCommand) map[string]string {
+func workerVariables(command collectedCommand) map[string]string {
 	variables := map[string]string{"DD_SERVICE": command.Service, "DD_ENV": command.Env}
 	for _, key := range []string{"DD_TAGS", "_CI_DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
 		if value, exists := command.Identity[key]; exists {
