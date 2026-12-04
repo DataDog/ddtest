@@ -67,7 +67,8 @@ type Inventory struct {
 }
 
 // InventoryIdentity is the command as CI runs it: the repository, the commit, the CI job and its environment hash,
-// the unchanged command line and the framework configuration file it reads.
+// the unchanged command line, the framework configuration file it reads, and the repository runner environment it
+// runs its tests in.
 type InventoryIdentity struct {
 	Repo         string              `json:"repo"`
 	Commit       string              `json:"commit"`
@@ -76,6 +77,8 @@ type InventoryIdentity struct {
 	Argv         []string            `json:"argv"`
 	Cwd          string              `json:"cwd"`
 	PytestConfig InventoryFileDigest `json:"pytest_config"`
+	// Runner is the repository runner environment the command runs its tests in, or nil when it runs them itself.
+	Runner *RunnerReference `json:"runner,omitempty"`
 }
 
 // InventoryFileDigest names a file and the sha256 of its bytes. Both are empty when there is no file.

@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,6 +66,31 @@ func majorMinorVersion(version string) string {
 
 // CommandConfigurations uses the selected interpreter or explicit worker tags.
 func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error) {
+	return p.commandConfigurations(func() (map[string]string, error) {
+		if len(argv) == 0 {
+			return nil, errNoInterpreter
+		}
+		interpreter, prefix, err := PythonProbeCommand(argv[0], argv[1:])
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errNoInterpreter, err)
+		}
+		return p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
+	})
+}
+
+// MeasuredCommandConfigurations is CommandConfigurations for a command whose interpreter ddtest can't start itself,
+// such as one a repository runner runs in its own environment: measured holds the runtime tags that interpreter
+// reported where it collected.
+func (p *Python) MeasuredCommandConfigurations(measured map[string]string) (map[string]string, error) {
+	return p.commandConfigurations(func() (map[string]string, error) { return measured, nil })
+}
+
+// errNoInterpreter is a measure's error when the command names no Python that ddtest can probe.
+var errNoInterpreter = errors.New("supply complete --runtime-tags or a command that names its Python")
+
+// commandConfigurations builds a command's configurations from explicit worker tags, or else from the runtime tags
+// measure reports for the interpreter that collects. Explicit tags must name that interpreter's version.
+func (p *Python) commandConfigurations(measure func() (map[string]string, error)) (map[string]string, error) {
 	var tags map[string]string
 	if settings.GetRuntimeTags() != "" {
 		var err error
@@ -73,15 +99,8 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 			return nil, err
 		}
 	} else {
-		if len(argv) == 0 {
-			return nil, fmt.Errorf("supply complete --runtime-tags or a command that names its Python")
-		}
-		interpreter, prefix, err := PythonProbeCommand(argv[0], argv[1:])
-		if err != nil {
-			return nil, fmt.Errorf("supply complete --runtime-tags: %w", err)
-		}
-		tags, err = p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
-		if err != nil {
+		var err error
+		if tags, err = measure(); err != nil {
 			return nil, err
 		}
 	}
@@ -95,17 +114,15 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 			configurations[key] = tags[key]
 		}
 	}
-	if settings.GetRuntimeTags() != "" && len(argv) > 0 {
+	if settings.GetRuntimeTags() != "" {
 		// The override names the workers' runtime, but collection runs the command's own Python. When their
 		// versions differ, the collected tests may not be the ones the workers run.
-		if interpreter, prefix, err := PythonProbeCommand(argv[0], argv[1:]); err == nil {
-			collecting, err := p.CreateTagsMapForInterpreter(ctx, interpreter, prefix)
-			if err != nil {
-				return nil, err
-			}
-			if majorMinorVersion(collecting["runtime.version"]) != majorMinorVersion(tags["runtime.version"]) {
-				return nil, fmt.Errorf("--runtime-tags declare Python %s, but the command collects with Python %s", tags["runtime.version"], collecting["runtime.version"])
-			}
+		collecting, err := measure()
+		if err != nil && !errors.Is(err, errNoInterpreter) {
+			return nil, err
+		}
+		if err == nil && majorMinorVersion(collecting["runtime.version"]) != majorMinorVersion(tags["runtime.version"]) {
+			return nil, fmt.Errorf("--runtime-tags declare Python %s, but the command collects with Python %s", tags["runtime.version"], collecting["runtime.version"])
 		}
 	}
 	customTags := os.Getenv("DD_TAGS")
@@ -156,6 +173,11 @@ func (p *Python) CommandPackages(ctx context.Context, argv []string, framework, 
 	if err != nil {
 		return CommandPackages{}, err
 	}
+	return ParseCommandPackages(data)
+}
+
+// ParseCommandPackages reads the packages the packages probe wrote.
+func ParseCommandPackages(data []byte) (CommandPackages, error) {
 	var packages CommandPackages
 	if err := json.Unmarshal(data, &packages); err != nil {
 		return CommandPackages{}, fmt.Errorf("parse installed packages: %w", err)
@@ -164,6 +186,14 @@ func (p *Python) CommandPackages(ctx context.Context, argv []string, framework, 
 		return CommandPackages{}, fmt.Errorf("installed packages are incomplete")
 	}
 	return packages, nil
+}
+
+// PythonProbeScripts are the scripts that probe a Python: the one that writes its runtime tags to the file its
+// first argument names, and the one that writes its packages to its first argument's file, given a framework's
+// plugin entry point group and the framework as the next two. A worker that runs inside an environment ddtest can't
+// start itself, such as a repository runner's, runs them there.
+func PythonProbeScripts() (runtimeTags, packages string) {
+	return pythonEnvScript, pythonPackagesScript
 }
 
 // ResetCommandEnvironment reads the framework's base environment, such as PYTEST_ADDOPTS, from the process again.

@@ -280,3 +280,38 @@ func TestPythonPackagesScriptListsDistributionsAndPlugins(t *testing.T) {
 		require.Contains(t, distribution, "==")
 	}
 }
+
+func TestPythonEnvironmentProbeCommand(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		argv []string
+		want []string
+	}{
+		{[]string{"pytest", "tests"}, []string{"python"}},
+		{[]string{"python3.12", "-X", "dev", "-m", "pytest"}, []string{"python3.12", "-X", "dev"}},
+		{[]string{"uv", "run", "pytest"}, []string{"uv", "run", "--no-sync", "python"}},
+	} {
+		interpreter, prefix, err := PythonEnvironmentProbeCommand(tc.argv[0], tc.argv[1:])
+		require.NoError(t, err, tc.argv)
+		require.Equal(t, tc.want, append([]string{interpreter}, prefix...), "the environment's pytest runs the environment's python, without one on ddtest's PATH")
+	}
+	_, _, err := PythonEnvironmentProbeCommand("tox", []string{"-e", "py312"})
+	require.Error(t, err)
+}
+
+func TestPythonMeasuredCommandConfigurations(t *testing.T) {
+	viper.Reset()
+	settings.Init()
+	t.Cleanup(func() { viper.Reset(); settings.Init() })
+	t.Setenv("_CI_DD_TAGS", "test.configuration.env_hash:abc")
+	measured := map[string]string{"runtime.name": "CPython", "runtime.version": "3.12.9", "os.platform": "Linux", "os.architecture": "x86_64", "os.version": "6.1"}
+	tags, err := NewPython().MeasuredCommandConfigurations(measured)
+	require.NoError(t, err)
+	require.Equal(t, "3.12.9", tags["runtime.version"])
+	require.Equal(t, "abc", tags["test.configuration.env_hash"])
+
+	viper.Set("runtime_tags", `{"runtime.name":"CPython","runtime.version":"3.13.0","os.platform":"Linux","os.architecture":"x86_64","os.version":"worker"}`)
+	settings.Init()
+	_, err = NewPython().MeasuredCommandConfigurations(measured)
+	require.ErrorContains(t, err, "--runtime-tags declare Python 3.13.0, but the command collects with Python 3.12.9")
+}

@@ -1026,6 +1026,40 @@ instead of `--output`, `--job` and `--env-hash`. `collect --commands` prints a J
 with each command's `id`, `job`, `file` and `keys`; it writes none when a command fails with `--strict-discovery`.
 `--runtime-tags`, `--lock-file` and `--image` apply to every listed command.
 
+#### Commands that run in a repository runner's environment
+
+Some repositories don't call the framework from the CI job: the job calls the repository's own test runner, which
+prepares a test environment and runs the framework inside it. A command names the runner environment it runs in
+with `runner`:
+
+```json
+{"id": "vendor-py312", "job": "vendor 3.12", "env_hash": "f4cf61b462bb",
+ "argv": ["scripts/run-tests", "--venv", "f4cf61b462bb"],
+ "runner": {"suite": "vendor", "environment": "f4cf61b462bb"}}
+```
+
+- `suite` and `environment` name the environment as the runner lists it.
+- `invocation` is the index of the environment's test command, from 0, when the environment runs more than one.
+- `args` are the arguments the job passes through the runner to the test command. Optional.
+
+Collection lists the runner's environments, finds the command the referenced one runs, and has the runner run
+ddtest's worker in that command's place. The runner prepares the environment as it would for the job, and runs the
+worker with the command's whole environment and the variables the runner sets for it. The worker probes the
+interpreter that the command runs, and collects the command with `--ddtrace --collect-only` added to the
+runner's `PYTEST_ADDOPTS`. The inventory records that interpreter's runtime and packages, and the identity and
+skipping controls that the runner sets for the command, in place of ddtest's own. The command stays at `run` when:
+
+- the runtime that the worker measures is not the version that the runner declares for the environment, whatever
+  `--runtime-tags` declare;
+- the runner's command is a shell program, such as `pytest a && pytest b`, or doesn't run the framework;
+- the runner sets a skipping control that turns skipping off, such as `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=1`.
+
+Python repositories are supported whose `scripts/run-tests` defines a `TestRunner` with `environments` by suite,
+each a dataclass with a `hash`, its `python` and its `runs`, and with `run_tests`, and that run it through
+`scripts/uv-run-script`, as dd-trace-py does. ddtest checks that interface by loading the runner, not by reading its
+source; a runner without it fails the listing, and its commands stay at `run`. The listing runs for at most two
+minutes and may print at most 16 MiB.
+
 ### Collect in one place, select in another
 
 Collection needs the test environment; the decision needs Datadog credentials.
