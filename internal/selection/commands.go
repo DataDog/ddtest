@@ -40,8 +40,10 @@ var commandIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 var variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // commandEnvironmentForbidden are variables a command's env may not set: Datadog keys, which collection never
-// passes to repository code, and git values, which come from the checkout.
+// passes to repository code, and git values, which come from the checkout. Names compare without case, as Windows
+// compares them.
 func commandEnvironmentForbidden(name string) bool {
+	name = strings.ToUpper(name)
 	return name == "DD_API_KEY" || name == "DD_APP_KEY" || strings.HasPrefix(name, "DD_GIT_")
 }
 
@@ -68,10 +70,11 @@ func ReadCommands(path string) ([]CallerCommand, error) {
 			return nil, fmt.Errorf("%s: id %q must be letters, digits, '.', '_' or '-', starting with a letter or digit", where, command.ID)
 		}
 		where = fmt.Sprintf("commands %s: command %q", path, command.ID)
-		if seen[command.ID] {
-			return nil, fmt.Errorf("%s is listed twice", where)
+		// IDs name inventory files, so they compare without case, as case-insensitive filesystems compare names.
+		if seen[strings.ToLower(command.ID)] {
+			return nil, fmt.Errorf("%s is listed twice, ignoring case", where)
 		}
-		seen[command.ID] = true
+		seen[strings.ToLower(command.ID)] = true
 		if strings.TrimSpace(command.Job) == "" {
 			return nil, fmt.Errorf("%s has no job", where)
 		}

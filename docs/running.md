@@ -1008,7 +1008,7 @@ ddtest select --inventory inventories/unit-py312.json.gz --inventory inventories
 A command uses the field names of an inventory's identity, so a commands file is the inventories before collection:
 
 - `id` names the command in the selection, and its inventory file, `<id>.json.gz`. It is letters, digits, `.`, `_`
-  and `-`, and is unique in the file.
+  and `-`, and is unique in the file, ignoring case.
 - `job` is the CI job the command belongs to. Commands with the same `job` are that job's commands, and the job
   skips only when all of them can.
 - `env_hash` is the job's environment hash, as `collect --env-hash` takes it. Optional.
@@ -1018,7 +1018,7 @@ A command uses the field names of an inventory's identity, so a commands file is
   runtime and package probes, the identity Datadog is asked about and the inventory's environment hashes all see
   them, as the job would run the command. Runtime tags a command's `env` declares, such as
   `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, are checked against the interpreter that collects, as `--runtime-tags`
-  are; `--runtime-tags` wins over them. `env` may not set `DD_API_KEY`, `DD_APP_KEY` or `DD_GIT_*`: collection never
+  are; `--runtime-tags` wins over them. `env` may not set `DD_API_KEY`, `DD_APP_KEY` or `DD_GIT_*`, in any case: collection never
   passes Datadog keys to repository code, and git values come from the checkout.
 
 With `--commands`, `select` and `collect` take no `--command` or test patterns, and `collect` takes `--output-dir`
