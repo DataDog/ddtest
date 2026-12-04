@@ -474,6 +474,21 @@ func TestGitLabUnresolvedDeclarationPrefix(t *testing.T) {
 	}
 }
 
+func TestGitLabExportAfterDeclarationAttributes(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".gitlab-ci.yml", `test:
+  variables:
+    SUITE: integration
+  script:
+    - declare -u SUITE
+    - SUITE=unit export SUITE
+    - npx jest $SUITE
+`)
+	jobs, _ := gitLabJobs(t, root)
+	steps := jobs["test"].Steps
+	require.Contains(t, steps[len(steps)-1].ResolutionError, "declare")
+}
+
 func TestGitLabConditionalPrefixExport(t *testing.T) {
 	root := t.TempDir()
 	const declaration = "if test -f flag; then SUITE=unit export SUITE; fi"

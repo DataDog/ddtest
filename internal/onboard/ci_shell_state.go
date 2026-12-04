@@ -456,6 +456,9 @@ func (s *ciShellState) unfollowed(stmt *syntax.Stmt) {
 				s.problem = s.dialect.label + " has an assignment before " + node.Variant.Value + " that ddtest cannot follow"
 			} else if node.Variant.Value == "export" {
 				maybe(assigns, true)
+			} else if len(node.Args) > 0 {
+				// Declaration attributes can change the value of a later assignment.
+				s.problem = s.dialect.label + " uses " + node.Variant.Value + " with variable attributes that ddtest cannot follow"
 			}
 		case *syntax.CallExpr:
 			if len(node.Args) == 0 && len(node.Assigns) > 0 {

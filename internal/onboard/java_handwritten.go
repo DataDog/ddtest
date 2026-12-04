@@ -164,7 +164,7 @@ type javaAgentCommand struct {
 	conditional bool
 }
 
-var errJavaDeclarationPrefix = errors.New("uses a prefix assignment on a declaration that ddtest cannot follow")
+var errJavaDeclaration = errors.New("uses a shell declaration that ddtest cannot follow")
 
 // javaAgentCommands are the commands of script that name jar or any
 // dd-java-agent JAR, in an argument or a redirection, read from the
@@ -264,8 +264,8 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 			}
 		case *syntax.DeclClause:
 			assigns, ok := declarationAssignments(command)
-			if !ok {
-				err = errJavaDeclarationPrefix
+			if !ok || command.Variant.Value != "export" && len(command.Args) > 0 {
+				err = errJavaDeclaration
 				return
 			}
 			assign(assigns, conditional, maps.Clone(env))
@@ -425,7 +425,7 @@ func javaHandWrittenTracer(setup *handWrittenSetup, jar string, workflow ciWorkf
 		// Each step reads its own environment.
 		commands, changesDirectory, err := javaAgentCommands(step.Run, handWrittenEnvironment(workflow, job, step), jar)
 		switch {
-		case errors.Is(err, errJavaDeclarationPrefix):
+		case errors.Is(err, errJavaDeclaration):
 			javaSimpleFormGap(setup, err.Error())
 			return ""
 		case err != nil && strings.Contains(strings.ToLower(step.Run), "dd-java-agent"):

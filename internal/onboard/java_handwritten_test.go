@@ -256,5 +256,7 @@ func TestJavaAgentCommands(t *testing.T) {
 	require.Len(t, commands, 1)
 	require.Equal(t, []string{"cp", "cache.jar", "dd-java-agent.jar"}, commands[0].words)
 	_, _, err = javaAgentCommands("JAR=dd-java-agent.jar export OTHER", nil, "dd-java-agent.jar")
-	require.ErrorIs(t, err, errJavaDeclarationPrefix)
+	require.ErrorIs(t, err, errJavaDeclaration)
+	_, _, err = javaAgentCommands("declare -u JAR; JAR=dd-java-agent.jar export JAR; cp cache.jar $JAR", nil, "dd-java-agent.jar")
+	require.ErrorIs(t, err, errJavaDeclaration)
 }
