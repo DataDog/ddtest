@@ -565,7 +565,6 @@ func TestGithubActionsJobIDFromDiagnostics(t *testing.T) {
 }
 
 func TestCIWorkspaceExtractionUsesSharedMapping(t *testing.T) {
-	t.Setenv("CI_COMMIT_AUTHOR", "Test User <test@example.com>")
 	for _, variable := range CIWorkspaceEnvironmentVariables() {
 		t.Setenv(variable, filepath.Join(t.TempDir(), variable))
 	}
@@ -585,5 +584,34 @@ func TestCIWorkspaceExtractionUsesSharedMapping(t *testing.T) {
 	}
 	if len(seen) != len(CIWorkspaceEnvironmentVariables()) {
 		t.Errorf("not every mapped checkout variable is used by a provider: %v", seen)
+	}
+}
+
+func TestGitlabCommitAuthor(t *testing.T) {
+	for _, tc := range []struct {
+		author      string
+		set         bool
+		name, email string
+	}{
+		{author: "Test User <test@example.com>", set: true, name: "Test User", email: "test@example.com"},
+		{author: "Test User", set: true, name: "Test User"},
+		{author: "<test@example.com>", set: true, email: "test@example.com"},
+		{author: "", set: true},
+		{set: false},
+	} {
+		t.Run(fmt.Sprintf("%q set=%v", tc.author, tc.set), func(t *testing.T) {
+			t.Setenv("GITLAB_CI", "true")
+			t.Setenv("CI_COMMIT_AUTHOR", tc.author)
+			if !tc.set {
+				if err := os.Unsetenv("CI_COMMIT_AUTHOR"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tags := extractGitlab()
+			if tags[constants.GitCommitAuthorName] != tc.name || tags[constants.GitCommitAuthorEmail] != tc.email {
+				t.Errorf("author %q: got name %q, email %q; want %q, %q", tc.author,
+					tags[constants.GitCommitAuthorName], tags[constants.GitCommitAuthorEmail], tc.name, tc.email)
+			}
+		})
 	}
 }
