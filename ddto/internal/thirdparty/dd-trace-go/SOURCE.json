@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "585d27bb570076bb93fc5c1d20c011a3628d59c4a98f4230b6b3f7a9b275bb35",
+      "sha256": "e1bb805a6ddfbc4e3451d596b43a74f7cf2f07299a0c0520e7293bc056b6a5fc",
       "role": "local"
     },
     {
@@ -95,7 +95,7 @@
     },
     {
       "path": "civisibility/constants/env.go",
-      "sha256": "7a481ddedb6f975bafd67c08ea5c3ff837ab99c5b4825f5ac2612d594eb3e91d",
+      "sha256": "0e6c19278a24d4d9411eb4e6306064d6e55ec93f8e9adbc26c1937f6b000b0a3",
       "role": "adapted",
       "source_path": "internal/civisibility/constants/env.go",
       "source_sha256": "437867d4736a02d62547a32c904c21adbf378f3b54d326f22309304afda47b87"
@@ -185,7 +185,7 @@
     },
     {
       "path": "civisibility/integrations/civisibility_features.go",
-      "sha256": "8fe8caf46faa003e07f1ad7db69738a6d5eea924844bda25a76b8c57a317d82d",
+      "sha256": "44570a44384fead68bf8623a9d6bfe5b5dff269a9d024c56604a92b54dbe5902",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/civisibility_features.go",
       "source_sha256": "08c2f82bfc944754d4c7870cfd0c0fc5c4d257edcdea844f00a89bd9cc88f5d8"
@@ -260,6 +260,11 @@
     {
       "path": "civisibility/integrations/close_actions_test.go",
       "sha256": "a16b8c23dc1562fdcedb3d5a77c6bb2ec61444b19cca9b3679ef9993a9e54863",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/code_coverage_switch_test.go",
+      "sha256": "bffe5d9f7361e35d4cfa4c9e15ecca21146daf301703f2e55a06dbd7e89c54f4",
       "role": "local"
     },
     {

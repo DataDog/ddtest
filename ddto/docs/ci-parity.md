@@ -57,7 +57,7 @@ policy combinations and counts are exported by every workflow run.
 | Test impact analysis / ITR | Skip, forced run, unskippable annotation, missing-line-coverage response; coverage, ATR/EFD, disabled/quarantined and attempt-to-fix combinations | Verified |
 | Impacted tests | Actual two-commit Git diff; known-test EFD reruns, ITR interaction, environment disable | Verified |
 | Test management | Disabled, quarantined, attempt-to-fix; overlapping flags, ATR/EFD, ITR, subtests, feature override and both retry modes | Verified for selected overlaps; not every permutation |
-| Per-test coverage | Atomic/race coverage, pass versus skip, exact distinct-function bitmaps with count/shuffle and retries; initial-attempt-only behavior matches SDK | Verified |
+| Per-test coverage | Atomic/race coverage, pass versus skip, exact distinct-function bitmaps with count/shuffle and retries; initial-attempt-only behavior matches SDK | Verified; the local switch `DD_CIVISIBILITY_CODE_COVERAGE_ENABLED=false`, which the pinned SDK lacks, is checked on Mini alone in `TestMiniCodeCoverageEnvironmentSwitch` |
 | Cleanup coverage | Cleanup-only code, parallel children, retries, skip/failure and terminal panic; normal/deferred delivery | Mini correction checked directly; the pinned SDK omits cleanup-only lines |
 | Coverage report upload | Gzip multipart LCOV and its complete event metadata; combined with ITR and per-test coverage | Verified |
 | CI logs | Actual logs intake JSON, test/trace correlation and line multiplicity; retries and manual hierarchy logs | Verified |
