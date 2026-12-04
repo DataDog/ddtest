@@ -976,3 +976,92 @@ Full collection requires the test environment during selection.
 The selected jobs can avoid test execution, but selection does not promise to avoid dependency setup.
 Existing saved worker plans and response caches remain unchanged.
 `ddtest plan` keeps its existing behavior.
+
+### Collect in one place, select in another
+
+Collection needs the test environment; the decision needs Datadog credentials.
+To keep credentials out of the test environment, split the two:
+
+```sh
+# in the test environment, at the repository root
+ddtest collect --job unit --command '.venv/bin/python -m pytest tests/unit' --output inventory.json.gz
+
+# where the credentials are; no checkout, test files or Python needed
+ddtest select --inventory inventory.json.gz --output selection.json
+```
+
+`ddtest collect` accepts the same root flags as `select` and collects exactly as `select` does.
+It writes one inventory per command and environment, as gzipped JSON, and prints the inventory's keys:
+
+```json
+{"environment": "4f0c…", "exact": "9a1e…"}
+```
+
+The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
+`collect` turns off the instrumentation telemetry of the command it collects.
+With `DD_API_KEY` set, `collect` uploads the checkout's git metadata to Datadog while it collects, as `plan` does; this is the only request it sends, and a failed upload is a warning.
+The upload reads the key before collection starts, and `collect` removes `DD_API_KEY` from the environment of every command it runs, so repository code never sees the key.
+Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metadata must then reach Datadog from the checkout in another way, for example `datadog-ci git-metadata upload`.
+
+`collect` takes these flags besides the root flags:
+
+- `--output`: the inventory file.
+- `--job`: the CI job the command belongs to, such as `test (ubuntu-latest, 3.12)`. Without it, the job is named after the framework. Collect each command of a job with the same `--job`.
+- `--env-hash`: the job's environment hash, such as the one a test matrix runner computes. Empty without it.
+- `--lock-file`: a lock file the job installs from, inside the repository; repeat it for several. It is recorded relative to the repository root, as changed-file lists name it. Without it, collect hashes the lock files it finds at the repository root: `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock` and `requirements*.txt`.
+- `--image`: the digest of the image the job runs in. Without it, collect reads `CI_JOB_IMAGE`.
+
+#### The inventory
+
+| Field | Contents |
+| --- | --- |
+| `schema_version` | `1`. A reader treats another version as no inventory. |
+| `identity` | `repo` (host and path, such as `github.com/acme/widgets`), `commit`, `job`, `env_hash`, the unchanged `argv`, `cwd`, and `pytest_config`: the file pytest reads for the command, also when `PYTEST_ADDOPTS` names it, and the sha256 of its bytes. |
+| `inputs` | `lock_files` and `lock_sha256` (`none` without a lock file); `venv_sha256`, the sha256 of the sorted `name==version` list of the distributions installed once the command ran; `image`; `configurations`, the runtime values ddtrace reports; `plugins`, pytest and the distributions that register pytest plugins, with their versions; `env`, every variable of the collection environment as its name and `sha256:` of its value; `env_excluded`; `env_set_by_producer`. |
+| `producer` | The ddtest that wrote the file, its version and when. |
+| `datadog` | What select sends Datadog: the framework, the service, environment and test level the workers report, the raw values of the variables that change Datadog's answer, and the checkout's git values. |
+| `keys` | `environment` and `exact`, described below. |
+| `complete`, `errors` | Whether collection succeeded, and why not. |
+| `tests` | The collected tests, as ddtrace's test discovery reports them. |
+| `unskippable_files` | The test files that carry an unskippable marker, or whose `conftest.py` files do. |
+| `counts`, `cases_sha256` | The number of test files and tests, and the sha256 of the canonical JSON of `tests` and `unskippable_files`. |
+
+`env` leaves out two kinds of variables:
+
+- Variables that change on every run or commit of the same job are listed in `env_excluded`, so reruns and later commits share the environment key: run, job and pipeline IDs, numbers and URLs (`GITHUB_RUN_ID`, `CI_JOB_ID`, `BUILDKITE_BUILD_ID`), the files a runner creates for each step (`GITHUB_ENV`, `GITHUB_OUTPUT`), and the commit's SHA, message and author (`GITHUB_SHA`, `CI_COMMIT_SHA`, `DD_GIT_COMMIT_SHA`). A change to one of them doesn't change the key, even when the collected command reads it.
+- Secrets, recognized by names such as `*_TOKEN`, `*_KEY`, `*SECRET*` or `*PASSWORD*`, are never recorded, not even hashed. They are listed in `env_set_by_producer` with the variables collection sets for the command, such as `PYTEST_ADDOPTS`. A variable that collection sets and the environment also sets keeps its hashed value, since collection adds to it.
+
+Only the variables that change Datadog's answer reach the file with their values, in `datadog`: `DD_SERVICE`, `DD_ENV`, `_CI_DD_ENV`, `DD_TAGS`, `_CI_DD_TAGS`, `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, `DD_TEST_OPTIMIZATION_RUNTIME_TAGS`, `DD_CIVISIBILITY_ITR_ENABLED`, `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING`, `_DD_CIVISIBILITY_ITR_SUITE_MODE`, and `DD_TEST_MANAGEMENT_ENABLED`.
+
+#### Keys and reuse
+
+Both keys are sha256 over canonical JSON (RFC 8785):
+
+- The environment key covers `identity` without the commit, and all of `inputs`. It matches for the same command in the same environment on any commit, so an inventory of an earlier commit can be reused.
+- The exact key is the environment key plus the commit. It matches only the inventory of that commit.
+
+Store inventories by their keys and give `select` the inventories of the jobs to decide: the inventory of the selected commit when there is one, otherwise the latest inventory with the job's environment key. `select` applies these rules:
+
+- It decides for `DD_GIT_COMMIT_SHA` when set, otherwise for the one commit the inventories name. Inventories of several commits without `DD_GIT_COMMIT_SHA` are an error.
+- Datadog is always asked about the selected commit, also for an inventory of an earlier commit. For such an inventory, select sends the selected commit with the select process's `DD_GIT_BRANCH`, `DD_GIT_TAG`, `DD_GIT_COMMIT_MESSAGE`, `DD_GIT_COMMIT_HEAD_SHA` and `DD_GIT_COMMIT_HEAD_MESSAGE`, keeping the inventory's branch when `DD_GIT_BRANCH` isn't set.
+- A complete inventory whose keys and test digest match its contents can skip, as Datadog's answer allows.
+- An inventory of an earlier commit lists the tests of that commit. Tests added since are not in it. With `--changed-files`, select reads the paths changed between the inventories' commits and the selected commit, one per line, as `git diff --name-only --no-renames <inventory commit> <selected commit>` writes them. Pass `--no-renames`, so a renamed file is listed under its old name too; `-z` output and git's quoted paths are read as well. An earlier commit's inventory then can't skip when a changed path can change what its command collects: a test file by pytest's default names (`test_*.py`, `*_test.py`), a `conftest.py` or `__init__.py`, a pytest configuration file, or the inventory's own configuration or lock files. Without `--changed-files`, select trusts Datadog's answer for the inventory's tests, and new test files are not seen. When several inventories of different earlier commits are reused, list the changes since the oldest of them.
+- A job with no inventory gets no decision; run every job without a decision.
+
+#### Selecting from inventories
+
+`ddtest select --inventory` decides as `select` with live collection would have, and writes the same selection file.
+It takes no collection flags or test patterns; `--changed-files` is its only other flag.
+Repeat `--inventory` for every command of every job; inventories with the same `identity.job` are that job's commands, and the job skips only when all of them do.
+Datadog is asked about the inventory's repository, commit and worker identity, not the select process's:
+
+- `DD_SERVICE`, `DD_ENV`, `DD_TAGS` and `DD_TEST_MANAGEMENT_ENABLED` of the select process are ignored, with a notice; the inventory's values apply, or the defaults where the inventory has none.
+- `DD_CIVISIBILITY_ITR_ENABLED=false` and `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=true` apply and keep every command runnable. The select process can turn skipping off, never on.
+- When `DD_GIT_REPOSITORY_URL` is set and differs from the inventories, select fails. Credentials in the URL are removed before the comparison.
+- Paths come from the inventory, relative to the collected repository's root, wherever select runs.
+- Select uploads no git metadata, since it has no checkout. Datadog gets the commit's git metadata from `collect` with `DD_API_KEY`, or from another upload from the checkout.
+
+An inventory is untrusted input, since repository code produced it.
+A command stays runnable when its inventory is incomplete, records collection errors, lacks its identity or unskippable files, or has keys, counts or a test digest that don't match its contents; a field the keys cover that this ddtest doesn't know is such a mismatch.
+An inventory of a schema version this ddtest doesn't know can't be decided from: its job runs, whatever its other commands decide. When such an inventory doesn't even name its `identity.job`, any job may have a command select can't see, so no job gets a decision.
+Select fails, and leaves an existing selection file in place, when an inventory doesn't decode, is larger than 256 MiB uncompressed, has no repository or commit, names a git repository or commit other than its identity's, names a test or unskippable file outside the repository, or when two inventories name different repositories or the same command.

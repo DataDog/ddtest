@@ -84,9 +84,17 @@ var planCmd = &cobra.Command{
 var selectCmd = &cobra.Command{
 	Use:   "select",
 	Short: "Decide which CI test commands can skip",
-	Long:  "Collects the project's test command as CI runs it and decides, with suite-level Test Impact Analysis, whether the command can skip. Writes the decisions as JSON to --output. Collection imports project modules but does not run test bodies. Supports Python with pytest.",
+	Long:  "Collects the project's test command as CI runs it and decides, with suite-level Test Impact Analysis, whether the command can skip. Writes the decisions as JSON to --output. Collection imports project modules but does not run test bodies. With --inventory, decides from inventories that ddtest collect wrote instead, without a checkout. Supports Python with pytest.",
 	Args:  validateSelectArguments,
 	Run:   runSelectCommand,
+}
+
+var collectCmd = &cobra.Command{
+	Use:   "collect",
+	Short: "Collect the project's test command into an inventory",
+	Long:  "Collects the project's test command as CI runs it, with every test it runs, the identity its workers report and fingerprints of its environment, and writes them as a gzipped inventory JSON file to --output. Prints the inventory's environment and exact keys, which find it again for the same command and environment on any commit or on this one. ddtest select --inventory decides from the file where the checkout is not available. Collection imports project modules but does not run test bodies. With DD_API_KEY set, it uploads the checkout's git metadata to Datadog, which select --inventory needs, and keeps the key from the commands it runs; otherwise it sends nothing to Datadog. Supports Python with pytest.",
+	Args:  validateCollectArguments,
+	Run:   runCollectCommand,
 }
 
 var runCmd = &cobra.Command{
@@ -171,7 +179,9 @@ func init() {
 	}
 
 	addSelectFlags(selectCmd)
+	addCollectFlags(collectCmd)
 	rootCmd.AddCommand(planCmd)
+	rootCmd.AddCommand(collectCmd)
 	rootCmd.AddCommand(selectCmd)
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(onboardCmd)
@@ -195,6 +205,10 @@ func bindPersistentFlags(cmd *cobra.Command, bindings []persistentFlagBinding) e
 }
 
 func runPersistentPreRun(cmd *cobra.Command, _ []string) error {
+	if cmd.Name() == "select" && len(selectInventories(cmd)) > 0 {
+		// Selecting from inventories needs no checkout.
+		return nil
+	}
 	if err := git.CheckAvailable(); err != nil {
 		if cmd.Name() == "onboard" || cmd.Name() == "testdrive" {
 			observeUsage(cmd, "blocked_environment", "preparation", "git_unavailable")
@@ -249,6 +263,14 @@ func runSelectCommand(cmd *cobra.Command, args []string) {
 	})
 	if err != nil {
 		slog.Error("Selection failed", "error", err)
+		exitProcess(1)
+		return
+	}
+}
+
+func runCollectCommand(cmd *cobra.Command, args []string) {
+	if err := runCollection(cmd); err != nil {
+		slog.Error("Collection failed", "error", err)
 		exitProcess(1)
 		return
 	}

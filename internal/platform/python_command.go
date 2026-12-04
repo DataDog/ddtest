@@ -2,9 +2,15 @@ package platform
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/DataDog/ddtest/internal/constants"
 
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
@@ -42,11 +48,10 @@ func (p *Python) CommandTestSkippingLevel(override settings.TestSkippingLevel) s
 	return settings.TestSkippingLevelSuite
 }
 
-// RunsFramework reports whether argv runs the named framework: directly, as `python -m`, or through `uv run`
-// or `poetry run`.
-func (p *Python) RunsFramework(name string, argv []string) bool {
-	_, ok := PythonRunnerArguments(argv, name)
-	return ok
+// FrameworkArguments returns the arguments argv passes to the named framework when it runs it: directly, as
+// `python -m`, or through `uv run` or `poetry run`. ok is false when argv doesn't run the framework.
+func (p *Python) FrameworkArguments(name string, argv []string) ([]string, bool) {
+	return PythonRunnerArguments(argv, name)
 }
 
 // majorMinorVersion keeps the major and minor parts of a version.
@@ -118,13 +123,50 @@ func (p *Python) CommandConfigurations(ctx context.Context, argv []string) (map[
 	return configurations, nil
 }
 
-// CommandVariables retains identity and execution controls for later planning.
-func (p *Python) CommandVariables(service string) map[string]string {
-	variables := map[string]string{"DD_SERVICE": service, "DD_ENV": p.CommandEnvironmentName()}
-	for _, key := range []string{"DD_TAGS", "_CI_DD_TAGS", "DD_CIVISIBILITY_ITR_ENABLED", "_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"} {
-		if value, exists := os.LookupEnv(key); exists {
-			variables[key] = value
-		}
+//go:embed scripts/python_packages.py
+var pythonPackagesScript string
+
+// CommandPackages are the packages installed for a test command: every distribution as name==version, sorted,
+// and the framework plugins with their versions.
+type CommandPackages struct {
+	Distributions []string          `json:"distributions"`
+	Plugins       map[string]string `json:"plugins"`
+}
+
+// CommandPackages lists the distributions installed for the Python argv runs, and as plugins the framework's
+// distribution and the ones that register an entry point of pluginGroup, such as pytest11 for pytest.
+func (p *Python) CommandPackages(ctx context.Context, argv []string, framework, pluginGroup string) (CommandPackages, error) {
+	if len(argv) == 0 {
+		return CommandPackages{}, fmt.Errorf("no command")
 	}
-	return variables
+	interpreter, prefix, err := PythonProbeCommand(argv[0], argv[1:])
+	if err != nil {
+		return CommandPackages{}, err
+	}
+	if err := os.MkdirAll(constants.PlanDirectory, 0755); err != nil {
+		return CommandPackages{}, err
+	}
+	output := filepath.Join(constants.PlanDirectory, "python_packages.json")
+	defer func() { _ = os.Remove(output) }()
+	args := append(slices.Clone(prefix), "-c", pythonPackagesScript, output, pluginGroup, framework)
+	if combined, err := p.executor.CombinedOutput(ctx, interpreter, args, nil); err != nil {
+		return CommandPackages{}, runtimeTagProbeError("failed to list installed packages", combined, err)
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		return CommandPackages{}, err
+	}
+	var packages CommandPackages
+	if err := json.Unmarshal(data, &packages); err != nil {
+		return CommandPackages{}, fmt.Errorf("parse installed packages: %w", err)
+	}
+	if packages.Distributions == nil || packages.Plugins == nil {
+		return CommandPackages{}, fmt.Errorf("installed packages are incomplete")
+	}
+	return packages, nil
+}
+
+// CommandLockFiles are the lock files a Python job may install from, as patterns relative to the repository root.
+func (p *Python) CommandLockFiles() []string {
+	return []string{"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "requirements*.txt"}
 }

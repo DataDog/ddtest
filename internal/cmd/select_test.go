@@ -90,3 +90,60 @@ func TestSelectRejectsSelectionErrorsBeforeCollecting(t *testing.T) {
 		})
 	}
 }
+
+func collectTestCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "collect", Args: validateCollectArguments, RunE: func(cmd *cobra.Command, _ []string) error {
+		return runCollection(cmd)
+	}}
+	addCollectFlags(cmd)
+	return cmd
+}
+
+func TestSelectFromInventoriesRejectsCollectionInputs(t *testing.T) {
+	for _, args := range [][]string{
+		{"--inventory", "inventory.json", "--output", "selection.json", "--command", "pytest"},
+		{"--inventory", "inventory.json", "--output", "selection.json", "--runtime-tags", "{}"},
+		{"--inventory", "inventory.json", "--output", "selection.json", "tests"},
+		{"--inventory", "inventory.json"},
+		{"--output", "selection.json", "--changed-files", "changed.txt"},
+	} {
+		root := &cobra.Command{Use: "ddtest"}
+		root.PersistentFlags().String("command", "", "")
+		root.PersistentFlags().String("runtime-tags", "", "")
+		root.AddCommand(selectTestCommand())
+		root.SetArgs(append([]string{"select"}, args...))
+		root.SilenceUsage, root.SilenceErrors = true, true
+		require.Error(t, root.Execute(), args)
+	}
+}
+
+func TestSelectFromInventoriesNeedsNoCheckout(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cmd := &cobra.Command{Use: "select"}
+	addSelectFlags(cmd)
+	require.NoError(t, cmd.ParseFlags([]string{"--inventory", "inventory.json", "--output", "selection.json"}))
+	require.NoError(t, runPersistentPreRun(cmd, nil))
+	require.ErrorContains(t, runSelection(cmd, telemetry.NoopClient()), "inventory.json")
+}
+
+func TestCollectRequiresOutputAndRejectsNodeSplittingFlags(t *testing.T) {
+	command := collectTestCommand()
+	command.SetArgs([]string{})
+	command.SilenceUsage, command.SilenceErrors = true, true
+	require.ErrorContains(t, command.Execute(), "collect requires --output")
+
+	root := &cobra.Command{Use: "ddtest"}
+	root.PersistentFlags().Int("ci-node", -1, "")
+	root.AddCommand(collectTestCommand())
+	root.SetArgs([]string{"collect", "--ci-node", "1", "--output", "inventory.json"})
+	root.SilenceUsage, root.SilenceErrors = true, true
+	require.ErrorContains(t, root.Execute(), "collect does not use --ci-node")
+	command = collectTestCommand()
+	command.SetArgs([]string{"--output", "inventory.json", "--job", " "})
+	command.SilenceUsage, command.SilenceErrors = true, true
+	require.ErrorContains(t, command.Execute(), "collect --job requires a name")
+	require.NotNil(t, collectCmd.Flags().Lookup("job"))
+	require.Nil(t, selectCmd.Flags().Lookup("job"))
+	require.NotNil(t, collectCmd.Flags().Lookup("output"))
+	require.Nil(t, collectCmd.Flags().Lookup("inventory"))
+}

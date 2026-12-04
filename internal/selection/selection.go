@@ -1,19 +1,23 @@
 // Package selection decides which CI test commands can skip. It collects each
-// command as CI runs it and asks suite-level Test Impact Analysis about the
-// collected suites.
+// command as CI runs it into an inventory, and decides from inventories with
+// suite-level Test Impact Analysis, in the same process or another one.
 package selection
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/DataDog/ddtest/internal/utils"
 )
 
 type commandSelection struct {
@@ -42,15 +46,23 @@ type catalogSelection struct {
 	Unresolved    []string           `json:"unresolved,omitempty"`
 }
 
-// Options configures one selection.
+// Options configures one selection or collection.
 type Options struct {
-	// Output is the file that receives the decisions.
+	// Output is the file that receives the decisions, or the inventory.
 	Output string
 	// TestSkippingLevel is an explicit skipping level, or empty to use the command's environment.
 	TestSkippingLevel settings.TestSkippingLevel
+	// Job names the collected job and its command, or empty to name both after the framework.
+	Job string
+	// EnvHash is the CI job's environment hash, such as the one a test matrix runner computes, or empty.
+	EnvHash string
+	// LockFiles are the lock files the job installs from, or empty to detect the platform's lock files.
+	LockFiles []string
+	// Image is the digest of the image the job runs in, or empty to read it from the CI provider.
+	Image string
 }
 
-// Selector decides which commands of a project can skip.
+// Selector collects the commands of a project and decides which can skip.
 type Selector struct {
 	platform        platform.Platform
 	framework       framework.Framework
@@ -62,19 +74,104 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 	return &Selector{platform: p, framework: fw, telemetryClient: telemetryClient}
 }
 
-// Select collects the project's test command, decides whether it can skip, and writes the
-// decisions to options.Output and to out. A failure leaves an existing output file unchanged.
+// Select collects the project's test command, decides whether it can skip, and writes the decisions to
+// options.Output and to out. It decides from the same inventory that Collect writes. A failure leaves an existing
+// output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
-	plannerEnv := plannerEnvironment()
-	catalog, err := s.collectProjectCommand(ctx, options.TestSkippingLevel)
+	inventory, err := s.collectProjectCommand(ctx, options, collectionEnviron())
 	if err != nil {
 		return err
 	}
-	selection, err := selectCatalogCommands(ctx, catalog, plannerEnv, s.telemetryClient)
+	selection, err := decideInventories(ctx, []Inventory{inventory}, true, nil, nil, s.telemetryClient)
 	if err != nil {
 		return err
 	}
 	return write(out, options.Output, selection)
+}
+
+// Collect collects the project's test command, writes its inventory to options.Output as gzipped JSON, and
+// writes the inventory's keys to out. With a Datadog API key, it also uploads the checkout's git metadata, which
+// select needs and can't upload without the checkout; the collected command never gets the key. Without one, it
+// sends nothing to Datadog. A failure leaves an existing inventory unchanged.
+func (s *Selector) Collect(ctx context.Context, options Options, out io.Writer) error {
+	environ := collectionEnviron()
+	uploaded, restore := startGitMetadataUpload()
+	defer restore()
+	inventory, err := s.collectProjectCommand(ctx, options, environ)
+	waitGitMetadataUpload(uploaded)
+	if err != nil {
+		return err
+	}
+	if err := writeInventory(options.Output, inventory); err != nil {
+		return err
+	}
+	return write(out, "", inventory.Keys)
+}
+
+// InventoryOptions configures a selection from inventories.
+type InventoryOptions struct {
+	// Inventories are the inventory files that collect wrote.
+	Inventories []string
+	// Output is the file that receives the decisions.
+	Output string
+	// ChangedFiles is a file that lists the paths changed between the inventories' commits and the selected
+	// commit, one per line, or empty when the changes are unknown.
+	ChangedFiles string
+}
+
+// SelectInventories decides from inventories that collect wrote, without a checkout, and writes the decisions to
+// options.Output and to out. An inconsistent inventory is an error, and an existing output file is left unchanged.
+func SelectInventories(ctx context.Context, options InventoryOptions, out io.Writer, telemetryClient telemetry.Client) error {
+	// Inventory paths are relative to the collected repository's root, wherever this process runs.
+	utils.IgnoreCwdSubdirPrefix()
+	read, unknownJobs, err := readInventories(options.Inventories)
+	if err != nil {
+		return err
+	}
+	changed, err := readChangedFiles(options.ChangedFiles)
+	if err != nil {
+		return err
+	}
+	selection, err := decideInventories(ctx, read, false, changed, unknownJobs, telemetryClient)
+	if err != nil {
+		return err
+	}
+	return write(out, options.Output, selection)
+}
+
+// readChangedFiles reads the changed paths listed in file, separated by NUL bytes as git diff --name-only -z writes
+// them, or else one per line. Without -z, git quotes a path with unusual characters, so a quoted line is decoded;
+// with it, paths are as they are, newlines included. It returns nil without a file, when the changes are unknown.
+func readChangedFiles(file string) ([]string, error) {
+	if file == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read changed files: %w", err)
+	}
+	content, delimiter := string(data), "\n"
+	nulDelimited := strings.ContainsRune(content, 0)
+	if nulDelimited {
+		delimiter = "\x00"
+	}
+	changed := []string{}
+	for _, line := range strings.Split(content, delimiter) {
+		if !nulDelimited {
+			line = strings.TrimSuffix(line, "\r")
+			if strings.HasPrefix(line, `"`) {
+				unquoted, err := strconv.Unquote(line)
+				if err != nil {
+					return nil, fmt.Errorf("read changed files: decode %s: %w", line, err)
+				}
+				line = unquoted
+			}
+		}
+		if path := utils.NormalizePath(line); path != "" {
+			changed = append(changed, path)
+		}
+	}
+	return changed, nil
 }
 
 func write(out io.Writer, output string, selection any) error {

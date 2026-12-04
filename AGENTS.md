@@ -85,7 +85,7 @@ documentation-only changes, describe the manual documentation/usage review.
 - **internal/framework/**: Test framework-spcific code for test discovery and running tests (RSpec, etc.)
 - **internal/platform/**: Platform-specific code for environment (Ruby, Python, etc.)
 - **internal/runner/**: Core test runner logic and optimization
-- **internal/selection/**: Decides which CI test commands can skip, for `ddtest select`
+- **internal/selection/**: Collects CI test commands into inventories and decides which can skip, for `ddtest collect` and `ddtest select`
 - **internal/settings/**: Configuration management with viper
 - **internal/testoptimization/**: Datadog API integration
 

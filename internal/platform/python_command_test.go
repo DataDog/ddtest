@@ -1,10 +1,14 @@
 package platform
 
 import (
-	"github.com/spf13/viper"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/spf13/viper"
 
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/stretchr/testify/require"
@@ -166,7 +170,7 @@ func TestPythonCommandConfigurationsChecksRuntimeTagsAgainstTheCommandsPython(t 
 	require.NoError(t, err, "a launcher that names no Python cannot be probed, so its runtime tags are used as given")
 }
 
-func TestPythonRunsFramework(t *testing.T) {
+func TestPythonFrameworkArguments(t *testing.T) {
 	python := NewPython()
 	for _, argv := range [][]string{
 		{"pytest", "tests"}, {"python", "-m", "pytest"}, {"python3.12", "-I", "-m", "pytest"}, {".venv/bin/pytest"},
@@ -174,14 +178,16 @@ func TestPythonRunsFramework(t *testing.T) {
 		{"worker/python3.12", "-m", "pytest"}, {"python3.14t", "-m", "pytest"}, {`C:\worker\python.exe`, "-m", "pytest"},
 		{"uv", "run", "pytest", "tests"}, {"uv", "run", "--no-sync", "python", "-m", "pytest"}, {"poetry", "run", "pytest"},
 	} {
-		require.True(t, python.RunsFramework("pytest", argv), argv)
+		_, ok := python.FrameworkArguments("pytest", argv)
+		require.True(t, ok, argv)
 	}
 	for _, argv := range [][]string{
 		{"uv", "run"}, {"uv", "run", "tox"}, {"poetry", "install"}, {"tox", "-e", "py312"}, {}, nil, {""},
 		{"python", "tests/smoke_test.py"}, {"python", "helper.py", "pytest"}, {"bash", "-c", "pytest"},
 		{"python-helper", "-m", "pytest"}, {"python3..12", "-m", "pytest"}, {"python.py", "-m", "pytest"}, {"python", "-m", "other_module"},
 	} {
-		require.False(t, python.RunsFramework("pytest", argv), argv)
+		_, ok := python.FrameworkArguments("pytest", argv)
+		require.False(t, ok, argv)
 	}
 }
 
@@ -233,4 +239,44 @@ func TestPythonProbePreservesEnvironmentSelectors(t *testing.T) {
 	require.ErrorContains(t, err, "cannot identify a Python interpreter")
 	_, _, err = PythonProbeCommand("uv", []string{"run", "python-wrapper", "-m", "pytest"})
 	require.ErrorContains(t, err, "python-wrapper")
+}
+
+func TestPythonCommandPackages(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var called []string
+	python := &Python{executor: &mockCommandExecutor{onCombinedOutput: func(name string, args []string, _ map[string]string) {
+		called = append([]string{name}, args...)
+		require.NoError(t, os.WriteFile(args[slices.Index(args, "-c")+2], []byte(`{"distributions":["pytest==9.1.1"],"plugins":{"pytest":"9.1.1"}}`), 0644))
+	}}}
+	packages, err := python.CommandPackages(t.Context(), []string{"uv", "run", "python", "-m", "pytest"}, "pytest", "pytest11")
+	require.NoError(t, err)
+	require.Equal(t, CommandPackages{Distributions: []string{"pytest==9.1.1"}, Plugins: map[string]string{"pytest": "9.1.1"}}, packages)
+	script := slices.Index(called, "-c")
+	require.Equal(t, []string{"uv", "run", "--no-sync", "python"}, called[:script], "the probe runs the command's own Python")
+	require.Equal(t, []string{"pytest11", "pytest"}, called[script+3:])
+
+	python = &Python{executor: &mockCommandExecutor{onCombinedOutput: func(_ string, args []string, _ map[string]string) {
+		require.NoError(t, os.WriteFile(args[2], []byte(`{"distributions":null}`), 0644))
+	}}}
+	_, err = python.CommandPackages(t.Context(), []string{"python", "-m", "pytest"}, "pytest", "pytest11")
+	require.ErrorContains(t, err, "incomplete")
+}
+
+func TestPythonPackagesScriptListsDistributionsAndPlugins(t *testing.T) {
+	interpreter, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("requires python3")
+	}
+	output := filepath.Join(t.TempDir(), "packages.json")
+	combined, err := exec.Command(interpreter, "-I", "-c", pythonPackagesScript, output, "pytest11", "pip").CombinedOutput()
+	require.NoError(t, err, string(combined))
+	data, err := os.ReadFile(output)
+	require.NoError(t, err)
+	var packages CommandPackages
+	require.NoError(t, json.Unmarshal(data, &packages))
+	require.True(t, slices.IsSorted(packages.Distributions))
+	require.NotNil(t, packages.Plugins)
+	for _, distribution := range packages.Distributions {
+		require.Contains(t, distribution, "==")
+	}
 }
