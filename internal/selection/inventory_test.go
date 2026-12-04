@@ -392,6 +392,7 @@ func TestSelectKeepsUnusableInventoryCommandsAtRun(t *testing.T) {
 	for name, inventory := range map[string]Inventory{
 		"incomplete":         unusable(func(i *Inventory) { i.Complete = false }),
 		"errors":             unusable(func(i *Inventory) { i.Errors = []string{"collection failed"} }),
+		"an empty error":     unusable(func(i *Inventory) { i.Errors = []string{""} }),
 		"no identity":        unusable(func(i *Inventory) { i.Datadog.Variables = nil }),
 		"no unskippable":     unusable(func(i *Inventory) { i.UnskippableFiles = nil }),
 		"marked unskippable": unusable(func(i *Inventory) { i.UnskippableFiles = []string{"tests/test_actual.py"} }),

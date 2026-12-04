@@ -184,7 +184,11 @@ func toObject(v any) (map[string]any, error) {
 func (inventory Inventory) usableReason() string {
 	switch {
 	case len(inventory.Errors) > 0:
-		return strings.Join(inventory.Errors, "; ")
+		// A listed error keeps the command runnable even when its text is empty.
+		if reason := strings.Join(inventory.Errors, "; "); strings.TrimSpace(reason) != "" {
+			return reason
+		}
+		return "inventory records collection errors"
 	case !inventory.Complete:
 		return "incomplete inventory"
 	case inventory.Datadog.Variables == nil:
