@@ -238,6 +238,7 @@ func TestCollectWithoutAnAPIKeySendsNothing(t *testing.T) {
 }
 
 func TestCollectFailureLeavesTheExistingInventory(t *testing.T) {
+	newSkippableBackend(t)
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installCommandCollector(t, "2")
