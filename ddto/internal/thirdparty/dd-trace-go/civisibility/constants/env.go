@@ -48,6 +48,10 @@ const (
 	// This environment variable should be set to "0" or "false" to skip uploading code coverage reports while keeping CI Visibility enabled.
 	CIVisibilityCodeCoverageReportUploadEnabledEnvironmentVariable = "DD_CIVISIBILITY_CODE_COVERAGE_REPORT_UPLOAD_ENABLED"
 
+	// CIVisibilityCodeCoverageEnabledEnvironmentVariable kill-switch that allows explicitly disabling Test Impact Analysis code coverage.
+	// This environment variable should be set to "0" or "false" to stop collecting and uploading per-test coverage while test skipping keeps working.
+	CIVisibilityCodeCoverageEnabledEnvironmentVariable = "DD_CIVISIBILITY_CODE_COVERAGE_ENABLED"
+
 	// CodeCoverageFlagsEnvironmentVariable contains flags attached to uploaded code coverage reports.
 	CodeCoverageFlagsEnvironmentVariable = "DD_CODE_COVERAGE_FLAGS"
 

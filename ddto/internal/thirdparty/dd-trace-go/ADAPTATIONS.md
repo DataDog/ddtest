@@ -3265,3 +3265,19 @@ gets `bazel.shard.index` and `bazel.shard.total`. `CreateTestSession` reports
 the runfiles-relative directory and keeps the source-root-relative one outside
 Bazel. Checks: `TestParseTestShard`, `TestRunfilesRelative` and
 `TestMiniBazelSessionIdentity`, which fails without the change.
+
+## Local code coverage switch
+
+`DD_CIVISIBILITY_CODE_COVERAGE_ENABLED`, which defaults to `true`, can turn off
+the per-test coverage that the settings' `code_coverage` enables, as
+dd-trace-java's switch does: the effective setting is both of them, so `true`
+cannot enable coverage that the backend disabled. The pinned SDK reads no such
+variable. `ensureSettingsInitialization` in
+`integrations/civisibility_features.go` applies it with the other local
+overrides, after the settings load, and the constant is in
+`constants/env.go`. With the switch off, `gotesting/testing.go` does not start
+per-test coverage, and a binary built with Go's coverage flags still reports
+aggregate coverage. Test skipping, the skippable request and the coverage
+report upload keep their own settings. Checks:
+`TestEnsureSettingsInitializationCodeCoverageEnvironmentOverride` and
+`TestMiniCodeCoverageEnvironmentSwitch`.

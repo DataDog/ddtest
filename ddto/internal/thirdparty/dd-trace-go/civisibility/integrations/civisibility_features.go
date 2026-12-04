@@ -286,6 +286,12 @@ func ensureSettingsInitialization(serviceName string) {
 			ciSettings.CoverageReportUploadEnabled = false
 		}
 
+		// check if Test Impact Analysis code coverage is disabled by env-vars; test skipping is not affected
+		if ciSettings.CodeCoverage && !internal.BoolEnv(constants.CIVisibilityCodeCoverageEnabledEnvironmentVariable, true) {
+			log.Warn("civisibility: code coverage was disabled by the environment variable")
+			ciSettings.CodeCoverage = false
+		}
+
 		// check if test management is disabled by env-vars
 		if ciSettings.TestManagement.Enabled && !internal.BoolEnv(constants.CIVisibilityTestManagementEnabledEnvironmentVariable, true) {
 			log.Warn("civisibility: test management was disabled by the environment variable")
