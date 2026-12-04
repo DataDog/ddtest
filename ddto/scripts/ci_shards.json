@@ -136,6 +136,7 @@
       "TestMiniPrintsCoverageLineOnce",
       "TestMiniPerTestCoverageInMemory",
       "TestMiniPerTestCoverageRefusesPlugins",
+      "TestMiniCodeCoverageEnvironmentSwitch",
       "TestMiniRaceAndCoverage",
       "TestTestifyCoveredLibraryAndWorkspace",
       "TestTestingCompatibility"
@@ -250,6 +251,7 @@
       "TestMiniPrintsCoverageLineOnce",
       "TestMiniPerTestCoverageInMemory",
       "TestMiniPerTestCoverageRefusesPlugins",
+      "TestMiniCodeCoverageEnvironmentSwitch",
       "TestMiniPreservesConsumerLanguage",
       "TestMiniPreservesOlderConsumerDependencies",
       "TestMiniProvisionsVendorAndPreservesPatchedSources",
