@@ -38,6 +38,7 @@ type CommandPlatform interface {
 	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
 	CommandPackages(ctx context.Context, argv []string, framework, pluginGroup string) (platform.CommandPackages, error)
 	CommandLockFiles() []string
+	ResetCommandEnvironment()
 	FrameworkArguments(name string, argv []string) ([]string, bool)
 }
 
@@ -69,10 +70,17 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 	return s.collectCommand(ctx, options, command, environ)
 }
 
-// collectCallerCommand collects one command of a commands file, with its env applied as its job sets it.
+// collectCallerCommand collects one command of a commands file, with its env applied as its job sets it. The
+// platform reads its environment again, since it read it when it detected the framework.
 func (s *Selector) collectCallerCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
+	reset := func() {}
+	if commandPlatform, ok := s.platform.(CommandPlatform); ok {
+		reset = commandPlatform.ResetCommandEnvironment
+	}
+	defer reset()
 	var inventory Inventory
 	err := withCommandEnvironment(command.Env, func() error {
+		reset()
 		var err error
 		inventory, err = s.collectCommand(ctx, options, command, overlayEnviron(environ, command.Env))
 		return err

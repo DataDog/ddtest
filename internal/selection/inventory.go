@@ -388,12 +388,13 @@ func selectionCommit(inventories []Inventory) (string, error) {
 			return "", fmt.Errorf("inventories name different repositories: %q and %q", first.Identity.Repo, inventory.Identity.Repo)
 		}
 		// The stored keys may be missing or stale, and a newer ddtest's keys cover fields this one drops, so an
-		// inventory is the same command as another only when both its contents and its stored keys say so.
+		// inventory is the same command as another only when both its contents and its stored keys say so, and the
+		// caller didn't name the two differently.
 		keys, err := inventory.computeKeys()
 		if err != nil {
 			return "", fmt.Errorf("job %q: compute the inventory's keys: %w", inventory.Identity.Job, err)
 		}
-		identity := keys.Exact + "/" + inventory.Keys.Exact
+		identity := keys.Exact + "/" + inventory.Keys.Exact + "/" + inventory.CommandID
 		if exact[identity] {
 			return "", fmt.Errorf("job %q: the same command is in more than one inventory", inventory.Identity.Job)
 		}

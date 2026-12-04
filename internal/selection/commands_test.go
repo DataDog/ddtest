@@ -70,7 +70,8 @@ func recordCommandEnvironment(t *testing.T) {
 	t.Helper()
 	collector, err := os.ReadFile("collector/python")
 	require.NoError(t, err)
-	recorded := strings.Replace(string(collector), "#!/bin/sh\n", "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"${COMMAND_FLAG-unset}\" >> environment.txt\n", 1)
+	recorded := strings.Replace(string(collector), "#!/bin/sh\n", "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"${COMMAND_FLAG-unset}\" >> environment.txt\n"+
+		"[ \"$1\" = -c ] || printf '%s\\n' \"$PYTEST_ADDOPTS\" >> addopts.txt\n", 1)
 	require.NoError(t, os.WriteFile("collector/python", []byte(recorded), 0755))
 }
 
@@ -81,8 +82,10 @@ func TestCollectCommandsAppliesEachCommandsEnvironment(t *testing.T) {
 	planTestSettings(t)
 	installCommandCollector(t, "0")
 	recordCommandEnvironment(t)
+	// ddtest's own PYTEST_ADDOPTS is read when the framework is detected, before any command's env applies.
+	t.Setenv("PYTEST_ADDOPTS", "-m unit")
 	commands := []CallerCommand{
-		fixtureCommand("unit", "test (3.12)", map[string]string{"COMMAND_FLAG": "set-by-job", "DD_ENV": "staging"}),
+		fixtureCommand("unit", "test (3.12)", map[string]string{"COMMAND_FLAG": "set-by-job", "DD_ENV": "staging", "PYTEST_ADDOPTS": "-m integration"}),
 		fixtureCommand("integration", "integration", nil),
 	}
 	commands[0].EnvHash = "py312"
@@ -116,6 +119,14 @@ func TestCollectCommandsAppliesEachCommandsEnvironment(t *testing.T) {
 	require.Contains(t, lines, "-c set-by-job", "the probes run with the command's env")
 	require.Contains(t, lines, "-m set-by-job", "discovery runs with the command's env")
 	require.Contains(t, lines, "-m unset")
+	addopts, err := os.ReadFile("addopts.txt")
+	require.NoError(t, err)
+	discovered := strings.Split(strings.TrimSpace(string(addopts)), "\n")
+	require.Len(t, discovered, 2)
+	require.True(t, strings.HasPrefix(discovered[0], "-m integration "), "discovery runs with the command's PYTEST_ADDOPTS: %q", discovered[0])
+	require.True(t, strings.HasPrefix(discovered[1], "-m unit "), "a command without its own keeps ddtest's: %q", discovered[1])
+	require.Contains(t, discovered[0], "--ddtrace")
+	require.Contains(t, discovered[0], "--collect-only")
 	_, exists := os.LookupEnv("COMMAND_FLAG")
 	require.False(t, exists, "the process environment is restored")
 	_, exists = os.LookupEnv("DD_ENV")
@@ -185,6 +196,31 @@ func TestSelectCommands(t *testing.T) {
 		environments = append(environments, request["data"].(map[string]any)["attributes"].(map[string]any)["env"].(string))
 	}
 	require.ElementsMatch(t, []string{"staging", "none", "none"}, environments, "each command is asked about with its own identity")
+}
+
+func TestSelectCommandsAllowsIdenticalCommandsWithDifferentIDs(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	commands := []CallerCommand{fixtureCommand("first", "unit", nil), fixtureCommand("second", "unit", nil)}
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).SelectCommands(t.Context(), Options{Output: "selection.json"}, commands, &output))
+	var selection catalogSelection
+	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
+	require.Equal(t, []string{"first", "second"}, selection.Jobs[0].Commands)
+
+	var collected bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, commands, "inventories", &collected))
+	first, err := filepath.Abs(filepath.Join("inventories", "first.json.gz"))
+	require.NoError(t, err)
+	second, err := filepath.Abs(filepath.Join("inventories", "second.json.gz"))
+	require.NoError(t, err)
+	leaveCheckout(t)
+	_, err = selectFromInventories(t, first, second)
+	require.NoError(t, err, "select --inventory takes both")
+	_, err = selectFromInventories(t, first, first)
+	require.ErrorContains(t, err, "the same command", "the same inventory twice is still an error")
 }
 
 func TestSelectFromCollectedCommandsKeepsTheirIDs(t *testing.T) {
