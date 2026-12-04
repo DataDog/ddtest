@@ -1,7 +1,10 @@
 # DDTest telemetry metrics
 
 This document tracks DDTest-specific metrics that must be added to the
-[`civisibility` namespace in `common_metrics.json`](https://github.com/DataDog/dd-go/blob/prod/trace/apps/tracer-telemetry-intake/telemetry-metrics/static/common_metrics.json).
+[`civisibility` namespace in `common_metrics.json`](https://github.com/DataDog/dd-go/blob/prod/trace/apps/trace-events-writer/processors/metrics/static/common_metrics.json),
+the registry the telemetry pipeline validates metrics against. Add each metric with the same definition to the
+[legacy registry](https://github.com/DataDog/dd-go/blob/prod/trace/apps/tracer-telemetry-intake/telemetry-metrics/static/common_metrics.json)
+too; a test requires the two to match for DDTest metrics.
 The names below are the metric names emitted in telemetry payloads; the intake
 adds the `dd.instrumentation_telemetry_data.civisibility.` prefix. All metrics
 are common metrics and are not sent to customer organizations.
