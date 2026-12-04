@@ -143,10 +143,11 @@ func resolveRubyStepWithSetup(root string, workflow ciWorkflow, job runtimeJob, 
 		}
 		switch cmd := stmt.Cmd.(type) {
 		case *syntax.DeclClause:
-			if test >= 0 || cmd.Variant.Value != "export" {
+			assigns, ok := declarationAssignments(cmd)
+			if test >= 0 || !ok || cmd.Variant.Value != "export" {
 				return unresolved, len(file.Stmts) > 1
 			}
-			for _, assign := range cmd.Args {
+			for _, assign := range assigns {
 				value, literal := rubyLiteralWord(assign.Value)
 				// An append needs the inherited value; RUBYOPT and Datadog
 				// settings would change the instrumentation unseen.

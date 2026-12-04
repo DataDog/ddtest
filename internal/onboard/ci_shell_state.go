@@ -48,11 +48,8 @@ type ciShellState struct {
 	env map[string]string
 	// references are values later entries may expand without exporting.
 	references map[string]string
-	// setupExported names the references a setup exported into the shell,
-	// such as the installer's PYTEST_ADDOPTS: their values stay out of
-	// local replay, but a later plain assignment changes the tests'
-	// environment.
-	setupExported map[string]bool
+	// exported tracks export attributes that have no entry in env.
+	exported map[string]bool
 	// job are the job's variables, which the shell exports.
 	job       map[string]string
 	directory string
@@ -89,11 +86,15 @@ func (s *ciShellState) applySetup(setup ciSetup, current map[string]string) {
 // references.
 func (s *ciShellState) markSetupExported(references map[string]string) {
 	for name := range references {
-		if s.setupExported == nil {
-			s.setupExported = map[string]bool{}
-		}
-		s.setupExported[name] = true
+		s.markExported(name)
 	}
+}
+
+func (s *ciShellState) markExported(name string) {
+	if s.exported == nil {
+		s.exported = map[string]bool{}
+	}
+	s.exported[name] = true
 }
 
 // apply records the state one entry changes and reports whether the entry
@@ -231,6 +232,31 @@ func ciShellWord(word *syntax.Word, known map[string]string, self, project strin
 	return text.String(), literal
 }
 
+// ciLiteralWord matches text that the shell keeps as one unquoted word.
+var ciLiteralWord = regexp.MustCompile(`^[A-Za-z0-9_./@:+=,%-]*$`)
+
+// declarationAssignments returns the builtin's operands for plain declarations.
+// The prefix in NAME=value export NAME also supplies the exported value.
+// Other prefixes can persist in sh and disappear in Bash.
+func declarationAssignments(command *syntax.DeclClause) ([]*syntax.Assign, bool) {
+	if len(command.Assigns) == 0 {
+		return command.Args, true
+	}
+	if command.Variant.Value != "export" || len(command.Assigns) != 1 || len(command.Args) != 1 {
+		return nil, false
+	}
+	prefix, arg := command.Assigns[0], command.Args[0]
+	if prefix.Name == nil || prefix.Index != nil || prefix.Array != nil || prefix.Append ||
+		!arg.Naked || arg.Index != nil || arg.Name == nil || arg.Name.Value != prefix.Name.Value {
+		return nil, false
+	}
+	// Only fold literal values with the same spelling in both shells.
+	if prefix.Value != nil && (prefix.Value.Lit() == "" || !ciLiteralWord.MatchString(prefix.Value.Lit())) {
+		return nil, false
+	}
+	return command.Assigns, true
+}
+
 // statement records the state one statement changes and reports whether it
 // only changed state.
 func (s *ciShellState) statement(stmt *syntax.Stmt, known map[string]string) bool {
@@ -248,11 +274,12 @@ func (s *ciShellState) statement(stmt *syntax.Stmt, known map[string]string) boo
 		s.unfollowed(stmt)
 		return false
 	case *syntax.DeclClause:
-		if command.Variant.Value != "export" {
+		assigns, ok := declarationAssignments(command)
+		if !ok || command.Variant.Value != "export" {
 			s.unfollowed(stmt)
 			return false
 		}
-		s.assign(command.Args, known, true)
+		s.assign(assigns, known, true)
 		return true
 	case *syntax.CallExpr:
 		if len(command.Args) == 0 {
@@ -303,6 +330,15 @@ func (s *ciShellState) statement(stmt *syntax.Stmt, known map[string]string) boo
 // assign records assignments; values ddtest cannot evaluate keep their
 // dynamic text, so later readers stay unresolved.
 func (s *ciShellState) assign(assigns []*syntax.Assign, known map[string]string, export bool) {
+	// The shell expands all export operands before the builtin assigns them.
+	visible := mergeEnvironment(mergeEnvironment(known, s.references), s.env)
+	if visible == nil {
+		visible = map[string]string{}
+	}
+	expansion := visible
+	if export {
+		expansion = maps.Clone(visible)
+	}
 	for _, assign := range assigns {
 		if assign.Name == nil || assign.Index != nil || assign.Array != nil {
 			s.problem = s.dialect.label + " assigns an array or indexed variable ddtest cannot follow"
@@ -310,9 +346,11 @@ func (s *ciShellState) assign(assigns []*syntax.Assign, known map[string]string,
 		}
 		name := assign.Name.Value
 		if assign.Naked {
-			if value, ok := mergeEnvironment(known, s.references)[name]; ok && export {
+			if value, ok := visible[name]; ok && export {
 				s.env[name] = value
 				delete(s.references, name)
+			} else if export {
+				s.markExported(name)
 			}
 			continue
 		}
@@ -321,10 +359,9 @@ func (s *ciShellState) assign(assigns []*syntax.Assign, known map[string]string,
 			// tools local validation already resolves from it.
 			continue
 		}
-		visible := mergeEnvironment(mergeEnvironment(known, s.references), s.env)
 		value, literal := "", true
 		if assign.Value != nil {
-			value, literal = ciShellWord(assign.Value, visible, name, s.dialect.projectVariable)
+			value, literal = ciShellWord(assign.Value, expansion, name, s.dialect.projectVariable)
 		}
 		if assign.Append {
 			value = visible[name] + value
@@ -334,10 +371,11 @@ func (s *ciShellState) assign(assigns []*syntax.Assign, known map[string]string,
 			// value is used, rather than replayed as text.
 			value = unresolvedCIValue(value)
 		}
+		visible[name] = value
 		// A plain assignment stays in the shell unless the variable is
 		// already exported, as the job's variables are.
 		_, exported := s.env[name]
-		if _, inJob := s.job[name]; inJob || s.setupExported[name] {
+		if _, inJob := s.job[name]; inJob || s.exported[name] {
 			exported = true
 		}
 		if input := s.setupVariable(name); input && assign.Value != nil {
@@ -398,7 +436,7 @@ func (s *ciShellState) unfollowed(stmt *syntax.Stmt) {
 				continue
 			}
 			_, exported := s.env[name]
-			if _, inJob := s.job[name]; inJob || s.setupExported[name] {
+			if _, inJob := s.job[name]; inJob || s.exported[name] {
 				exported = true
 			}
 			if export || exported || ciRunnerExported(name, s.dialect.runnerPrefixes) {
@@ -414,8 +452,10 @@ func (s *ciShellState) unfollowed(stmt *syntax.Stmt) {
 		case *syntax.Subshell, *syntax.CmdSubst:
 			return false
 		case *syntax.DeclClause:
-			if node.Variant.Value == "export" {
-				maybe(node.Args, true)
+			if assigns, ok := declarationAssignments(node); !ok {
+				s.problem = s.dialect.label + " has an assignment before " + node.Variant.Value + " that ddtest cannot follow"
+			} else if node.Variant.Value == "export" {
+				maybe(assigns, true)
 			}
 		case *syntax.CallExpr:
 			if len(node.Args) == 0 && len(node.Assigns) > 0 {

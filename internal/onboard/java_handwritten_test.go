@@ -226,8 +226,8 @@ func TestJavaReplayDropsAgentProperties(t *testing.T) {
 // the JVM option lists that attach the agent are not among them, and each
 // says whether it may not run.
 func TestJavaAgentCommands(t *testing.T) {
-	commands, cd, ok := javaAgentCommands("export MAVEN_OPTS=-javaagent:dd-java-agent.jar\ncurl -L -o dd-java-agent.jar \\\n  https://repo1.maven.org/maven2/com/datadoghq/dd-java-agent/1.67.1/dd-java-agent-1.67.1.jar\nmvn test -DargLine=-javaagent:dd-java-agent.jar", nil, "dd-java-agent.jar")
-	require.True(t, ok)
+	commands, cd, err := javaAgentCommands("export MAVEN_OPTS=-javaagent:dd-java-agent.jar\ncurl -L -o dd-java-agent.jar \\\n  https://repo1.maven.org/maven2/com/datadoghq/dd-java-agent/1.67.1/dd-java-agent-1.67.1.jar\nmvn test -DargLine=-javaagent:dd-java-agent.jar", nil, "dd-java-agent.jar")
+	require.NoError(t, err)
 	require.False(t, cd)
 	require.Len(t, commands, 1)
 	address, output, problem := javaSimpleDownload(commands[0].words)
@@ -248,6 +248,13 @@ func TestJavaAgentCommands(t *testing.T) {
 
 	_, cd, _ = javaAgentCommands("pushd tools && "+handWrittenAgentDownload, nil, "dd-java-agent.jar")
 	require.True(t, cd)
-	_, _, ok = javaAgentCommands("if then", nil, "dd-java-agent.jar")
-	require.False(t, ok)
+	_, _, err = javaAgentCommands("if then", nil, "dd-java-agent.jar")
+	require.Error(t, err)
+
+	commands, _, err = javaAgentCommands("JAR=dd-java-agent.jar export JAR\ncp cache.jar $JAR", nil, "dd-java-agent.jar")
+	require.NoError(t, err)
+	require.Len(t, commands, 1)
+	require.Equal(t, []string{"cp", "cache.jar", "dd-java-agent.jar"}, commands[0].words)
+	_, _, err = javaAgentCommands("JAR=dd-java-agent.jar export OTHER", nil, "dd-java-agent.jar")
+	require.ErrorIs(t, err, errJavaDeclarationPrefix)
 }

@@ -148,6 +148,24 @@ steps:
 	require.Empty(t, other.WorkingDirectory)
 }
 
+func TestBuildkitePrefixExport(t *testing.T) {
+	root := buildkiteRepository(t, `steps:
+  - label: test
+    env:
+      SUITE: integration
+    commands:
+      - SUITE=unit export SUITE
+      - npx jest $$SUITE
+`)
+	job := buildkiteJobs(t, root, buildkiteFile)["test"]
+	require.Len(t, job.Steps, 2)
+	require.Empty(t, job.Steps[0].Run)
+	step, env, err := resolveVariantStep(ciWorkflow{}, job, job.Steps[1], nil, "jest")
+	require.NoError(t, err)
+	require.Equal(t, "unit", env["SUITE"])
+	require.Equal(t, "npx jest unit", step.Run)
+}
+
 // Pipeline upload interpolates $NAME before any step runs: $$ is a read when
 // the step runs, the top-level env is known, Buildkite's own variables are
 // reads of the build, and anything else (such as the step's env) is

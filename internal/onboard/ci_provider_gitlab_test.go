@@ -430,6 +430,62 @@ dynamic:
 	require.Equal(t, unresolvedCIValue("$(…)"), jobs["dynamic"].Steps[1].Env["VERSION"], "a computed value stays unresolved")
 }
 
+func TestGitLabDiscoversSuiteAfterExport(t *testing.T) {
+	useCIProvider(t, "gitlab")
+	for _, tc := range []struct {
+		name, declaration, suite string
+	}{
+		{"export the prefix", "SUITE=unit export SUITE", "unit"},
+		{"replace a shell variable", "LOCAL=integration; LOCAL=unit export LOCAL; export SUITE=$LOCAL", "unit"},
+		{"export an unset variable", "export COPY; COPY=unit; export SUITE=$COPY", "unit"},
+		{"known branch", "if [ \"$SUITE\" = integration ]; then SUITE=unit export SUITE; fi", "unit"},
+		{"expand operands before export", "export SUITE=unit COPY=$SUITE; export SUITE=$COPY", "integration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newJestRepository(t, jestWorkflow)
+			writeFile(t, root, ".gitlab-ci.yml", "test:\n  image: node:22\n  variables:\n    SUITE: integration\n  script:\n    - "+tc.declaration+"\n    - npx jest $SUITE\n")
+			scope, err := DiscoverValidationScope(root, "jest")
+			require.NoError(t, err)
+			require.Empty(t, scope.Unresolved)
+			require.Len(t, scope.Commands, 1)
+			require.Equal(t, tc.suite, scope.Commands[0].Environment["SUITE"])
+			require.Equal(t, "jest "+tc.suite, scope.Commands[0].Command)
+			if tc.name == "export an unset variable" {
+				require.Equal(t, "unit", scope.Commands[0].Environment["COPY"])
+			}
+		})
+	}
+}
+
+func TestGitLabUnresolvedDeclarationPrefix(t *testing.T) {
+	for _, stmt := range []string{
+		"SUITE=unit export COPY=$SUITE",
+		"SUITE=unit readonly SUITE",
+		"SUITE=unit declare -x SUITE",
+		"SUITE=unit export SUITE=$SUITE",
+		"SUITE=$(cat suite) export SUITE",
+		"if test -f flag; then SUITE=unit export COPY; fi",
+	} {
+		root := t.TempDir()
+		writeFile(t, root, ".gitlab-ci.yml", "test:\n  variables:\n    SUITE: integration\n  script:\n    - "+stmt+"\n    - npx jest $SUITE\n")
+		jobs, _ := gitLabJobs(t, root)
+		steps := jobs["test"].Steps
+		require.Contains(t, steps[len(steps)-1].ResolutionError, "assignment before", stmt)
+	}
+}
+
+func TestGitLabConditionalPrefixExport(t *testing.T) {
+	root := t.TempDir()
+	const declaration = "if test -f flag; then SUITE=unit export SUITE; fi"
+	writeFile(t, root, ".gitlab-ci.yml", "test:\n  variables:\n    SUITE: integration\n  script:\n    - "+declaration+"\n    - npx jest $SUITE\n")
+	jobs, _ := gitLabJobs(t, root)
+	job := jobs["test"]
+	require.Len(t, job.Steps, 2)
+	require.Equal(t, conditionalCIValue(declaration), job.Steps[1].Env["SUITE"])
+	_, _, err := resolveVariantStep(ciWorkflow{}, job, job.Steps[1], nil, "jest")
+	require.ErrorContains(t, err, "SUITE")
+}
+
 func TestGitLabAfterScriptCleanupIsOutsideTests(t *testing.T) {
 	root := newJestRepository(t, jestWorkflow)
 	writeFile(t, root, ".gitlab-ci.yml", "test:\n  script: [npm test]\n  after_script: [rm -rf tmp]\n")

@@ -130,7 +130,8 @@ func gitLabStateOnly(stmt *syntax.Stmt) bool {
 	}
 	switch command := stmt.Cmd.(type) {
 	case *syntax.DeclClause:
-		return command.Variant.Value == "export"
+		_, ok := declarationAssignments(command)
+		return ok && command.Variant.Value == "export"
 	case *syntax.CallExpr:
 		return len(command.Args) == 0 || command.Args[0].Lit() == "set"
 	case *syntax.IfClause:

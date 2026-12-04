@@ -1526,9 +1526,6 @@ const circleKeyWritten = "The job's configuration sets DD_API_KEY in an environm
 // write unresolved.
 const circleUnfollowedBashEnv = "an earlier step writes to $BASH_ENV in a way ddtest cannot follow, so this step's environment is unknown"
 
-// circleSafeValue is a value that substitutes into a command as one word.
-var circleSafeValue = regexp.MustCompile(`^[A-Za-z0-9_./@:+=,%-]*$`)
-
 // circleExpandVariables substitutes the shell variables earlier steps
 // assigned in $BASH_ENV into command where Bash expands them: plain reads
 // ($NAME, ${NAME}) outside single quotes and escapes, read through the shell
@@ -1602,9 +1599,14 @@ func circleExpandVariables(command string, variables map[string]string) (string,
 				}
 			}
 		case *syntax.DeclClause:
-			for _, assign := range node.Args {
+			assigns, ok := declarationAssignments(node)
+			if !ok {
+				problem = joinDiagnostic(problem, "the command has an assignment before "+node.Variant.Value+" that ddtest cannot follow")
+				return false
+			}
+			for _, assign := range assigns {
 				if assign.Name != nil && !nested(node, assign.Name.Value) {
-					set(assign.Name.Value, assign.End().Offset())
+					set(assign.Name.Value, node.End().Offset())
 				}
 			}
 		case *syntax.ForClause:
@@ -1639,7 +1641,7 @@ func circleExpandVariables(command string, variables map[string]string) (string,
 					problem = joinDiagnostic(problem, "the command expands $"+parameter.Param.Value+", which an earlier step assigned in $BASH_ENV, with an operator ddtest does not evaluate")
 				case quoted:
 					replacements = append(replacements, replacement{parameter.Pos().Offset(), parameter.End().Offset(), strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(value)})
-				case circleSafeValue.MatchString(value):
+				case ciLiteralWord.MatchString(value):
 					replacements = append(replacements, replacement{parameter.Pos().Offset(), parameter.End().Offset(), value})
 				default:
 					problem = joinDiagnostic(problem, "the command reads $"+parameter.Param.Value+", which an earlier step assigned in $BASH_ENV to a value ddtest cannot substitute")

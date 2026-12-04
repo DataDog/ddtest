@@ -861,6 +861,8 @@ func TestCircleCIReviewFindings(t *testing.T) {
 		}
 		// An assignment in the step itself wins for the reads after it.
 		for command, want := range map[string]string{
+			"SUITE=unit export SUITE; npm test -- $SUITE":                   "SUITE=unit export SUITE; npm test -- $SUITE",
+			"export SUITE=unit COPY=$SUITE; npm test -- $SUITE":             "export SUITE=unit COPY=integration; npm test -- $SUITE",
 			"SUITE=unit; npm test -- $SUITE":                                "SUITE=unit; npm test -- $SUITE",
 			"npm run lint -- $SUITE\nexport SUITE=unit\nnpm test -- $SUITE": "npm run lint -- integration\nexport SUITE=unit\nnpm test -- $SUITE",
 			"SUITE=unit npm test -- $SUITE":                                 "SUITE=unit npm test -- integration",
@@ -869,7 +871,7 @@ func TestCircleCIReviewFindings(t *testing.T) {
 			require.Empty(t, problem, command)
 			require.Equal(t, want, got, command)
 		}
-		for _, command := range []string{`npm test -- $SPACED`, `npm test -- ${SUITE:-unit}`, "read SUITE < suite.txt; npm test -- $SUITE", "unset SUITE; npm test -- $SUITE", "for SUITE in a b; do npm test -- $SUITE; done", "(SUITE=unit); npm test -- $SUITE", "if [ -n \"$CI\" ]; then SUITE=unit; fi; npm test -- $SUITE", "f() { export SUITE=unit; }; npm test -- $SUITE"} {
+		for _, command := range []string{"SUITE=unit export COPY; npm test -- $SUITE", `npm test -- $SPACED`, `npm test -- ${SUITE:-unit}`, "read SUITE < suite.txt; npm test -- $SUITE", "unset SUITE; npm test -- $SUITE", "for SUITE in a b; do npm test -- $SUITE; done", "(SUITE=unit); npm test -- $SUITE", "if [ -n \"$CI\" ]; then SUITE=unit; fi; npm test -- $SUITE", "f() { export SUITE=unit; }; npm test -- $SUITE"} {
 			_, problem := circleExpandVariables(command, map[string]string{"SUITE": "integration", "SPACED": "a b"})
 			require.NotEmpty(t, problem, command)
 		}

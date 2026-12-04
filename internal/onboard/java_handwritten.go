@@ -7,6 +7,7 @@ package onboard
 
 import (
 	"bufio"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -163,17 +164,18 @@ type javaAgentCommand struct {
 	conditional bool
 }
 
+var errJavaDeclarationPrefix = errors.New("uses a prefix assignment on a declaration that ddtest cannot follow")
+
 // javaAgentCommands are the commands of script that name jar or any
 // dd-java-agent JAR, in an argument or a redirection, read from the
 // script's shell syntax tree with env's known values, so a here-document's
 // body is data, never commands. The Maven or Gradle build and the
 // assignments of JVM option lists, which attach the agent, are not among
-// them. changesDirectory reports a cd or pushd. ok is false for a script
-// the parser cannot read.
-func javaAgentCommands(script string, env map[string]string, jar string) (commands []javaAgentCommand, changesDirectory, ok bool) {
+// them. changesDirectory reports a cd or pushd.
+func javaAgentCommands(script string, env map[string]string, jar string) (commands []javaAgentCommand, changesDirectory bool, err error) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
 	if err != nil {
-		return nil, false, false
+		return nil, false, err
 	}
 	// Words expand with the script's state where they are: an assignment
 	// changes the commands after it, and one that may not run leaves its
@@ -186,7 +188,7 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 		value, _ := ciShellWord(w, env, "", "")
 		return value
 	}
-	assign := func(assigns []*syntax.Assign, conditional bool) {
+	assign := func(assigns []*syntax.Assign, conditional bool, expansion map[string]string) {
 		for _, assignment := range assigns {
 			if assignment.Name == nil {
 				continue
@@ -195,7 +197,7 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 				delete(env, assignment.Name.Value)
 				continue
 			}
-			env[assignment.Name.Value] = word(assignment.Value)
+			env[assignment.Name.Value], _ = ciShellWord(assignment.Value, expansion, "", "")
 		}
 	}
 	names := func(value string) bool {
@@ -244,7 +246,7 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 			// list that attaches the agent; one before a command sets it for
 			// that command only.
 			if len(command.Args) == 0 {
-				assign(command.Assigns, conditional)
+				assign(command.Assigns, conditional, env)
 			}
 			for _, argument := range command.Args {
 				words = append(words, word(argument))
@@ -261,8 +263,13 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 				statement(inner, conditional)
 			}
 		case *syntax.DeclClause:
-			assign(command.Args, conditional)
-			for _, argument := range command.Args {
+			assigns, ok := declarationAssignments(command)
+			if !ok {
+				err = errJavaDeclarationPrefix
+				return
+			}
+			assign(assigns, conditional, maps.Clone(env))
+			for _, argument := range assigns {
 				nested(argument)
 			}
 		case nil:
@@ -276,7 +283,7 @@ func javaAgentCommands(script string, env map[string]string, jar string) (comman
 	for _, stmt := range file.Stmts {
 		statement(stmt, false)
 	}
-	return commands, changesDirectory, true
+	return commands, changesDirectory, err
 }
 
 // javaSimpleDownload reads a command of the simple form's download: curl
@@ -416,9 +423,12 @@ func javaHandWrittenTracer(setup *handWrittenSetup, jar string, workflow ciWorkf
 			conditional = err != nil
 		}
 		// Each step reads its own environment.
-		commands, changesDirectory, readable := javaAgentCommands(step.Run, handWrittenEnvironment(workflow, job, step), jar)
+		commands, changesDirectory, err := javaAgentCommands(step.Run, handWrittenEnvironment(workflow, job, step), jar)
 		switch {
-		case !readable && strings.Contains(strings.ToLower(step.Run), "dd-java-agent"):
+		case errors.Is(err, errJavaDeclarationPrefix):
+			javaSimpleFormGap(setup, err.Error())
+			return ""
+		case err != nil && strings.Contains(strings.ToLower(step.Run), "dd-java-agent"):
 			javaSimpleFormGap(setup, "names the agent in a step that is not shell ddtest can read")
 			return ""
 		case changesDirectory:
