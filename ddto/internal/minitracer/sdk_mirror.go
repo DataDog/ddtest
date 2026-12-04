@@ -203,8 +203,10 @@ func sdkMirrorCapture(state any, name, service, resource, kind string, start, du
 		s.setMeta("apm.span_id", strconv.FormatUint(originalSpan, 10))
 	}
 	s.event.Content.TraceID = binary.BigEndian.Uint64(s.identity.TraceID[8:])
+	// The hierarchy inherited from the test stays off the wire: the citestcycle
+	// schema has no hierarchy fields on span events, the SDK's spans carry no
+	// such tags, and the trace already ties the copy to its test.
 	s.event.Type, s.event.Version = "span", 1
-	s.sealHierarchy(&s.event.Content)
 	return &sdkMirrorDelivery{client: s.client, event: &s.event}
 }
 

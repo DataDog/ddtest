@@ -208,7 +208,8 @@ Distributed trace identity is separate: the propagation package carries a
 IDs as native fields, with the SDK's event-specific ID rules. A hierarchy tag
 that is not an unsigned decimal number stays in meta, as the SDK leaves it. End
 events identify their session, module or suite; test events retain their own
-trace identity.
+trace identity. Span events have no hierarchy fields in the test-cycle schema:
+a span's own hierarchy tags stay in its meta, as the SDK leaves them.
 Retries and parallel-test ownership are managed by the extracted testing hooks,
 which also control when a session closes and flushes. Under `ddto`, the
 session belongs to the command: each test binary's modules report in it, and

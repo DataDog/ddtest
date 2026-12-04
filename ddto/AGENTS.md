@@ -176,7 +176,9 @@ the project's owners ask for it.
 EFD stops admitting samples when the remaining time cannot fit the observed
 duration and a finalization reserve. In Bazel, Mini captures `TEST_TIMEOUT`
 during package initialization, before `TestMain`, and uses the earlier of that
-budget and Go's deadline. Process retries also budget for repeating the
+budget and Go's deadline. It leaves the budget's last tenth, at least 15
+seconds and at most half, for the time Bazel counts before the binary starts
+and for teardown. Process retries also budget for repeating the
 observed startup preparation. This keeps the current execution order and is
 only a mitigation: it reserves no time for later tests in the package, and a
 slower or blocked sample can still hit the timeout.

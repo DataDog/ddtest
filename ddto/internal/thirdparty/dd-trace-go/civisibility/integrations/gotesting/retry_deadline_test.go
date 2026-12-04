@@ -3,6 +3,7 @@ package gotesting
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -275,8 +276,18 @@ func TestProcessRetryAdmissionIncludesExistingTeardownReserve(t *testing.T) {
 
 func TestCaptureBazelRetryDeadline(t *testing.T) {
 	start := time.Unix(123, 0)
-	if got := captureBazelRetryDeadline(start, "12", "/outputs"); !got.Equal(start.Add(12 * time.Second)) {
-		t.Fatalf("deadline=%s, want twelve seconds from initialization", got)
+	// The margin is a tenth of the budget, at least fifteen seconds and at
+	// most half of it: Bazel's short, moderate and long timeouts, and two
+	// budgets that the half cap bounds.
+	for timeout, margin := range map[string]time.Duration{
+		"60": 15 * time.Second, "300": 30 * time.Second, "900": 90 * time.Second,
+		"20": 10 * time.Second, "12": 6 * time.Second,
+	} {
+		seconds, _ := strconv.Atoi(timeout)
+		want := start.Add(time.Duration(seconds)*time.Second - margin)
+		if got := captureBazelRetryDeadline(start, timeout, "/outputs"); !got.Equal(want) {
+			t.Fatalf("TEST_TIMEOUT=%s: deadline=%s, want %s before the budget ends", timeout, got, margin)
+		}
 	}
 	for _, timeout := range []string{"", "0", "-1", "12s", "NaN", "9223372037", "9223372036854775808"} {
 		if got := captureBazelRetryDeadline(start, timeout, "/outputs"); !got.IsZero() {
@@ -315,20 +326,20 @@ func TestBoundedRetryDeadline(t *testing.T) {
 
 func TestEFDDeadlineIncludesTestMainSetup(t *testing.T) {
 	start := time.Unix(123, 0)
-	// Eight seconds of TestMain preparation leave four of Bazel's twelve
-	// seconds. Go's alarm starts later and instead points twenty seconds out.
-	bazelDeadline := captureBazelRetryDeadline(start, "12", "/outputs")
+	// TestMain preparation leaves four seconds before Bazel's deadline. Go's
+	// alarm starts later and instead points forty seconds out.
+	bazelDeadline := captureBazelRetryDeadline(start, "24", "/outputs")
 	for _, process := range []bool{false, true} {
 		t.Run(map[bool]string{false: "in_process", true: "process"}[process], func(t *testing.T) {
-			now := start.Add(12*time.Second - retryFinalizationReserve)
+			now := bazelDeadline.Add(-retryFinalizationReserve)
 			opts := &executionOptions{
-				options:           &runTestWithRetryOptions{t: testWithRetryDeadline(t, start.Add(20*time.Second))},
+				options:           &runTestWithRetryOptions{t: testWithRetryDeadline(t, start.Add(40*time.Second))},
 				executionMetadata: &testExecutionMetadata{isEarlyFlakeDetectionEnabled: true, isANewTest: true},
 				initialDuration:   20 * time.Millisecond, retryCount: 2,
 			}
 			if process {
 				opts.options.processRetryCoordinator = &processRetryCoordinator{}
-				now = start.Add(8 * time.Second)
+				now = bazelDeadline.Add(-4 * time.Second)
 			}
 			if !retryEFDDeadlineStoppedAt(opts, now, bazelDeadline) || opts.retryCount != 0 {
 				t.Fatal("admitted EFD using the later Go deadline instead of Bazel's remaining budget")

@@ -139,7 +139,7 @@ func TestSharedBackingCompatibility(t *testing.T) {
 				// session resource then ends there, and Mini's keeps the later
 				// arguments, a declared difference.
 				events := normalizedEvents(alignMiniTestCommands(want.wireEvents, got.wireEvents, nil))
-				if got.code != want.code || got.out != want.out || !reflect.DeepEqual(events, want.events) {
+				if got.code != want.code || got.out != want.out || !reflect.DeepEqual(events, normalizedEvents(withSpecHierarchyStatus(want.wireEvents))) {
 					t.Fatalf("shared backing differs from Orchestrion: %d/%d\n%s\n%s\n%v\n%v\n%s", got.code, want.code, got.out, want.out, events, want.events, want.stderr)
 				}
 			}

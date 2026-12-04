@@ -24,12 +24,20 @@ const retryFinalizationReserve = 100 * time.Millisecond
 var retryBinaryStarted = time.Now()
 var bazelRetryDeadline = captureBazelRetryDeadline(retryBinaryStarted, os.Getenv("TEST_TIMEOUT"), os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"))
 
+// Bazel's TEST_TIMEOUT clock starts before this binary does, and once the last
+// sample ends the session still closes and writes its payloads, which Bazel
+// then collects within the same timeout. None of that is measured here, so EFD
+// stops this long before the budget ends: a tenth of it, at least this margin,
+// but never more than half, so that short timeouts still admit samples.
+const bazelRetryDeadlineMargin = 15 * time.Second
+
 func captureBazelRetryDeadline(start time.Time, timeout, outputs string) time.Time {
 	seconds, err := strconv.ParseInt(timeout, 10, 64)
 	if outputs == "" || err != nil || seconds <= 0 || seconds > int64((1<<63-1)/time.Second) {
 		return time.Time{}
 	}
-	return start.Add(time.Duration(seconds) * time.Second)
+	budget := time.Duration(seconds) * time.Second
+	return start.Add(budget - min(max(bazelRetryDeadlineMargin, budget/10), budget/2))
 }
 
 func boundedRetryDeadline(deadline time.Time, present bool, bazelDeadline time.Time) (time.Time, bool) {

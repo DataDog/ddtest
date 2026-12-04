@@ -114,7 +114,9 @@ func TestFinishedSpanSharesSealedMaps(t *testing.T) {
 
 // A hierarchy tag that is not an unsigned decimal cannot be a native ID field.
 // dd-trace-go then leaves the value in meta; it must not leave the wire while
-// the getter still returns it. Numeric IDs stay native fields only.
+// the getter still returns it. Numeric IDs stay native fields only, except on
+// span events, which the citestcycle schema gives no hierarchy fields: there
+// every value stays in meta, as dd-trace-go leaves a span's tags.
 func TestNonNumericHierarchyTagsStayInMeta(t *testing.T) {
 	var payload testCycleBatch
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +154,11 @@ func TestNonNumericHierarchyTagsStayInMeta(t *testing.T) {
 		if suite, ok := content.Meta.asMap()["test_suite_id"]; !ok || suite != "" || content.SuiteID != 0 {
 			t.Fatalf("%s: empty suite meta=%q/%t native=%d", event.Type, suite, ok, content.SuiteID)
 		}
-		if _, alias := content.Meta.asMap()["test_module_id"]; alias || content.ModuleID != 42 {
+		module, alias := content.Meta.asMap()["test_module_id"]
+		if event.Type == "span" && (module != "42" || content.ModuleID != 0) {
+			t.Fatalf("span: numeric module ID meta=%v native=%d", content.Meta, content.ModuleID)
+		}
+		if event.Type != "span" && (alias || content.ModuleID != 42) {
 			t.Fatalf("%s: numeric module ID meta=%v native=%d", event.Type, content.Meta, content.ModuleID)
 		}
 		for key, want := range values {

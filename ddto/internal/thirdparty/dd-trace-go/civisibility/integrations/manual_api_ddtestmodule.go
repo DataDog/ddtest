@@ -35,6 +35,8 @@ type tslvTestModule struct {
 	framework     string
 
 	suites map[string]TestSuite
+	// outcomes records its suites' statuses as they close.
+	outcomes moduleOutcomes
 }
 
 // createTestModule initializes a new test module within a given session.
@@ -145,6 +147,7 @@ func (t *tslvTestModule) Close(options ...TestModuleCloseOption) {
 	}
 	t.suites = map[string]TestSuite{}
 
+	sealStatus(&t.ciVisibilityCommon, t.outcomes.status())
 	t.span.Finish(tracer.FinishTime(defaults.finishTime))
 	t.closed = true
 	if t.session != nil {

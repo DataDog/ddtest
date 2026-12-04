@@ -159,7 +159,8 @@
       "TestOracleStackComparisonRetainsApplication",
       "TestOtherSourceComparisonRetainsRangeChecks",
       "TestParityGraphRejectsLostEvents",
-      "TestSDKFeaturePolicies"
+      "TestSDKFeaturePolicies",
+      "TestWithSpecHierarchyStatus"
     ],
     "testify": [
       "TestCIVisibilityTestifyParity",

@@ -177,6 +177,8 @@ func runCIVisibilityTestifyParity(t *testing.T, deferred bool) {
 				// would only prove the Mini variant, leaving the driver's default broken.
 				poc, pocResult := runParityCase(t, dir, fixture.sdk, tc)
 				normalizeTestifyEvents(t, poc.events)
+				// This side is the SDK too, so it sends no suite or module status.
+				poc.events = withSpecHierarchyStatus(poc.events)
 				assertParityCase(t, tc, want, poc, sdk, pocResult)
 				pocSDKWallNS = pocResult.wall.Nanoseconds()
 			}
