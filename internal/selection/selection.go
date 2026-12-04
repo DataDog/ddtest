@@ -139,9 +139,9 @@ func SelectInventories(ctx context.Context, options InventoryOptions, out io.Wri
 	return write(out, options.Output, selection)
 }
 
-// readChangedFiles reads the changed paths listed in file, one per line or separated by NUL bytes, as git diff
-// --name-only writes them with or without -z. Git quotes a path with unusual characters, so a quoted line is
-// decoded. It returns nil without a file, when the changes are unknown.
+// readChangedFiles reads the changed paths listed in file, separated by NUL bytes as git diff --name-only -z writes
+// them, or else one per line. Without -z, git quotes a path with unusual characters, so a quoted line is decoded;
+// with it, paths are as they are, newlines included. It returns nil without a file, when the changes are unknown.
 func readChangedFiles(file string) ([]string, error) {
 	if file == "" {
 		return nil, nil
@@ -150,15 +150,22 @@ func readChangedFiles(file string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read changed files: %w", err)
 	}
+	content, delimiter := string(data), "\n"
+	nulDelimited := strings.ContainsRune(content, 0)
+	if nulDelimited {
+		delimiter = "\x00"
+	}
 	changed := []string{}
-	for _, line := range strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' || r == 0 }) {
-		line = strings.TrimSuffix(line, "\r")
-		if strings.HasPrefix(line, `"`) {
-			unquoted, err := strconv.Unquote(line)
-			if err != nil {
-				return nil, fmt.Errorf("read changed files: decode %s: %w", line, err)
+	for _, line := range strings.Split(content, delimiter) {
+		if !nulDelimited {
+			line = strings.TrimSuffix(line, "\r")
+			if strings.HasPrefix(line, `"`) {
+				unquoted, err := strconv.Unquote(line)
+				if err != nil {
+					return nil, fmt.Errorf("read changed files: decode %s: %w", line, err)
+				}
+				line = unquoted
 			}
-			line = unquoted
 		}
 		if path := utils.NormalizePath(line); path != "" {
 			changed = append(changed, path)

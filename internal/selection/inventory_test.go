@@ -563,10 +563,10 @@ func TestReadChangedFiles(t *testing.T) {
 	changed, err = readChangedFiles("lines.txt")
 	require.NoError(t, err)
 	require.Equal(t, []string{"src/a.py", "tests/test_é.py", "tests/conftest.py"}, changed, "git's quoted paths are decoded")
-	planTestFile(t, "nul.txt", "src/a b.py\x00tests/test_new.py\x00")
+	planTestFile(t, "nul.txt", "src/a b.py\x00tests/test_new\ncase.py\x00\"quoted\".py\x00")
 	changed, err = readChangedFiles("nul.txt")
 	require.NoError(t, err)
-	require.Equal(t, []string{"src/a b.py", "tests/test_new.py"}, changed)
+	require.Equal(t, []string{"src/a b.py", "tests/test_new\ncase.py", `"quoted".py`}, changed, "-z output keeps newlines and isn't quoted")
 	planTestFile(t, "empty.txt", "")
 	changed, err = readChangedFiles("empty.txt")
 	require.NoError(t, err)
@@ -574,6 +574,57 @@ func TestReadChangedFiles(t *testing.T) {
 	planTestFile(t, "broken.txt", "\"unterminated\n")
 	_, err = readChangedFiles("broken.txt")
 	require.Error(t, err)
+}
+
+func TestSelectSeesAChangeToAnAttachedConfigFile(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	viper.Set("command", "./collector/python -m pytest tests/test_actual.py -ccustom.ini")
+	settings.Init()
+	planTestFile(t, "custom.ini", "[pytest]\npython_files = test_*\n")
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
+	require.Equal(t, "custom.ini", readFixtureInventory(t, "inventory.json.gz").Identity.PytestConfig.File)
+	inventory, err := filepath.Abs("inventory.json.gz")
+	require.NoError(t, err)
+
+	leaveCheckout(t)
+	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+	require.Equal(t, "skip", selectWithChangedFiles(t, nil, inventory).Jobs[0].Decision)
+	selection := selectWithChangedFiles(t, []string{"custom.ini"}, inventory)
+	require.Equal(t, "run", selection.Jobs[0].Decision, "a change to the config file the command names keeps it runnable")
+	require.Contains(t, selection.Commands[0].Reason, "custom.ini")
+}
+
+func TestSelectKeepsInventoriesANewerDdtestToldApart(t *testing.T) {
+	newSkippableBackend(t)
+	path, _ := collectFixtureInventory(t)
+	base := readFixtureInventory(t, path)
+	leaveCheckout(t)
+	// A newer ddtest records an input this one drops, and its keys cover it.
+	for name, value := range map[string]string{"a.json": "a", "b.json": "b"} {
+		raw := rawInventory(t, base)
+		inputs := raw["inputs"].(map[string]any)
+		inputs["future"] = value
+		identity := maps.Clone(raw["identity"].(map[string]any))
+		delete(identity, "commit")
+		environmentKey, err := canonicalSHA256(map[string]any{"identity": identity, "inputs": inputs})
+		require.NoError(t, err)
+		exactKey, err := canonicalSHA256(map[string]any{"environment": environmentKey, "commit": base.Identity.Commit})
+		require.NoError(t, err)
+		raw["keys"] = map[string]any{"environment": environmentKey, "exact": exactKey}
+		writeRawInventory(t, name, raw)
+	}
+	selection, err := selectFromInventories(t, "a.json", "b.json")
+	require.NoError(t, err, "two commands a newer ddtest told apart are not the same command")
+	require.Len(t, selection.Jobs, 1)
+	require.Len(t, selection.Commands, 2)
+	require.NotEqual(t, selection.Commands[0].ID, selection.Commands[1].ID)
+	require.Equal(t, "run", selection.Jobs[0].Decision)
+
+	_, err = selectFromInventories(t, "a.json", "a.json")
+	require.ErrorContains(t, err, "the same command")
 }
 
 func TestRequestGitDescribesTheSelectedCommit(t *testing.T) {

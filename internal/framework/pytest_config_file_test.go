@@ -32,6 +32,8 @@ func TestPytestCommandConfigFile(t *testing.T) {
 		"tox.ini without pytest":       {files: map[string]string{"tox.ini": "[tox]\n", "setup.cfg": "[tool:pytest]\n"}, want: "setup.cfg"},
 		"setup.cfg without pytest":     {files: map[string]string{"setup.cfg": "[metadata]\n"}, want: ""},
 		"explicit -c":                  {files: map[string]string{"pytest.ini": ""}, args: []string{"-c", "ci/alternate.ini", "tests"}, want: "ci/alternate.ini"},
+		"attached -c value":            {files: map[string]string{"pytest.ini": ""}, args: []string{"tests/test_skip.py", "-ccustom.ini"}, want: "custom.ini"},
+		"attached then separate -c":    {files: map[string]string{"pytest.ini": ""}, args: []string{"-cfirst.ini", "-c", "second.ini"}, want: "second.ini"},
 		"the last -c wins":             {files: map[string]string{"pytest.ini": ""}, args: []string{"-c", "from-addopts.ini", "tests", "-c", "cli.ini"}, want: "cli.ini"},
 		"explicit --config-file=":      {files: map[string]string{"pytest.ini": ""}, args: []string{"--config-file=ci/alternate.ini"}, want: "ci/alternate.ini"},
 		"nearer the path arguments":    {files: map[string]string{"pytest.ini": "", "tests/unit/pytest.ini": "", "tests/unit/test_a.py": ""}, args: []string{"tests/unit/test_a.py::test_a"}, want: "tests/unit/pytest.ini"},

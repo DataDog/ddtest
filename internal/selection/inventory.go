@@ -355,15 +355,17 @@ func selectionCommit(inventories []Inventory) (string, error) {
 		if inventory.Identity.Repo != first.Identity.Repo {
 			return "", fmt.Errorf("inventories name different repositories: %q and %q", first.Identity.Repo, inventory.Identity.Repo)
 		}
-		// The stored keys may be missing or stale; the contents say which command it is.
+		// The stored keys may be missing or stale, and a newer ddtest's keys cover fields this one drops, so an
+		// inventory is the same command as another only when both its contents and its stored keys say so.
 		keys, err := inventory.computeKeys()
 		if err != nil {
 			return "", fmt.Errorf("job %q: compute the inventory's keys: %w", inventory.Identity.Job, err)
 		}
-		if exact[keys.Exact] {
+		identity := keys.Exact + "/" + inventory.Keys.Exact
+		if exact[identity] {
 			return "", fmt.Errorf("job %q: the same command is in more than one inventory", inventory.Identity.Job)
 		}
-		exact[keys.Exact] = true
+		exact[identity] = true
 		commits[strings.ToLower(inventory.Identity.Commit)] = true
 	}
 	expected := git.FilterSensitiveInfo(strings.TrimSpace(os.Getenv("DD_GIT_REPOSITORY_URL")))

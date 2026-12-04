@@ -64,14 +64,15 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 		job := CatalogJob{CICommandJob: CICommandJob{Name: name}}
 		planned := jobSelection{CICommandJob: job.CICommandJob, Decision: "run", Commands: []string{}}
 		allSkip := true
-		for _, inventory := range byJob[name] {
+		ids := commandIDs(byJob[name])
+		for i, inventory := range byJob[name] {
 			if err := ctx.Err(); err != nil {
 				return catalogSelection{}, err
 			}
 			if !checkout {
 				noticeIgnoredSelectVariables(inventory.Datadog.Variables, noticed)
 			}
-			collected := collectedCommandOf(inventory, commandID(inventory, len(byJob[name])))
+			collected := collectedCommandOf(inventory, ids[i])
 			job.Variables = workerVariables(collected)
 			command := catalogCommand(collected)
 			if command.Unresolved == "" && !strings.EqualFold(inventory.Identity.Commit, commit) {
@@ -136,14 +137,29 @@ func collectionChange(inventory Inventory, changed []string) string {
 	return ""
 }
 
-// commandID names an inventory's command in the selection: its job, and the start of the exact key of its contents
-// when the job has more than one command.
-func commandID(inventory Inventory, commandsInJob int) string {
-	keys, err := inventory.computeKeys()
-	if commandsInJob == 1 || err != nil {
-		return inventory.Identity.Job
+// commandIDs name a job's commands in the selection: the job alone for one command, otherwise the job and the start
+// of the exact key of each command's contents. Contents a newer ddtest told apart by fields this one drops share
+// that key, so those add the start of their stored key.
+func commandIDs(inventories []Inventory) []string {
+	job := inventories[0].Identity.Job
+	if len(inventories) == 1 {
+		return []string{job}
 	}
-	return inventory.Identity.Job + ":" + keys.Exact[:12]
+	computed, seen := make([]string, len(inventories)), map[string]int{}
+	for i, inventory := range inventories {
+		if keys, err := inventory.computeKeys(); err == nil {
+			computed[i] = keys.Exact[:12]
+		}
+		seen[computed[i]]++
+	}
+	ids := make([]string, len(inventories))
+	for i, inventory := range inventories {
+		ids[i] = job + ":" + computed[i]
+		if seen[computed[i]] > 1 {
+			ids[i] += ":" + inventory.Keys.Exact[:min(12, len(inventory.Keys.Exact))]
+		}
+	}
+	return ids
 }
 
 // collectedCommand is an inventory's command as select decides it.
