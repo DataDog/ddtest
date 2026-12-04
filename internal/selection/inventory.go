@@ -302,6 +302,9 @@ func (inventory Inventory) validate() error {
 	if !strings.EqualFold(inventory.Datadog.Git[constants.GitCommitSHA], inventory.Identity.Commit) {
 		return fmt.Errorf("git commit SHA %q differs from the identity's commit %q", inventory.Datadog.Git[constants.GitCommitSHA], inventory.Identity.Commit)
 	}
+	if repository := repositoryName(inventory.Datadog.Git[constants.GitRepositoryURL]); repository != inventory.Identity.Repo {
+		return fmt.Errorf("git repository %q differs from the identity's repository %q", repository, inventory.Identity.Repo)
+	}
 	for _, test := range inventory.Tests {
 		if !localPath(test.SuiteSourceFile) {
 			return fmt.Errorf("job %q names a test file outside the repository: %q", inventory.Identity.Job, test.SuiteSourceFile)
@@ -352,10 +355,15 @@ func selectionCommit(inventories []Inventory) (string, error) {
 		if inventory.Identity.Repo != first.Identity.Repo {
 			return "", fmt.Errorf("inventories name different repositories: %q and %q", first.Identity.Repo, inventory.Identity.Repo)
 		}
-		if exact[inventory.Keys.Exact] {
+		// The stored keys may be missing or stale; the contents say which command it is.
+		keys, err := inventory.computeKeys()
+		if err != nil {
+			return "", fmt.Errorf("job %q: compute the inventory's keys: %w", inventory.Identity.Job, err)
+		}
+		if exact[keys.Exact] {
 			return "", fmt.Errorf("job %q: the same command is in more than one inventory", inventory.Identity.Job)
 		}
-		exact[inventory.Keys.Exact] = true
+		exact[keys.Exact] = true
 		commits[strings.ToLower(inventory.Identity.Commit)] = true
 	}
 	expected := git.FilterSensitiveInfo(strings.TrimSpace(os.Getenv("DD_GIT_REPOSITORY_URL")))

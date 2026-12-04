@@ -24,6 +24,7 @@ import (
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
+	"github.com/kballard/go-shellquote"
 )
 
 // CommandPlatform is what a platform provides so select can collect its test commands: the arguments a command
@@ -112,7 +113,9 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 	} else if reason := suitePlanningPolicy(identity); reason != "" {
 		inventory.Errors = append(inventory.Errors, reason)
 	} else {
-		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(frameworkArgs))
+		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
+		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
+		// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 		packages, packagesErr := commandPlatform.CommandPackages(ctx, argv, fw.Name(), collector.CommandPluginGroup())
 		if packagesErr != nil {
 			inventory.Errors = append(inventory.Errors, "installed packages unavailable: "+packagesErr.Error())
@@ -120,7 +123,6 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 			inventory.Inputs.VenvSHA256 = sha256Hex([]byte(strings.Join(packages.Distributions, "\n")))
 			inventory.Inputs.Plugins = packages.Plugins
 		}
-		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		if collectErr != nil {
 			if settings.GetStrictDiscovery() {
 				return Inventory{}, fmt.Errorf("full discovery failed: %w", collectErr)
@@ -150,6 +152,15 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 	return inventory, ctx.Err()
 }
 
+// inheritedFrameworkArgs are the arguments pytest reads from PYTEST_ADDOPTS before the command's own.
+func inheritedFrameworkArgs() []string {
+	args, err := shellquote.Split(os.Getenv("PYTEST_ADDOPTS"))
+	if err != nil {
+		return nil
+	}
+	return args
+}
+
 // collectionIdentity reads the allowlisted variables of the collection environment.
 func collectionIdentity() map[string]string {
 	identity := map[string]string{}
@@ -161,23 +172,51 @@ func collectionIdentity() map[string]string {
 	return identity
 }
 
-// perRunVariables are the variables that change on every run or rerun of the same job: the CI's run, build, job
-// and pipeline IDs, numbers, attempts and URLs, and the session ID the Go tracer sets when ddtest starts. Hashing
-// them would give every run its own environment key, so they are left out of it and listed instead.
+// perRunVariables are the variables that change on every run, rerun or commit of the same job: the CI's run,
+// build, job and pipeline IDs, numbers, attempts and URLs, the files a CI runner creates for each step, the commit's
+// SHA, message and author, and the session ID the Go tracer sets when ddtest starts. Hashing them would give every
+// run or every commit its own environment key, so they are left out of it and listed instead.
 var perRunVariables = []string{
 	"_DD_ROOT_GO_SESSION_ID",
-	"GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT", "JOB_CHECK_RUN_ID", "RUNNER_TRACKING_ID",
+	"DD_GIT_COMMIT_SHA", "DD_GIT_COMMIT_MESSAGE", "DD_GIT_COMMIT_HEAD_SHA", "DD_GIT_COMMIT_HEAD_MESSAGE",
+	"DD_GIT_COMMIT_AUTHOR_NAME", "DD_GIT_COMMIT_AUTHOR_EMAIL", "DD_GIT_COMMIT_AUTHOR_DATE",
+	"DD_GIT_COMMIT_COMMITTER_NAME", "DD_GIT_COMMIT_COMMITTER_EMAIL", "DD_GIT_COMMIT_COMMITTER_DATE", "DD_GIT_PULL_REQUEST_BASE_BRANCH_SHA",
+	// GitHub Actions
+	"GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT", "JOB_CHECK_RUN_ID", "RUNNER_TRACKING_ID", "GITHUB_SHA",
+	"GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY",
+	// GitLab
 	"CI_PIPELINE_ID", "CI_PIPELINE_IID", "CI_PIPELINE_URL", "CI_PIPELINE_CREATED_AT", "CI_JOB_ID", "CI_JOB_URL",
-	"CI_JOB_STARTED_AT", "CI_CONCURRENT_ID", "CI_CONCURRENT_PROJECT_ID",
+	"CI_JOB_STARTED_AT", "CI_CONCURRENT_ID", "CI_CONCURRENT_PROJECT_ID", "CI_COMMIT_SHA", "CI_COMMIT_SHORT_SHA",
+	"CI_COMMIT_BEFORE_SHA", "CI_COMMIT_MESSAGE", "CI_COMMIT_TITLE", "CI_COMMIT_DESCRIPTION", "CI_COMMIT_TIMESTAMP", "CI_COMMIT_AUTHOR",
+	"CI_MERGE_REQUEST_DIFF_BASE_SHA", "CI_MERGE_REQUEST_SOURCE_BRANCH_SHA", "CI_MERGE_REQUEST_TARGET_BRANCH_SHA",
+	// Buildkite
 	"BUILDKITE_BUILD_ID", "BUILDKITE_BUILD_NUMBER", "BUILDKITE_BUILD_URL", "BUILDKITE_JOB_ID", "BUILDKITE_AGENT_ID",
-	"CIRCLE_WORKFLOW_ID", "CIRCLE_WORKFLOW_JOB_ID", "CIRCLE_WORKFLOW_WORKSPACE_ID", "CIRCLE_BUILD_NUM", "CIRCLE_BUILD_URL", "CIRCLE_PIPELINE_ID", "CIRCLE_PIPELINE_NUMBER",
+	"BUILDKITE_COMMIT", "BUILDKITE_MESSAGE", "BUILDKITE_BUILD_AUTHOR", "BUILDKITE_BUILD_AUTHOR_EMAIL",
+	"BUILDKITE_BUILD_CREATOR", "BUILDKITE_BUILD_CREATOR_EMAIL",
+	// CircleCI
+	"CIRCLE_WORKFLOW_ID", "CIRCLE_WORKFLOW_JOB_ID", "CIRCLE_WORKFLOW_WORKSPACE_ID", "CIRCLE_BUILD_NUM", "CIRCLE_BUILD_URL",
+	"CIRCLE_PIPELINE_ID", "CIRCLE_PIPELINE_NUMBER", "CIRCLE_SHA1",
+	// Jenkins
 	"BUILD_ID", "BUILD_NUMBER", "BUILD_URL", "BUILD_TAG", "RUN_DISPLAY_URL", "EXECUTOR_NUMBER",
+	"GIT_COMMIT", "GIT_PREVIOUS_COMMIT", "GIT_PREVIOUS_SUCCESSFUL_COMMIT",
+	// Azure Pipelines
 	"BUILD_BUILDID", "BUILD_BUILDNUMBER", "SYSTEM_JOBID", "SYSTEM_TASKINSTANCEID", "SYSTEM_TIMELINEID",
+	"BUILD_SOURCEVERSION", "BUILD_SOURCEVERSIONMESSAGE", "SYSTEM_PULLREQUEST_SOURCECOMMITID",
+	// Travis CI
 	"TRAVIS_BUILD_ID", "TRAVIS_BUILD_NUMBER", "TRAVIS_BUILD_WEB_URL", "TRAVIS_JOB_ID", "TRAVIS_JOB_NUMBER", "TRAVIS_JOB_WEB_URL",
+	"TRAVIS_COMMIT", "TRAVIS_COMMIT_MESSAGE", "TRAVIS_COMMIT_RANGE", "TRAVIS_PULL_REQUEST_SHA",
+	// AppVeyor
 	"APPVEYOR_BUILD_ID", "APPVEYOR_BUILD_NUMBER", "APPVEYOR_BUILD_VERSION", "APPVEYOR_JOB_ID", "APPVEYOR_JOB_NUMBER",
-	"BITBUCKET_BUILD_NUMBER", "BITBUCKET_PIPELINE_UUID", "BITBUCKET_STEP_UUID",
-	"BITRISE_BUILD_NUMBER", "BITRISE_BUILD_SLUG", "BITRISE_BUILD_URL",
-	"BUDDY_EXECUTION_ID", "BUDDY_EXECUTION_URL", "CF_BUILD_ID", "CF_BUILD_URL", "DRONE_BUILD_NUMBER", "DRONE_BUILD_LINK",
+	"APPVEYOR_REPO_COMMIT", "APPVEYOR_REPO_COMMIT_MESSAGE", "APPVEYOR_REPO_COMMIT_MESSAGE_EXTENDED",
+	"APPVEYOR_REPO_COMMIT_AUTHOR", "APPVEYOR_REPO_COMMIT_AUTHOR_EMAIL", "APPVEYOR_REPO_COMMIT_TIMESTAMP",
+	// Bitbucket, Bitrise, Buddy, Codefresh, Drone
+	"BITBUCKET_BUILD_NUMBER", "BITBUCKET_PIPELINE_UUID", "BITBUCKET_STEP_UUID", "BITBUCKET_COMMIT",
+	"BITRISE_BUILD_NUMBER", "BITRISE_BUILD_SLUG", "BITRISE_BUILD_URL", "BITRISE_GIT_COMMIT", "BITRISE_GIT_MESSAGE", "GIT_CLONE_COMMIT_HASH",
+	"BUDDY_EXECUTION_ID", "BUDDY_EXECUTION_URL", "BUDDY_EXECUTION_REVISION", "BUDDY_EXECUTION_REVISION_MESSAGE",
+	"BUDDY_EXECUTION_REVISION_COMMITTER_NAME", "BUDDY_EXECUTION_REVISION_COMMITTER_EMAIL",
+	"CF_BUILD_ID", "CF_BUILD_URL", "CF_REVISION", "CF_COMMIT_MESSAGE", "CF_COMMIT_AUTHOR",
+	"DRONE_BUILD_NUMBER", "DRONE_BUILD_LINK", "DRONE_COMMIT_SHA", "DRONE_COMMIT_MESSAGE", "DRONE_COMMIT_BEFORE",
+	"DRONE_COMMIT_AFTER", "DRONE_COMMIT_AUTHOR", "DRONE_COMMIT_AUTHOR_EMAIL",
 }
 
 // secretNameParts are the parts of a variable name that mark a secret. Secrets are never recorded, not even hashed.

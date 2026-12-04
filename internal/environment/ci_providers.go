@@ -587,6 +587,12 @@ func getEnvironmentVariableIfIsNotEmpty(key string, defaultValue string) string 
 }
 
 // normalizeRef normalizes a Git reference name by removing common prefixes.
+// NormalizeRef removes the refs/heads/, refs/, origin/ and tags/ prefixes of a branch or tag name, as ddtest does
+// for the values it reads from CI providers and DD_GIT_* variables.
+func NormalizeRef(name string) string {
+	return normalizeRef(name)
+}
+
 func normalizeRef(name string) string {
 	// Define the prefixes to remove
 	prefixes := []string{"refs/heads/", "refs/", "origin/", "tags/"}

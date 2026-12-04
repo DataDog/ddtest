@@ -309,6 +309,35 @@ func TestCollectedCommandNeverSeesTheAPIKey(t *testing.T) {
 	require.Equal(t, "secret-key", os.Getenv("DD_API_KEY"))
 }
 
+func TestCollectListsPackagesAfterTheCommandRan(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	collector, err := os.ReadFile("collector/python")
+	require.NoError(t, err)
+	recorded := strings.Replace(string(collector), "#!/bin/sh\n",
+		"#!/bin/sh\ncase \"$2\" in *distributions*) echo packages >> calls.txt;; *) [ \"$1\" = -c ] || echo discovery >> calls.txt;; esac\n", 1)
+	require.NoError(t, os.WriteFile("collector/python", []byte(recorded), 0755))
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
+	calls, err := os.ReadFile("calls.txt")
+	require.NoError(t, err)
+	require.Equal(t, "discovery\npackages\n", string(calls), "a command that installs dependencies as it starts has run first")
+}
+
+func TestCollectReadsTheConfigFilePYTEST_ADDOPTSNames(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	viper.Set("command", "./collector/python -m pytest tests/test_actual.py")
+	settings.Init()
+	planTestFile(t, "ci/pytest.ini", "[pytest]\n")
+	t.Setenv("PYTEST_ADDOPTS", "-c ci/pytest.ini")
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
+	require.Equal(t, "ci/pytest.ini", readFixtureInventory(t, "inventory.json.gz").Identity.PytestConfig.File)
+}
+
 func TestCollectWithoutAnAPIKeySendsNothing(t *testing.T) {
 	backend := newSkippableBackend(t)
 	t.Setenv("DD_API_KEY", "")
@@ -395,6 +424,19 @@ func TestSelectKeepsUnusableInventoryCommandsAtRun(t *testing.T) {
 			require.Contains(t, selection.Commands[1].Reason, "do not match")
 		})
 	}
+
+	t.Run("missing keys don't make two jobs one command", func(t *testing.T) {
+		other := base
+		other.Identity.Job = "other"
+		for name, inventory := range map[string]Inventory{"first.json": base, "second.json": other} {
+			inventory.Keys = InventoryKeys{}
+			writeRawInventory(t, name, inventory)
+		}
+		selection, err := selectFromInventories(t, "first.json", "second.json")
+		require.NoError(t, err)
+		require.Equal(t, "run", selection.Commands[0].Decision)
+		require.Equal(t, "run", selection.Commands[1].Decision)
+	})
 
 	t.Run("unknown top-level field", func(t *testing.T) {
 		raw := rawInventory(t, base)
@@ -512,6 +554,28 @@ func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
 	})
 }
 
+func TestReadChangedFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	changed, err := readChangedFiles("")
+	require.NoError(t, err)
+	require.Nil(t, changed, "no list means the changes are unknown")
+	planTestFile(t, "lines.txt", "src/a.py\r\n\"tests/test_\\303\\251.py\"\n./tests/conftest.py\n\n")
+	changed, err = readChangedFiles("lines.txt")
+	require.NoError(t, err)
+	require.Equal(t, []string{"src/a.py", "tests/test_é.py", "tests/conftest.py"}, changed, "git's quoted paths are decoded")
+	planTestFile(t, "nul.txt", "src/a b.py\x00tests/test_new.py\x00")
+	changed, err = readChangedFiles("nul.txt")
+	require.NoError(t, err)
+	require.Equal(t, []string{"src/a b.py", "tests/test_new.py"}, changed)
+	planTestFile(t, "empty.txt", "")
+	changed, err = readChangedFiles("empty.txt")
+	require.NoError(t, err)
+	require.Equal(t, []string{}, changed, "an empty list means nothing changed")
+	planTestFile(t, "broken.txt", "\"unterminated\n")
+	_, err = readChangedFiles("broken.txt")
+	require.Error(t, err)
+}
+
 func TestRequestGitDescribesTheSelectedCommit(t *testing.T) {
 	inventory := Inventory{Identity: InventoryIdentity{Commit: "aaa"}, Datadog: InventoryDatadog{Git: map[string]string{
 		constants.GitRepositoryURL: "https://example.com/org/repo.git", constants.GitCommitSHA: "aaa", constants.GitBranch: "main",
@@ -522,10 +586,12 @@ func TestRequestGitDescribesTheSelectedCommit(t *testing.T) {
 	require.Equal(t, map[string]string{constants.GitRepositoryURL: "https://example.com/org/repo.git", constants.GitCommitSHA: "bbb",
 		constants.GitBranch: "main", constants.GitTag: "", constants.GitCommitMessage: "", constants.GitHeadCommit: "", constants.GitHeadMessage: ""}, git)
 	require.Equal(t, "aaa", inventory.Datadog.Git[constants.GitCommitSHA], "the inventory is unchanged")
-	t.Setenv("DD_GIT_BRANCH", "feature")
+	t.Setenv("DD_GIT_BRANCH", "refs/heads/feature")
+	t.Setenv("DD_GIT_TAG", "refs/tags/v2")
 	t.Setenv("DD_GIT_COMMIT_MESSAGE", "selected")
 	git = requestGit([]Inventory{inventory}, "bbb")
-	require.Equal(t, "feature", git[constants.GitBranch])
+	require.Equal(t, "feature", git[constants.GitBranch], "the branch is normalized as live selection does")
+	require.Equal(t, "v2", git[constants.GitTag])
 	require.Equal(t, "selected", git[constants.GitCommitMessage])
 }
 
@@ -558,6 +624,9 @@ func TestSelectRejectsInconsistentInventories(t *testing.T) {
 		},
 		"git commit differs from the identity": func(t *testing.T) []string {
 			return []string{write(t, "inventory.json", func(i *Inventory) { i.Datadog.Git[constants.GitCommitSHA] = strings.Repeat("2", 40) })}
+		},
+		"git repository differs from the identity": func(t *testing.T) []string {
+			return []string{write(t, "inventory.json", func(i *Inventory) { i.Datadog.Git[constants.GitRepositoryURL] = "https://example.com/org/other.git" })}
 		},
 		"another repository": func(t *testing.T) []string {
 			t.Setenv("DD_GIT_REPOSITORY_URL", "https://example.com/org/other.git")

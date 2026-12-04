@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/DataDog/ddtest/internal/framework"
@@ -138,8 +139,9 @@ func SelectInventories(ctx context.Context, options InventoryOptions, out io.Wri
 	return write(out, options.Output, selection)
 }
 
-// readChangedFiles reads the changed paths listed in file, one per line. It returns nil without a file, when the
-// changes are unknown.
+// readChangedFiles reads the changed paths listed in file, one per line or separated by NUL bytes, as git diff
+// --name-only writes them with or without -z. Git quotes a path with unusual characters, so a quoted line is
+// decoded. It returns nil without a file, when the changes are unknown.
 func readChangedFiles(file string) ([]string, error) {
 	if file == "" {
 		return nil, nil
@@ -149,8 +151,16 @@ func readChangedFiles(file string) ([]string, error) {
 		return nil, fmt.Errorf("read changed files: %w", err)
 	}
 	changed := []string{}
-	for _, line := range strings.Split(string(data), "\n") {
-		if path := utils.NormalizePath(strings.TrimSpace(line)); path != "" {
+	for _, line := range strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' || r == 0 }) {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.HasPrefix(line, `"`) {
+			unquoted, err := strconv.Unquote(line)
+			if err != nil {
+				return nil, fmt.Errorf("read changed files: decode %s: %w", line, err)
+			}
+			line = unquoted
+		}
+		if path := utils.NormalizePath(line); path != "" {
 			changed = append(changed, path)
 		}
 	}

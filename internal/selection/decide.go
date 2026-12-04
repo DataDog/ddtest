@@ -116,8 +116,9 @@ func requestGit(inventories []Inventory, commit string) map[string]string {
 		constants.GitHeadCommit: "DD_GIT_COMMIT_HEAD_SHA", constants.GitHeadMessage: "DD_GIT_COMMIT_HEAD_MESSAGE"} {
 		git[key] = os.Getenv(variable)
 	}
+	git[constants.GitTag] = environment.NormalizeRef(git[constants.GitTag])
 	if branch := os.Getenv("DD_GIT_BRANCH"); branch != "" {
-		git[constants.GitBranch] = branch
+		git[constants.GitBranch] = environment.NormalizeRef(branch)
 	}
 	return git
 }
@@ -135,13 +136,14 @@ func collectionChange(inventory Inventory, changed []string) string {
 	return ""
 }
 
-// commandID names an inventory's command in the selection: its job, and the start of its exact key when the job
-// has more than one command.
+// commandID names an inventory's command in the selection: its job, and the start of the exact key of its contents
+// when the job has more than one command.
 func commandID(inventory Inventory, commandsInJob int) string {
-	if commandsInJob == 1 {
+	keys, err := inventory.computeKeys()
+	if commandsInJob == 1 || err != nil {
 		return inventory.Identity.Job
 	}
-	return inventory.Identity.Job + ":" + inventory.Keys.Exact[:min(12, len(inventory.Keys.Exact))]
+	return inventory.Identity.Job + ":" + keys.Exact[:12]
 }
 
 // collectedCommand is an inventory's command as select decides it.

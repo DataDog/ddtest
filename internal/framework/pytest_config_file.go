@@ -25,25 +25,28 @@ func (p *PyTest) CommandPluginGroup() string {
 }
 
 // CommandConfigFile returns the configuration file pytest reads when it runs with args, the arguments after
-// pytest itself, as a slash-separated path relative to the working directory, or "" when there is none. An
-// explicit -c or --config-file wins. Otherwise pytest checks the common directory of the path arguments, then each
-// parent; the search stops at the working directory, the repository root.
+// pytest itself preceded by PYTEST_ADDOPTS as pytest reads them, as a slash-separated path relative to the working
+// directory, or "" when there is none. An explicit -c or --config-file wins, the last one when there are several,
+// so the command line overrides PYTEST_ADDOPTS. Otherwise pytest checks the common directory of the path
+// arguments, then each parent; the search stops at the working directory, the repository root.
 func (p *PyTest) CommandConfigFile(args []string) string {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return ""
 	}
-	paths := []string{}
+	paths, explicit := []string{}, ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if value, ok := strings.CutPrefix(arg, "--config-file="); ok {
-			return relativeConfigPath(cwd, value)
+			explicit = value
+			continue
 		}
 		if arg == "-c" || arg == "--config-file" {
 			if i+1 < len(args) {
-				return relativeConfigPath(cwd, args[i+1])
+				explicit = args[i+1]
 			}
-			return ""
+			i++
+			continue
 		}
 		if slices.Contains(pytestValueOptions, arg) {
 			i++
@@ -63,6 +66,9 @@ func (p *PyTest) CommandConfigFile(args []string) string {
 			}
 			paths = append(paths, absolute)
 		}
+	}
+	if explicit != "" {
+		return relativeConfigPath(cwd, explicit)
 	}
 	for directory := commonDirectory(cwd, paths); ; directory = filepath.Dir(directory) {
 		for _, name := range pytestConfigFileNames {
@@ -85,7 +91,11 @@ func commonDirectory(root string, paths []string) string {
 	common := paths[0]
 	for _, path := range paths[1:] {
 		for !isWithin(path, common) {
-			common = filepath.Dir(common)
+			parent := filepath.Dir(common)
+			if parent == common {
+				return root
+			}
+			common = parent
 		}
 	}
 	if !isWithin(common, root) {

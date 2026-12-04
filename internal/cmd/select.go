@@ -21,7 +21,7 @@ var collectionRootFlags = []string{"platform", "framework", "command", "test-ski
 func addSelectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write CI command decisions as JSON")
 	cmd.Flags().StringArray("inventory", nil, "Decide from an inventory that ddtest collect wrote, instead of collecting (repeat for inventories collected in different places)")
-	cmd.Flags().String("changed-files", "", "With --inventory: a file listing the paths changed between the inventories' commits and the selected commit, one per line, such as git diff --name-only writes; a change that can affect collection keeps an earlier commit's inventory from skipping")
+	cmd.Flags().String("changed-files", "", "With --inventory: a file listing the paths changed between the inventories' commits and the selected commit, one per line, such as git diff --name-only --no-renames writes (-z output works too); a change that can affect collection keeps an earlier commit's inventory from skipping")
 	showOnlyCollectionRootFlags(cmd)
 }
 

@@ -47,14 +47,14 @@ func TestSecretVariables(t *testing.T) {
 
 func TestEnvironmentInputs(t *testing.T) {
 	env, excluded, setByProducer := environmentInputs(
-		[]string{"CI=true", "GITHUB_RUN_ID=123", "_DD_ROOT_GO_SESSION_ID=abc", "DD_API_KEY=secret", "PYTEST_ADDOPTS=-q", "EMPTY=", "MALFORMED", "=value"},
+		[]string{"CI=true", "GITHUB_RUN_ID=123", "_DD_ROOT_GO_SESSION_ID=abc", "GITHUB_SHA=abc", "GITHUB_ENV=/runner/set_env_1", "DD_API_KEY=secret", "PYTEST_ADDOPTS=-q", "EMPTY=", "MALFORMED", "=value"},
 		[]string{"PYTEST_ADDOPTS", "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED"})
 	require.Equal(t, map[string]string{
 		"CI":             "sha256:" + sha256Hex([]byte("true")),
 		"PYTEST_ADDOPTS": "sha256:" + sha256Hex([]byte("-q")),
 		"EMPTY":          "sha256:" + sha256Hex(nil),
 	}, env, "a producer-set variable the environment also sets keeps its hashed value")
-	require.Equal(t, []string{"GITHUB_RUN_ID", "_DD_ROOT_GO_SESSION_ID"}, excluded)
+	require.Equal(t, []string{"GITHUB_ENV", "GITHUB_RUN_ID", "GITHUB_SHA", "_DD_ROOT_GO_SESSION_ID"}, excluded, "per-run and per-commit variables are left out")
 	require.Equal(t, []string{"DD_API_KEY", "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED", "PYTEST_ADDOPTS"}, setByProducer)
 }
 
