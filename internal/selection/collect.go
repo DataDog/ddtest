@@ -143,7 +143,7 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 		if inventory.Identity.Cwd != "." {
 			inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
 		} else {
-			inventory.Errors = append(inventory.Errors, s.collectInRunner(ctx, &inventory, commandPlatform, collector, *command.Runner, mode)...)
+			inventory.Errors = append(inventory.Errors, s.collectInRunner(ctx, &inventory, commandPlatform, collector, *command.Runner, mode, checkout.RepositoryURL)...)
 		}
 		if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
 			return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
@@ -198,7 +198,7 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 // the environment and runs ddtest's worker there, which reports what the command runs with: its interpreter's
 // runtime and packages, and the identity and skipping controls its environment sets, which the inventory records
 // instead of ddtest's own. It returns the collection's errors.
-func (s *Selector) collectInRunner(ctx context.Context, inventory *Inventory, commandPlatform CommandPlatform, collector CommandFramework, reference RunnerReference, mode settings.TestSkippingLevel) []string {
+func (s *Selector) collectInRunner(ctx context.Context, inventory *Inventory, commandPlatform CommandPlatform, collector CommandFramework, reference RunnerReference, mode settings.TestSkippingLevel, repositoryURL string) []string {
 	runner, err := s.runner()
 	if err != nil {
 		return []string{err.Error()}
@@ -227,6 +227,7 @@ func (s *Selector) collectInRunner(ctx context.Context, inventory *Inventory, co
 	withExactEnvironment(variables, collection.Variables, func() {
 		identity := collectionIdentity()
 		inventory.Datadog.Variables = identity
+		inventory.Datadog.Service = runmetadata.ResolveServiceName(repositoryURL)
 		inventory.Datadog.Env = commandPlatform.CommandEnvironmentName()
 		inventory.Datadog.TestLevel = commandPlatform.CommandTestSkippingLevel(mode).String()
 		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))

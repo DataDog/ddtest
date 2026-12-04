@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kballard/go-shellquote"
+
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
@@ -68,17 +70,43 @@ func runnerVersionMatches(measured, declared string) bool {
 	return measured != "" && (measured == declared || strings.HasPrefix(measured, declared+"."))
 }
 
-// shellSyntax are the characters that make a runner's command line more than one command, or let the shell change
-// the words it runs.
-const shellSyntax = ";&|<>`$(){}*?[]~!#\n"
+// shellSyntax are the characters that, unquoted, make a runner's command line more than one command, or let the shell
+// change the words it runs. Inside double quotes, the shell still expands $ and `.
+const (
+	shellSyntax       = ";&|<>`$(){}*?[]~!#\n"
+	doubleQuoteSyntax = "$`"
+)
 
 // commandWords splits a runner's command line into the words of the one command it runs. ok is false when the line
-// is a shell program instead, which collection can't take as one command.
-func commandWords(command string, split func(string) ([]string, error)) ([]string, bool) {
-	if strings.ContainsAny(command, shellSyntax) {
-		return nil, false
+// is a shell program instead, which collection can't take as one command. Quoted characters are literal.
+func commandWords(command string) ([]string, bool) {
+	var quote rune
+	escaped := false
+	for _, c := range command {
+		switch {
+		case escaped:
+			escaped = false
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case quote == '"':
+			if c == '"' {
+				quote = 0
+			} else if c == '\\' {
+				escaped = true
+			} else if strings.ContainsRune(doubleQuoteSyntax, c) {
+				return nil, false
+			}
+		case c == '\\':
+			escaped = true
+		case c == '\'' || c == '"':
+			quote = c
+		case strings.ContainsRune(shellSyntax, c):
+			return nil, false
+		}
 	}
-	words, err := split(command)
+	words, err := shellquote.Split(command)
 	if err != nil || len(words) == 0 {
 		return nil, false
 	}

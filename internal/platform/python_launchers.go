@@ -172,13 +172,15 @@ func PythonProbeCommand(command string, args []string) (string, []string, error)
 }
 
 // PythonEnvironmentProbeCommand is PythonProbeCommand for a command that runs inside an environment ddtest doesn't
-// activate itself, such as the one a repository runner prepares: there, a pytest found on PATH is the environment's
-// own, and runs the environment's python, as inside `uv run`.
-func PythonEnvironmentProbeCommand(command string, args []string) (string, []string, error) {
-	if !strings.ContainsAny(command, `/\`) && strings.TrimSuffix(command, ".exe") == "pytest" {
-		return "python" + filepath.Ext(command), nil, nil
+// prepare itself, such as a repository runner's. A pytest entry point there may not exist before the environment is
+// prepared, and runs the interpreter its own script names, so entryPoint returns it for the environment to resolve
+// instead of an interpreter.
+func PythonEnvironmentProbeCommand(command string, args []string) (interpreter string, prefix []string, entryPoint string, err error) {
+	if strings.TrimSuffix(filepath.Base(command), ".exe") == "pytest" {
+		return "", nil, command, nil
 	}
-	return PythonProbeCommand(command, args)
+	interpreter, prefix, err = PythonProbeCommand(command, args)
+	return interpreter, prefix, "", err
 }
 
 // pytestEntryPointPython returns the Python a pytest entry point runs. On Windows the launcher is an executable next

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/kballard/go-shellquote"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -57,6 +56,10 @@ class TestRunner:
         print("loading the test runner")
         with open("listings.txt", "a") as stream:
             stream.write("listed\n")
+        with open("api-keys.txt", "a") as stream:
+            stream.write(os.environ.get("DD_API_KEY", "unset") + "\n")
+        if "DD_APP_KEY" in os.environ:
+            raise SystemExit("the runner got DD_APP_KEY")
         python = os.environ["FAKE_RUNNER_PYTHON"]
         run_env = (
             ("PYTEST_ADDOPTS", "-p no:cacheprovider"),
@@ -71,6 +74,8 @@ class TestRunner:
             "shell": [TestEnvironment("shell", python, (TestRun("pytest tests/a && pytest tests/b"),))],
             "script": [TestEnvironment("script", python, (TestRun("python tests/smoke.py"),))],
             "old": [TestEnvironment("old", "2.7", (TestRun("pytest tests/test_actual.py"),))],
+            "service": [TestEnvironment("service", python, (
+                TestRun("pytest tests/test_actual.py", (("DD_SERVICE", "runner-service"),)),))],
         }
 
     def run_tests(self, environments, test_args=None):
@@ -84,15 +89,28 @@ class TestRunner:
         return True
 `
 
-// fakeEnvironmentPython is the environment's python: the host's, recording each call.
+// fakeEnvironmentPython is the environment's python on PATH: the host's, recording each call.
 const fakeEnvironmentPython = "#!/bin/sh\nprintf '%s\\n' \"$1\" >> python-calls.txt\nexec python3 \"$@\"\n"
 
-// fakeEnvironmentPytest is the environment's pytest: it records what it collects with and reports one test.
+// fakeEntryPointPython is the interpreter the environment's pytest names, which isn't the python on PATH.
+const fakeEntryPointPython = "#!/bin/sh\nprintf '%s\\n' \"$1\" >> entry-point-calls.txt\nexec python3 \"$@\"\n"
+
+// fakeEnvironmentPytest is the environment's pytest entry point, in the form uv writes for a relocatable
+// environment. It records what it collects with and reports one test.
 const fakeEnvironmentPytest = `#!/bin/sh
-printf '%s\n' "$PYTEST_ADDOPTS" > addopts.txt
-printf '%s\n' "${COMMAND_FLAG-unset}" > command-flag.txt
-printf '%s\n' "$@" > arguments.txt
-cat identities.json > "$DD_TEST_OPTIMIZATION_DISCOVERY_FILE"
+'''exec' "$(dirname -- "$(realpath -- "$0")")"/'python-entry' "$0" "$@"
+' '''
+import os
+import sys
+
+with open("addopts.txt", "w") as stream:
+    stream.write(os.environ.get("PYTEST_ADDOPTS", "") + "\n")
+with open("command-flag.txt", "w") as stream:
+    stream.write(os.environ.get("COMMAND_FLAG", "unset") + "\n")
+with open("arguments.txt", "w") as stream:
+    stream.write("\n".join(sys.argv[1:]) + "\n")
+with open("identities.json") as source, open(os.environ["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"], "w") as report:
+    report.write(source.read())
 `
 
 // hostPythonVersion is the major and minor version of the python3 the fake runner's environment runs.
@@ -122,7 +140,8 @@ func installFakePythonRunner(t *testing.T) string {
 	planTestFile(t, "scripts/uv-run-script", "#!/bin/sh\nexec python3 \"$@\"\n")
 	planTestFile(t, "env/bin/python", fakeEnvironmentPython)
 	planTestFile(t, "env/bin/pytest", fakeEnvironmentPytest)
-	for _, file := range []string{"scripts/run-tests", "scripts/uv-run-script", "env/bin/python", "env/bin/pytest"} {
+	planTestFile(t, "env/bin/python-entry", fakeEntryPointPython)
+	for _, file := range []string{"scripts/run-tests", "scripts/uv-run-script", "env/bin/python", "env/bin/pytest", "env/bin/python-entry"} {
 		require.NoError(t, os.Chmod(file, 0755))
 	}
 	t.Setenv("FAKE_RUNNER_PYTHON", version)
@@ -141,6 +160,7 @@ func TestCollectCommandsInARunnerEnvironment(t *testing.T) {
 	planTestSettings(t)
 	version := installFakePythonRunner(t)
 	t.Setenv("DD_API_KEY", "real-key")
+	t.Setenv("DD_APP_KEY", "real-app-key")
 	command := runnerCommand("unit", "unit (env-unit)", "unit")
 	command.Env = map[string]string{"COMMAND_FLAG": "set-by-job"}
 	command.Runner.Args = []string{"-k", "actual test"}
@@ -161,8 +181,10 @@ func TestCollectCommandsInARunnerEnvironment(t *testing.T) {
 		inventory.Datadog.Variables, "the identity is the one the runner gives the command")
 	require.NotEmpty(t, inventory.Inputs.VenvSHA256)
 
-	calls := readLines(t, "python-calls.txt")
-	require.Contains(t, calls, "-c", "the environment's python is probed")
+	require.Contains(t, readLines(t, "entry-point-calls.txt"), "-c", "the interpreter the entry point names is probed")
+	_, err := os.Stat("python-calls.txt")
+	require.True(t, os.IsNotExist(err), "the python on PATH is not the one pytest runs")
+	require.Equal(t, []string{"dummy_key"}, readLines(t, "api-keys.txt")[:1], "the runner never gets the Datadog key")
 	addopts := readLines(t, "addopts.txt")[0]
 	for _, option := range []string{"-p no:cacheprovider", "--ddtrace", "--collect-only"} {
 		require.Contains(t, addopts, option, "the worker adds the discovery options to the runner's PYTEST_ADDOPTS")
@@ -313,11 +335,18 @@ func TestInlineScriptMetadata(t *testing.T) {
 }
 
 func TestCommandWords(t *testing.T) {
-	words, ok := commandWords("pytest -v --ignore-glob='civisibility' tests/integration/", shellquote.Split)
-	require.True(t, ok)
-	require.Equal(t, []string{"pytest", "-v", "--ignore-glob=civisibility", "tests/integration/"}, words)
-	for _, command := range []string{"pytest a && pytest b", "pytest a; pytest b", "pytest $TESTS", "pytest tests/*.py", "pytest > out", "", "pytest 'unterminated"} {
-		_, ok := commandWords(command, shellquote.Split)
+	for command, want := range map[string][]string{
+		"pytest -v --ignore-glob='*civisibility*' tests/integration/": {"pytest", "-v", "--ignore-glob=*civisibility*", "tests/integration/"},
+		"pytest -m 'not (slow or integration)' tests":                 {"pytest", "-m", "not (slow or integration)", "tests"},
+		`pytest -k "a and not b" tests\ dir`:                          {"pytest", "-k", "a and not b", "tests dir"},
+	} {
+		words, ok := commandWords(command)
+		require.True(t, ok, command)
+		require.Equal(t, want, words)
+	}
+	for _, command := range []string{"pytest a && pytest b", "pytest a; pytest b", "pytest $TESTS", `pytest "$TESTS"`, "pytest tests/*.py",
+		"pytest > out", "pytest `ls`", "", "pytest 'unterminated"} {
+		_, ok := commandWords(command)
 		require.False(t, ok, command)
 	}
 }
@@ -350,4 +379,38 @@ func readLines(t *testing.T, path string) []string {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+}
+
+func TestRunnerCommandsUseTheServiceTheRunnerSets(t *testing.T) {
+	newSkippableBackend(t)
+	clearIdentityVariables(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installFakePythonRunner(t)
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).SelectCommands(t.Context(), Options{Output: "selection.json"}, []CallerCommand{runnerCommand("service", "service", "service")}, &output))
+	var selection catalogSelection
+	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
+	require.Equal(t, "runner-service", selection.Commands[0].Service)
+	require.Equal(t, "skip", selection.Jobs[0].Decision, selection.Commands[0].Reason)
+}
+
+func TestRunnerInventoriesDecideOnlyForTheirCommit(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installFakePythonRunner(t)
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, []CallerCommand{runnerCommand("unit", "unit", "unit")}, "inventories", &output))
+	path, err := filepath.Abs(filepath.Join("inventories", "unit.json.gz"))
+	require.NoError(t, err)
+	earlier := readFixtureInventory(t, path).Identity.Commit
+	leaveCheckout(t)
+
+	t.Setenv("DD_GIT_COMMIT_SHA", earlier)
+	require.Equal(t, "skip", selectWithChangedFiles(t, nil, path).Jobs[0].Decision, "the inventory decides for its own commit")
+	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+	selection := selectWithChangedFiles(t, []string{}, path)
+	require.Equal(t, "run", selection.Jobs[0].Decision, "even with no changes listed")
+	require.Contains(t, selection.Commands[0].Reason, "a repository runner's definitions can change what its command collects")
 }

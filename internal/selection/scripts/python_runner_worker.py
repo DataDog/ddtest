@@ -6,13 +6,46 @@ the command would see, and runs the command for collection only.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
 with open(sys.argv[1]) as stream:
     selection = json.load(stream)
 
-probe = selection["probe"]
+# The second line of the /bin/sh wrapper that uv writes for a relocatable environment's entry point.
+RELOCATABLE = "'''exec' \"$(dirname -- \"$(realpath -- \"$0\")\")\"/"
+# The second line of the /bin/sh wrapper that pip writes when the interpreter's path doesn't fit on the #! line.
+WRAPPED = "'''exec' \""
+
+
+def entry_point_interpreter(entry_point):
+    """The Python a pytest entry point runs, as the interpreter line of its script names it."""
+    path = shutil.which(entry_point)
+    if path is None:
+        sys.exit("cannot find the pytest entry point %s in the runner's environment" % entry_point)
+    target = os.path.realpath(path)
+    with open(target, "rb") as stream:
+        lines = stream.read(4096).decode("utf-8", "replace").split("\n", 3)
+    fields = lines[0].strip()[2:].split() if lines[0].startswith("#!") else []
+    interpreter = None
+    if fields and os.path.basename(fields[0]) == "env":
+        interpreter = next((field for field in fields[1:] if not field.startswith("-")), None)
+    elif fields and os.path.basename(fields[0]) == "sh" and len(lines) > 1:
+        wrapper = lines[1].strip()
+        if wrapper.startswith(RELOCATABLE):
+            name = wrapper[len(RELOCATABLE):].split(" ", 1)[0].strip("'\"")
+            interpreter = os.path.join(os.path.dirname(target), name)
+        elif wrapper.startswith(WRAPPED):
+            interpreter = wrapper[len(WRAPPED):].split('"', 1)[0]
+    elif fields:
+        interpreter = fields[0]
+    if not interpreter or not os.path.basename(interpreter).startswith("python"):
+        sys.exit("cannot identify the Python that the pytest entry point %s runs" % entry_point)
+    return interpreter
+
+
+probe = selection["probe"] or [entry_point_interpreter(selection["entry_point"])]
 subprocess.check_call(probe + ["-c", selection["runtime_script"], selection["runtime_file"]])
 subprocess.check_call(
     probe + ["-c", selection["packages_script"], selection["packages_file"], selection["plugin_group"], selection["framework"]]

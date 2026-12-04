@@ -283,19 +283,25 @@ func TestPythonPackagesScriptListsDistributionsAndPlugins(t *testing.T) {
 
 func TestPythonEnvironmentProbeCommand(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	for _, entryPoint := range []string{"pytest", ".venv/bin/pytest"} {
+		interpreter, _, resolveInside, err := PythonEnvironmentProbeCommand(entryPoint, []string{"tests"})
+		require.NoError(t, err, "an entry point that doesn't exist yet is resolved inside the environment")
+		require.Empty(t, interpreter)
+		require.Equal(t, entryPoint, resolveInside)
+	}
 	for _, tc := range []struct {
 		argv []string
 		want []string
 	}{
-		{[]string{"pytest", "tests"}, []string{"python"}},
 		{[]string{"python3.12", "-X", "dev", "-m", "pytest"}, []string{"python3.12", "-X", "dev"}},
 		{[]string{"uv", "run", "pytest"}, []string{"uv", "run", "--no-sync", "python"}},
 	} {
-		interpreter, prefix, err := PythonEnvironmentProbeCommand(tc.argv[0], tc.argv[1:])
+		interpreter, prefix, entryPoint, err := PythonEnvironmentProbeCommand(tc.argv[0], tc.argv[1:])
 		require.NoError(t, err, tc.argv)
-		require.Equal(t, tc.want, append([]string{interpreter}, prefix...), "the environment's pytest runs the environment's python, without one on ddtest's PATH")
+		require.Empty(t, entryPoint)
+		require.Equal(t, tc.want, append([]string{interpreter}, prefix...))
 	}
-	_, _, err := PythonEnvironmentProbeCommand("tox", []string{"-e", "py312"})
+	_, _, _, err := PythonEnvironmentProbeCommand("tox", []string{"-e", "py312"})
 	require.Error(t, err)
 }
 

@@ -111,7 +111,7 @@ func (r *pythonRunner) resolve(ctx context.Context, reference RunnerReference) (
 			}
 			// The runner puts the arguments the job passes through it in place of {cmdargs}.
 			command := strings.ReplaceAll(environment.Invocations[index].Command, "{cmdargs}", shellquote.Join(reference.Args...))
-			argv, ok := commandWords(command, shellquote.Split)
+			argv, ok := commandWords(command)
 			if !ok {
 				return runnerInvocation{}, fmt.Errorf("runner command %q is a shell program; collection supports one framework command", command)
 			}
@@ -141,6 +141,9 @@ func (r *pythonRunner) listing(ctx context.Context) (pythonRunnerListing, error)
 	cmd := exec.CommandContext(bounded, launcher, filepath.Join(directory, "catalog.py"))
 	output, diagnostic := &cappedOutput{limit: pythonRunnerListingLimit}, &cappedOutput{limit: pythonRunnerDiagnosticLimit}
 	cmd.Stdout, cmd.Stderr = output, diagnostic
+	// The runner is repository code, which never gets Datadog keys; listing needs none.
+	cmd.Env = overlayEnviron(slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "DD_APP_KEY=") }),
+		map[string]string{"DD_API_KEY": discovery.BaseEnv()["DD_API_KEY"]})
 	// A descendant that keeps the output pipes open must not hold the listing past its exit or its timeout.
 	cmd.WaitDelay = pythonRunnerListingWaitDelay
 	if err := cmd.Run(); err != nil {
@@ -170,6 +173,7 @@ type pythonRunnerSelection struct {
 	DiscoveryVariables []string `json:"discovery_variables"`
 	Command            string   `json:"command"`
 	Probe              []string `json:"probe"`
+	EntryPoint         string   `json:"entry_point"`
 	RuntimeScript      string   `json:"runtime_script"`
 	RuntimeFile        string   `json:"runtime_file"`
 	PackagesScript     string   `json:"packages_script"`
@@ -182,12 +186,18 @@ type pythonRunnerSelection struct {
 }
 
 func (r *pythonRunner) collect(ctx context.Context, invocation runnerInvocation, framework, pluginGroup string, variables []string) (runnerCollection, error) {
-	// The worker probes the Python that runs the command, inside the runner's environment.
-	interpreter, prefix, err := platform.PythonEnvironmentProbeCommand(invocation.Argv[0], invocation.Argv[1:])
+	// The worker probes the Python that runs the command, inside the runner's environment, where it also finds the
+	// interpreter a pytest entry point runs.
+	interpreter, prefix, entryPoint, err := platform.PythonEnvironmentProbeCommand(invocation.Argv[0], invocation.Argv[1:])
 	if err != nil {
 		return runnerCollection{}, err
 	}
-	probe := append([]string{interpreter}, prefix...)
+	var probe []string
+	launch := []string{"python3"}
+	if entryPoint == "" {
+		probe = append([]string{interpreter}, prefix...)
+		launch = probe
+	}
 	directory, launcher, err := pythonRunnerDirectory(map[string]string{"collect.py": pythonRunnerCollection, "worker.py": pythonRunnerWorker})
 	if err != nil {
 		return runnerCollection{}, err
@@ -199,9 +209,9 @@ func (r *pythonRunner) collect(ctx context.Context, invocation runnerInvocation,
 	runtimeScript, packagesScript := platform.PythonProbeScripts()
 	selection := pythonRunnerSelection{
 		Suite: invocation.Reference.Suite, Environment: invocation.Reference.Environment,
-		WorkerCommand:      shellquote.Join(append(slices.Clone(probe), file("worker.py"), file("selection.json"))...),
+		WorkerCommand:      shellquote.Join(append(slices.Clone(launch), file("worker.py"), file("selection.json"))...),
 		DiscoveryVariables: slices.Sorted(maps.Keys(discovery.BaseEnv())),
-		Command:            invocation.Command, Probe: probe,
+		Command:            invocation.Command, Probe: probe, EntryPoint: entryPoint,
 		RuntimeScript: runtimeScript, RuntimeFile: file("runtime.json"),
 		PackagesScript: packagesScript, PackagesFile: file("packages.json"), PluginGroup: pluginGroup, Framework: framework,
 		Variables: variables, VariablesFile: file("variables.json"), AddOpts: platform.PythonDiscoveryAddOpts(),
@@ -216,9 +226,10 @@ func (r *pythonRunner) collect(ctx context.Context, invocation runnerInvocation,
 	if err := os.WriteFile(file("selection.json"), data, 0600); err != nil {
 		return runnerCollection{}, err
 	}
-	// The runner runs with the command's whole environment; discovery adds only its own variables, which the
-	// collection script passes on to the worker.
-	tests, err := discovery.DiscoverCommand(ctx, r.executor, launcher, []string{file("collect.py"), file("selection.json")}, nil)
+	// The runner runs with the command's whole environment, but no Datadog keys; discovery adds only its own
+	// variables, with a placeholder key, which the collection script passes on to the worker.
+	tests, err := discovery.DiscoverCommand(ctx, r.executor, launcher, []string{file("collect.py"), file("selection.json")},
+		map[string]string{"DD_APP_KEY": ext.UnsetEnvironment})
 	if err != nil {
 		return runnerCollection{}, err
 	}

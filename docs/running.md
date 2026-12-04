@@ -1052,7 +1052,13 @@ skipping controls that the runner sets for the command, in place of ddtest's own
 - the runtime that the worker measures is not the version that the runner declares for the environment, whatever
   `--runtime-tags` declare;
 - the runner's command is a shell program, such as `pytest a && pytest b`, or doesn't run the framework;
-- the runner sets a skipping control that turns skipping off, such as `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=1`.
+- the runner sets a skipping control that turns skipping off, such as `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=1`;
+- `select --inventory` decides for another commit than the inventory's: the runner's own definitions, wherever the
+  repository keeps them, can change what the command collects, so a runner inventory decides only for its commit.
+
+The worker finds the interpreter a `pytest` entry point runs inside the prepared environment, from the entry point's
+own script, so the environment may not exist before collection. The runner gets no Datadog keys: the listing and
+collection see a placeholder `DD_API_KEY` and no `DD_APP_KEY`.
 
 Python repositories are supported whose `scripts/run-tests` defines a `TestRunner` with `environments` by suite,
 each a dataclass with a `hash`, its `python` and its `runs`, and with `run_tests`, and that run it through
