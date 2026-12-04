@@ -220,6 +220,7 @@ run:
 | `DD_CIVISIBILITY_IMPACTED_TESTS_DETECTION_ENABLED` | Impacted-test detection. |
 | `DD_CIVISIBILITY_SUBTEST_FEATURES_ENABLED` | Management and retry policies for individual subtests. |
 | `DD_CIVISIBILITY_CODE_COVERAGE_REPORT_UPLOAD_ENABLED` | Aggregate coverage report uploads. |
+| `DD_CIVISIBILITY_CODE_COVERAGE_ENABLED` | Per-test coverage for Test Impact Analysis; skipping keeps working. |
 | `DD_CIVISIBILITY_GIT_UPLOAD_ENABLED` | Repository metadata uploads; Git tags stay. |
 
 `DD_CIVISIBILITY_ENABLED=false` switches off all reporting: the build is still

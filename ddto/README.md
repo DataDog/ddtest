@@ -352,6 +352,7 @@ Coverage still requires Go coverage flags.
 | `DD_CIVISIBILITY_SUBTEST_FEATURES_ENABLED` | `true` | Allow subtest-specific management and retry policies. |
 | `DD_CIVISIBILITY_IMPACTED_TESTS_DETECTION_ENABLED` | `true` | Allow backend-enabled impacted-test detection. |
 | `DD_CIVISIBILITY_CODE_COVERAGE_REPORT_UPLOAD_ENABLED` | `true` | Allow backend-enabled aggregate coverage-report uploads. |
+| `DD_CIVISIBILITY_CODE_COVERAGE_ENABLED` | `true` | Allow backend-enabled per-test coverage for Test Impact Analysis; `false` stops collecting and uploading it while test skipping keeps working. |
 | `DD_CODE_COVERAGE_FLAGS` | Unset | Comma-separated report labels, up to 32. |
 
 See the [feature matrix](docs/ci-parity.md) for combinations and limitations.
