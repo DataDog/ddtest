@@ -1004,6 +1004,7 @@ It writes one inventory file: the checkout's git values, and for each job its co
 The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
 `collect` turns off the instrumentation telemetry of the command it collects.
 With `DD_API_KEY` set, `collect` uploads the checkout's git metadata to Datadog while it collects, as `plan` does; this is the only request it sends, and a failed upload is a warning.
+The upload reads the key before collection starts, and `collect` removes `DD_API_KEY` from the environment of every command it runs, so repository code never sees the key.
 Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metadata must then reach Datadog from the checkout in another way, for example `datadog-ci git-metadata upload`.
 Only the variables that change the decision are recorded: `DD_SERVICE`, `DD_ENV`, `_CI_DD_ENV`, `DD_TAGS`, `_CI_DD_TAGS`, `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, `DD_TEST_OPTIMIZATION_RUNTIME_TAGS`, `DD_CIVISIBILITY_ITR_ENABLED`, `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING`, `_DD_CIVISIBILITY_ITR_SUITE_MODE`, and `DD_TEST_MANAGEMENT_ENABLED`.
 No other variable, and no credential, reaches the file.

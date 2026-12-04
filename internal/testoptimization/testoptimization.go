@@ -92,10 +92,16 @@ func NewSuiteSelectionClient(tags map[string]string, checkout bool, telemetryCli
 	return client
 }
 
+// Connect resolves the Datadog connection from the environment and keeps it, so later requests no longer read
+// the environment's credentials. It reports whether a connection was resolved.
+func (c *TestOptimizationClient) Connect() bool {
+	return c.ensureAPITransport(autoDetectServiceName) != nil
+}
+
 // UploadRepositoryChanges uploads the git metadata of the checkout's selected commit that Datadog does not have yet,
 // so a process without the checkout can ask about the commit.
 func (c *TestOptimizationClient) UploadRepositoryChanges() (int64, error) {
-	if c.ensureAPITransport(autoDetectServiceName) == nil {
+	if !c.Connect() {
 		return 0, fmt.Errorf("testoptimization: no Datadog connection")
 	}
 	return c.uploadRepositoryChanges()

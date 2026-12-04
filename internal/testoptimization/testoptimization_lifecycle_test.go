@@ -775,6 +775,9 @@ func TestGetDisabledTestsFromNilTestManagementData(t *testing.T) {
 
 func TestUploadRepositoryChangesRequiresAConnection(t *testing.T) {
 	client := newTestOptimizationClient(nil, func(string, settings.TestSkippingLevel) api.Transport { return nil }, func() (int64, error) { return 7, nil })
+	if client.Connect() {
+		t.Fatal("Connect() without a connection reported one")
+	}
 	if _, err := client.UploadRepositoryChanges(); err == nil {
 		t.Fatal("UploadRepositoryChanges() without a connection returned no error")
 	}

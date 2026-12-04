@@ -210,6 +210,26 @@ func TestCollectUploadsGitMetadataWithAnAPIKey(t *testing.T) {
 	require.False(t, backend.requested("/api/v2/ci/tests/skippable"))
 }
 
+func TestCollectedCommandNeverSeesTheAPIKey(t *testing.T) {
+	backend := newSkippableBackend(t)
+	t.Setenv("DD_API_KEY", "secret-key")
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	// The collector records the key each process it runs sees: the runtime probe, then discovery.
+	collector, err := os.ReadFile("collector/python")
+	require.NoError(t, err)
+	recorded := strings.Replace(string(collector), "#!/bin/sh\n", "#!/bin/sh\nprintf '%s\\n' \"${DD_API_KEY-unset}\" >> keys.txt\n", 1)
+	require.NoError(t, os.WriteFile("collector/python", []byte(recorded), 0755))
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json"}))
+	keys, err := os.ReadFile("keys.txt")
+	require.NoError(t, err)
+	require.NotContains(t, string(keys), "secret-key")
+	require.Contains(t, string(keys), "unset")
+	require.True(t, backend.requested(constants.SearchCommitsURLPath))
+	require.Equal(t, "secret-key", os.Getenv("DD_API_KEY"))
+}
+
 func TestCollectWithoutAnAPIKeySendsNothing(t *testing.T) {
 	backend := newSkippableBackend(t)
 	t.Setenv("DD_API_KEY", "")

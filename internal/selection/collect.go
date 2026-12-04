@@ -188,25 +188,41 @@ func repositoryCheckout() (collectedCheckout, error) {
 // gitMetadataUploadTimeout bounds how long collection waits for the git metadata upload, as plan does.
 const gitMetadataUploadTimeout = time.Minute
 
-// uploadGitMetadata uploads the checkout's git metadata, while collection runs, when a Datadog API key is set.
-// The returned channel closes when the upload ends. A failed upload is a warning, as it is for plan.
-func uploadGitMetadata() <-chan struct{} {
-	done := make(chan struct{})
-	if os.Getenv(constants.APIKeyEnvironmentVariable) == "" {
+// startGitMetadataUpload uploads the checkout's git metadata, while collection runs, when a Datadog API key is set.
+// The upload takes its connection first; then DD_API_KEY leaves the process environment, so the commands
+// collection runs, which run repository code, never see the key. The returned channel closes when the upload ends,
+// and restore puts DD_API_KEY back. A failed upload is a warning, as it is for plan.
+func startGitMetadataUpload() (done <-chan struct{}, restore func()) {
+	finished := make(chan struct{})
+	apiKey, exists := os.LookupEnv(constants.APIKeyEnvironmentVariable)
+	if apiKey == "" {
 		slog.Debug("No Datadog API key; collect uploads no git metadata")
-		close(done)
-		return done
+		close(finished)
+		return finished, func() {}
+	}
+	client := testoptimization.NewTestOptimizationClient()
+	connected := client.Connect()
+	_ = os.Unsetenv(constants.APIKeyEnvironmentVariable)
+	restore = func() {
+		if exists {
+			_ = os.Setenv(constants.APIKeyEnvironmentVariable, apiKey)
+		}
+	}
+	if !connected {
+		slog.Warn("Failed to upload git metadata: no Datadog connection")
+		close(finished)
+		return finished, restore
 	}
 	go func() {
-		defer close(done)
-		bytes, err := testoptimization.NewTestOptimizationClient().UploadRepositoryChanges()
+		defer close(finished)
+		bytes, err := client.UploadRepositoryChanges()
 		if err != nil {
 			slog.Warn("Failed to upload git metadata", "error", err)
 			return
 		}
 		slog.Debug("Uploaded git metadata", "bytes", bytes)
 	}()
-	return done
+	return finished, restore
 }
 
 func waitGitMetadataUpload(done <-chan struct{}) {
