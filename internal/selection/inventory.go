@@ -61,6 +61,9 @@ type Inventory struct {
 	UnskippableFiles []string                `json:"unskippable_files"`
 	Counts           InventoryCounts         `json:"counts"`
 	CasesSHA256      string                  `json:"cases_sha256"`
+	// CommandID is the caller's name for the command, from a commands file. The keys don't cover it: two commands
+	// that differ only in their names are the same command.
+	CommandID string `json:"command_id,omitempty"`
 }
 
 // InventoryIdentity is the command as CI runs it: the repository, the commit, the CI job and its environment hash,

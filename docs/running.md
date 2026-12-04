@@ -977,6 +977,55 @@ The selected jobs can avoid test execution, but selection does not promise to av
 Existing saved worker plans and response caches remain unchanged.
 `ddtest plan` keeps its existing behavior.
 
+### Commands from the caller
+
+By default `select` and `collect` take one test command, from `--command` or the framework's default. A pipeline
+generator or an orchestrator already knows every CI job's commands and the environment each runs in. It can list
+them in a commands file instead:
+
+```json
+{
+  "schema_version": 1,
+  "commands": [
+    {"id": "unit-py312", "job": "test (ubuntu-latest, 3.12)", "env_hash": "py312",
+     "argv": [".venv/bin/python", "-m", "pytest", "tests/unit"], "cwd": ".",
+     "env": {"DD_ENV": "ci", "PYTHONHASHSEED": "0"}},
+    {"id": "integration-py312", "job": "integration (3.12)",
+     "argv": [".venv/bin/python", "-m", "pytest", "tests/integration"]}
+  ]
+}
+```
+
+```sh
+# collect and decide in one place
+ddtest select --commands commands.json --output selection.json
+
+# or collect each command into its own inventory, and decide elsewhere
+ddtest collect --commands commands.json --output-dir inventories
+ddtest select --inventory inventories/unit-py312.json.gz --inventory inventories/integration-py312.json.gz --output selection.json
+```
+
+A command uses the field names of an inventory's identity, so a commands file is the inventories before collection:
+
+- `id` names the command in the selection, and its inventory file, `<id>.json.gz`. It is letters, digits, `.`, `_`
+  and `-`, and is unique in the file.
+- `job` is the CI job the command belongs to. Commands with the same `job` are that job's commands, and the job
+  skips only when all of them can.
+- `env_hash` is the job's environment hash, as `collect --env-hash` takes it. Optional.
+- `argv` is the command, unchanged; `cwd` is where it runs, `.` by default. Collection supports commands that run at
+  the repository root; any other `cwd` keeps the command at `run`.
+- `env` holds the variables the job sets for the command, on top of ddtest's own environment. Collection, its
+  runtime and package probes, the identity Datadog is asked about and the inventory's environment hashes all see
+  them, as the job would run the command. Runtime tags a command's `env` declares, such as
+  `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, are checked against the interpreter that collects, as `--runtime-tags`
+  are; `--runtime-tags` wins over them. `env` may not set `DD_API_KEY`, `DD_APP_KEY` or `DD_GIT_*`: collection never
+  passes Datadog keys to repository code, and git values come from the checkout.
+
+With `--commands`, `select` and `collect` take no `--command` or test patterns, and `collect` takes `--output-dir`
+instead of `--output`, `--job` and `--env-hash`. `collect --commands` prints a JSON list of the inventories it wrote,
+with each command's `id`, `job`, `file` and `keys`; it writes none when a command fails with `--strict-discovery`.
+`--runtime-tags`, `--lock-file` and `--image` apply to every listed command.
+
 ### Collect in one place, select in another
 
 Collection needs the test environment; the decision needs Datadog credentials.

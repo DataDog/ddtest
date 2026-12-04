@@ -22,7 +22,7 @@ func selectTestCommand() *cobra.Command {
 }
 
 func TestSelectRejectsDescriptionInputs(t *testing.T) {
-	for _, args := range [][]string{{"--commands", "commands.json", "--output", "selection.json"}, {"--output", "selection.json", "tests"}} {
+	for _, args := range [][]string{{"--output", "selection.json", "tests"}} {
 		cmd := selectTestCommand()
 		cmd.SetArgs(args)
 		require.Error(t, cmd.Execute())
@@ -146,4 +146,39 @@ func TestCollectRequiresOutputAndRejectsNodeSplittingFlags(t *testing.T) {
 	require.Nil(t, selectCmd.Flags().Lookup("job"))
 	require.NotNil(t, collectCmd.Flags().Lookup("output"))
 	require.Nil(t, collectCmd.Flags().Lookup("inventory"))
+}
+
+func TestCommandsFileArguments(t *testing.T) {
+	newRoot := func(sub *cobra.Command) *cobra.Command {
+		root := &cobra.Command{Use: "ddtest"}
+		root.PersistentFlags().String("command", "", "")
+		root.PersistentFlags().String("runtime-tags", "", "")
+		root.AddCommand(sub)
+		return root
+	}
+	for _, tc := range []struct {
+		command func() *cobra.Command
+		args    []string
+		message string
+	}{
+		{selectTestCommand, []string{"select", "--commands", "c.json", "--inventory", "i.json", "--output", "s.json"}, "not both"},
+		{selectTestCommand, []string{"select", "--commands", "c.json", "--command", "pytest", "--output", "s.json"}, "drop --command"},
+		{selectTestCommand, []string{"select", "--commands", "c.json", "--output", "s.json", "tests"}, "test patterns"},
+		{selectTestCommand, []string{"select", "--commands", "c.json", "--changed-files", "x.txt", "--output", "s.json"}, "requires --inventory"},
+		{collectTestCommand, []string{"collect", "--commands", "c.json"}, "requires --output-dir"},
+		{collectTestCommand, []string{"collect", "--output-dir", "out"}, "requires --commands"},
+		{collectTestCommand, []string{"collect", "--commands", "c.json", "--output-dir", "out", "--job", "unit"}, "drop --job"},
+		{collectTestCommand, []string{"collect", "--commands", "c.json", "--output-dir", "out", "--output", "x.json.gz"}, "drop --output"},
+	} {
+		root := newRoot(tc.command())
+		root.SetArgs(tc.args)
+		root.SilenceUsage, root.SilenceErrors = true, true
+		require.ErrorContains(t, root.Execute(), tc.message, tc.args)
+	}
+	root := newRoot(selectTestCommand())
+	root.SetArgs([]string{"select", "--commands", "missing.json", "--runtime-tags", "{}", "--output", "s.json"})
+	root.SilenceUsage, root.SilenceErrors = true, true
+	err := root.Execute()
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "drop", "--runtime-tags still applies to every listed command")
 }

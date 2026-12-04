@@ -1,0 +1,210 @@
+package selection
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/DataDog/ddtest/internal/settings"
+	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+const fixtureArgv = "./collector/python -m pytest tests/test_actual.py"
+
+func fixtureCommand(id, job string, env map[string]string) CallerCommand {
+	return CallerCommand{ID: id, Job: job, Argv: strings.Fields(fixtureArgv), Cwd: ".", Env: env}
+}
+
+func writeCommandsFile(t *testing.T, path string, contents any) string {
+	t.Helper()
+	data, err := json.Marshal(contents)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0644))
+	return path
+}
+
+func TestReadCommands(t *testing.T) {
+	t.Chdir(t.TempDir())
+	commands, err := ReadCommands(writeCommandsFile(t, "commands.json", map[string]any{"schema_version": 1, "commands": []any{
+		map[string]any{"id": "unit-1", "job": "test (3.12)", "env_hash": "py312", "argv": []string{"pytest", "tests"}, "env": map[string]string{"DD_ENV": "ci"}},
+	}}))
+	require.NoError(t, err)
+	require.Equal(t, []CallerCommand{{ID: "unit-1", Job: "test (3.12)", EnvHash: "py312", Argv: []string{"pytest", "tests"}, Cwd: ".", Env: map[string]string{"DD_ENV": "ci"}}}, commands)
+
+	command := func(changes map[string]any) map[string]any {
+		value := map[string]any{"id": "unit", "job": "test", "argv": []string{"pytest"}}
+		for key, change := range changes {
+			value[key] = change
+		}
+		return value
+	}
+	for name, file := range map[string]map[string]any{
+		"another schema version":     {"schema_version": 2, "commands": []any{command(nil)}},
+		"no commands":                {"schema_version": 1, "commands": []any{}},
+		"an id that is no file name": {"schema_version": 1, "commands": []any{command(map[string]any{"id": "../unit"})}},
+		"the same id twice":          {"schema_version": 1, "commands": []any{command(nil), command(nil)}},
+		"no job":                     {"schema_version": 1, "commands": []any{command(map[string]any{"job": " "})}},
+		"no argv":                    {"schema_version": 1, "commands": []any{command(map[string]any{"argv": []string{}})}},
+		"a cwd outside":              {"schema_version": 1, "commands": []any{command(map[string]any{"cwd": "../other"})}},
+		"a bad variable name":        {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"A-B": "1"}})}},
+		"the API key":                {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"DD_API_KEY": "key"}})}},
+		"a git value":                {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"DD_GIT_COMMIT_SHA": "abc"}})}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ReadCommands(writeCommandsFile(t, "commands.json", file))
+			require.Error(t, err)
+		})
+	}
+	_, err = ReadCommands("missing.json")
+	require.ErrorContains(t, err, "read commands")
+}
+
+// recordCommandEnvironment makes the collector fixture record COMMAND_FLAG in every process collection runs: the
+// runtime probe, the packages probe and discovery.
+func recordCommandEnvironment(t *testing.T) {
+	t.Helper()
+	collector, err := os.ReadFile("collector/python")
+	require.NoError(t, err)
+	recorded := strings.Replace(string(collector), "#!/bin/sh\n", "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"${COMMAND_FLAG-unset}\" >> environment.txt\n", 1)
+	require.NoError(t, os.WriteFile("collector/python", []byte(recorded), 0755))
+}
+
+func TestCollectCommandsAppliesEachCommandsEnvironment(t *testing.T) {
+	newSkippableBackend(t)
+	clearIdentityVariables(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	recordCommandEnvironment(t)
+	commands := []CallerCommand{
+		fixtureCommand("unit", "test (3.12)", map[string]string{"COMMAND_FLAG": "set-by-job", "DD_ENV": "staging"}),
+		fixtureCommand("integration", "integration", nil),
+	}
+	commands[0].EnvHash = "py312"
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, commands, "inventories", &output))
+
+	var collected []CollectedCommand
+	require.NoError(t, json.Unmarshal(output.Bytes(), &collected))
+	require.Len(t, collected, 2)
+	require.Equal(t, "unit", collected[0].ID)
+	require.Equal(t, filepath.Join("inventories", "unit.json.gz"), collected[0].File)
+
+	unit := readFixtureInventory(t, collected[0].File)
+	require.Equal(t, unit.Keys, collected[0].Keys)
+	require.Equal(t, "unit", unit.CommandID)
+	require.Equal(t, InventoryIdentity{Repo: unit.Identity.Repo, Commit: unit.Identity.Commit, Job: "test (3.12)", EnvHash: "py312",
+		Argv: strings.Fields(fixtureArgv), Cwd: ".", PytestConfig: unit.Identity.PytestConfig}, unit.Identity)
+	require.True(t, unit.Complete, unit.Errors)
+	require.Equal(t, "staging", unit.Datadog.Env)
+	require.Equal(t, map[string]string{"DD_ENV": "staging"}, unit.Datadog.Variables)
+	require.Equal(t, "sha256:"+sha256Hex([]byte("set-by-job")), unit.Inputs.Env["COMMAND_FLAG"])
+
+	integration := readFixtureInventory(t, collected[1].File)
+	require.Equal(t, "none", integration.Datadog.Env, "a command without env gets ddtest's own")
+	require.NotContains(t, integration.Inputs.Env, "COMMAND_FLAG")
+	require.NotEqual(t, unit.Keys.Environment, integration.Keys.Environment)
+
+	seen, err := os.ReadFile("environment.txt")
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(seen)), "\n")
+	require.Contains(t, lines, "-c set-by-job", "the probes run with the command's env")
+	require.Contains(t, lines, "-m set-by-job", "discovery runs with the command's env")
+	require.Contains(t, lines, "-m unset")
+	_, exists := os.LookupEnv("COMMAND_FLAG")
+	require.False(t, exists, "the process environment is restored")
+	_, exists = os.LookupEnv("DD_ENV")
+	require.False(t, exists)
+}
+
+func TestCollectCommandsChecksTheCommandsRuntimeTags(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	// No --runtime-tags: an explicit setting would outrank the command's env, as the flag does.
+	viper.Reset()
+	settings.Init()
+	declared := strings.Replace(planRuntimeTags, "3.12.9", "3.13.0", 1)
+	commands := []CallerCommand{fixtureCommand("unit", "unit", map[string]string{"DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS": declared})}
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, commands, "inventories", &output))
+	inventory := readFixtureInventory(t, filepath.Join("inventories", "unit.json.gz"))
+	require.False(t, inventory.Complete)
+	require.Contains(t, strings.Join(inventory.Errors, "; "), "3.13.0", "the declared runtime is checked against the interpreter that collects")
+	require.Empty(t, settings.GetRuntimeTags(), "settings are read again after the command")
+}
+
+func TestCollectCommandsWritesNothingWhenOneFails(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "2")
+	viper.Set("strict_discovery", true)
+	settings.Init()
+	err := newFixtureSelector(t).CollectCommands(t.Context(), Options{}, []CallerCommand{fixtureCommand("unit", "unit", nil)}, "inventories", &bytes.Buffer{})
+	require.ErrorContains(t, err, `command "unit"`)
+	_, statErr := os.Stat("inventories")
+	require.True(t, os.IsNotExist(statErr), "no inventory is written")
+}
+
+func TestSelectCommands(t *testing.T) {
+	backend := newSkippableBackend(t)
+	clearIdentityVariables(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	require.NoError(t, os.Mkdir("sub", 0755))
+	outside := fixtureCommand("outside", "mixed", nil)
+	outside.Cwd = "sub"
+	commands := []CallerCommand{
+		fixtureCommand("unit-a", "unit", map[string]string{"DD_ENV": "staging"}),
+		fixtureCommand("unit-b", "unit", nil),
+		fixtureCommand("mixed-a", "mixed", nil),
+		outside,
+	}
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).SelectCommands(t.Context(), Options{Output: "selection.json"}, commands, &output))
+	var selection catalogSelection
+	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
+	require.Len(t, selection.Jobs, 2)
+	require.Equal(t, "unit", selection.Jobs[0].Name)
+	require.Equal(t, []string{"unit-a", "unit-b"}, selection.Jobs[0].Commands, "the caller's ids name the commands")
+	require.Equal(t, "skip", selection.Jobs[0].Decision)
+	require.Equal(t, "mixed", selection.Jobs[1].Name)
+	require.Equal(t, "run", selection.Jobs[1].Decision, "a job skips only when all its commands can")
+	require.Contains(t, selection.Commands[3].Reason, "repository root")
+
+	environments := []string{}
+	for _, request := range backend.skippable {
+		environments = append(environments, request["data"].(map[string]any)["attributes"].(map[string]any)["env"].(string))
+	}
+	require.ElementsMatch(t, []string{"staging", "none", "none"}, environments, "each command is asked about with its own identity")
+}
+
+func TestSelectFromCollectedCommandsKeepsTheirIDs(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	commands := []CallerCommand{fixtureCommand("unit-a", "unit", nil), fixtureCommand("unit-b", "unit", map[string]string{"COMMAND_FLAG": "b"})}
+	var collected bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, commands, "inventories", &collected))
+	paths := []string{filepath.Join("inventories", "unit-a.json.gz"), filepath.Join("inventories", "unit-b.json.gz")}
+	for i, path := range paths {
+		absolute, err := filepath.Abs(path)
+		require.NoError(t, err)
+		paths[i] = absolute
+	}
+	leaveCheckout(t)
+	var output bytes.Buffer
+	require.NoError(t, SelectInventories(t.Context(), InventoryOptions{Inventories: paths, Output: "selection.json"}, &output, telemetry.NoopClient()))
+	var selection catalogSelection
+	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
+	require.Equal(t, []string{"unit-a", "unit-b"}, selection.Jobs[0].Commands)
+}

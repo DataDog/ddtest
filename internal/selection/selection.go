@@ -89,6 +89,62 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 	return write(out, options.Output, selection)
 }
 
+// SelectCommands collects every command of a commands file, each with its job's env, decides which can skip, and
+// writes the decisions to options.Output and to out. A job skips only when all its commands can. A failure leaves
+// an existing output file unchanged.
+func (s *Selector) SelectCommands(ctx context.Context, options Options, commands []CallerCommand, out io.Writer) error {
+	environ := collectionEnviron()
+	inventories := make([]Inventory, 0, len(commands))
+	for _, command := range commands {
+		inventory, err := s.collectCallerCommand(ctx, options, command, environ)
+		if err != nil {
+			return fmt.Errorf("command %q: %w", command.ID, err)
+		}
+		inventories = append(inventories, inventory)
+	}
+	selection, err := decideInventories(ctx, inventories, true, nil, nil, s.telemetryClient)
+	if err != nil {
+		return err
+	}
+	return write(out, options.Output, selection)
+}
+
+// CollectedCommand names one inventory CollectCommands wrote.
+type CollectedCommand struct {
+	ID   string        `json:"id"`
+	Job  string        `json:"job"`
+	File string        `json:"file"`
+	Keys InventoryKeys `json:"keys"`
+}
+
+// CollectCommands collects every command of a commands file, each with its job's env, and writes one gzipped
+// inventory per command to outputDir as <id>.json.gz. It writes the list of inventories and their keys to out. It
+// uploads git metadata as Collect does. A failure writes no inventory.
+func (s *Selector) CollectCommands(ctx context.Context, options Options, commands []CallerCommand, outputDir string, out io.Writer) error {
+	environ := collectionEnviron()
+	uploaded, restore := startGitMetadataUpload()
+	defer restore()
+	inventories := make([]Inventory, 0, len(commands))
+	for _, command := range commands {
+		inventory, err := s.collectCallerCommand(ctx, options, command, environ)
+		if err != nil {
+			waitGitMetadataUpload(uploaded)
+			return fmt.Errorf("command %q: %w", command.ID, err)
+		}
+		inventories = append(inventories, inventory)
+	}
+	waitGitMetadataUpload(uploaded)
+	collected := make([]CollectedCommand, 0, len(inventories))
+	for _, inventory := range inventories {
+		file := filepath.Join(outputDir, inventory.CommandID+".json.gz")
+		if err := writeInventory(file, inventory); err != nil {
+			return err
+		}
+		collected = append(collected, CollectedCommand{ID: inventory.CommandID, Job: inventory.Identity.Job, File: file, Keys: inventory.Keys})
+	}
+	return write(out, "", collected)
+}
+
 // Collect collects the project's test command, writes its inventory to options.Output as gzipped JSON, and
 // writes the inventory's keys to out. With a Datadog API key, it also uploads the checkout's git metadata, which
 // select needs and can't upload without the checkout; the collected command never gets the key. Without one, it

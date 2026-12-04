@@ -148,11 +148,26 @@ func collectionChange(inventory Inventory, changed []string) string {
 	return ""
 }
 
-// commandIDs name a job's commands in the selection: the job alone for one command, otherwise the job and the start
-// of the exact key of each command's contents. Contents a newer ddtest told apart by fields this one drops share
-// that key, so those add the start of their stored key.
+// commandIDs name a job's commands in the selection: the caller's names when it named each command differently,
+// otherwise the job alone for one command, or the job and the start of the exact key of each command's contents.
+// Contents a newer ddtest told apart by fields this one drops share that key, so those add the start of their
+// stored key.
 func commandIDs(inventories []Inventory) []string {
 	job := inventories[0].Identity.Job
+	named := map[string]int{}
+	for _, inventory := range inventories {
+		if inventory.CommandID != "" {
+			named[inventory.CommandID]++
+		}
+	}
+	if len(named) == len(inventories) && !slices.ContainsFunc(slices.Collect(maps.Values(named)), func(count int) bool { return count > 1 }) {
+		// The caller named every command, each differently.
+		ids := make([]string, len(inventories))
+		for i, inventory := range inventories {
+			ids[i] = inventory.CommandID
+		}
+		return ids
+	}
 	if len(inventories) == 1 {
 		return []string{job}
 	}
@@ -214,7 +229,9 @@ func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, 
 	base, _ := decisionFramework(command.Framework)
 	fw := planner.WithUnskippableFiles(base, command.UnskippableFiles)
 	var selected planner.SuiteFileSelection
-	err := withRequestIdentity(identity, !checkout, func() error {
+	// The command's identity, which for live collection of one project command is the process's own, and for a
+	// commands file's command its job's.
+	err := withRequestIdentity(identity, true, func() error {
 		var err error
 		selected, err = planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, plannerEnv, checkout, telemetryClient)
 		return err
