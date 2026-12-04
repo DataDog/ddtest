@@ -248,7 +248,7 @@ func (s *ciShellState) statement(stmt *syntax.Stmt, known map[string]string) boo
 		s.unfollowed(stmt)
 		return false
 	case *syntax.DeclClause:
-		if command.Variant.Value != "export" {
+		if command.Variant.Value != "export" || len(command.Assigns) > 0 {
 			s.unfollowed(stmt)
 			return false
 		}
@@ -414,7 +414,9 @@ func (s *ciShellState) unfollowed(stmt *syntax.Stmt) {
 		case *syntax.Subshell, *syntax.CmdSubst:
 			return false
 		case *syntax.DeclClause:
-			if node.Variant.Value == "export" {
+			if len(node.Assigns) > 0 {
+				s.problem = s.dialect.label + " has an assignment before " + node.Variant.Value + " that ddtest cannot follow"
+			} else if node.Variant.Value == "export" {
 				maybe(node.Args, true)
 			}
 		case *syntax.CallExpr:
