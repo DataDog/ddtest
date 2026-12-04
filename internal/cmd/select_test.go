@@ -105,6 +105,7 @@ func TestSelectFromInventoriesRejectsCollectionInputs(t *testing.T) {
 		{"--inventory", "inventory.json", "--output", "selection.json", "--runtime-tags", "{}"},
 		{"--inventory", "inventory.json", "--output", "selection.json", "tests"},
 		{"--inventory", "inventory.json"},
+		{"--output", "selection.json", "--changed-files", "changed.txt"},
 	} {
 		root := &cobra.Command{Use: "ddtest"}
 		root.PersistentFlags().String("command", "", "")

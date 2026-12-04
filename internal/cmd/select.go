@@ -21,6 +21,7 @@ var collectionRootFlags = []string{"platform", "framework", "command", "test-ski
 func addSelectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write CI command decisions as JSON")
 	cmd.Flags().StringArray("inventory", nil, "Decide from an inventory that ddtest collect wrote, instead of collecting (repeat for inventories collected in different places)")
+	cmd.Flags().String("changed-files", "", "With --inventory: a file listing the paths changed between the inventories' commits and the selected commit, one per line, such as git diff --name-only writes; a change that can affect collection keeps an earlier commit's inventory from skipping")
 	showOnlyCollectionRootFlags(cmd)
 }
 
@@ -81,6 +82,9 @@ func validateSelectArguments(cmd *cobra.Command, args []string) error {
 	if selectFlag(cmd, "output") == "" {
 		return fmt.Errorf("select requires --output")
 	}
+	if len(selectInventories(cmd)) == 0 && cmd.Flags().Changed("changed-files") {
+		return fmt.Errorf("select --changed-files requires --inventory")
+	}
 	if len(selectInventories(cmd)) > 0 {
 		var collection []string
 		cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
@@ -135,7 +139,8 @@ func collectionOptions(cmd *cobra.Command) selection.Options {
 
 func runSelection(cmd *cobra.Command, telemetryClient telemetry.Client) error {
 	if inventories := selectInventories(cmd); len(inventories) > 0 {
-		return selection.SelectInventories(commandContext(cmd), inventories, selectFlag(cmd, "output"), cmd.OutOrStdout(), telemetryClient)
+		options := selection.InventoryOptions{Inventories: inventories, Output: selectFlag(cmd, "output"), ChangedFiles: selectFlag(cmd, "changed-files")}
+		return selection.SelectInventories(commandContext(cmd), options, cmd.OutOrStdout(), telemetryClient)
 	}
 	p, fw, err := resolveTestEnvironment(errcode.SelectPlatformDetectionFailed, errcode.SelectFrameworkDetectionFailed)
 	if err != nil {

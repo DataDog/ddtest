@@ -156,3 +156,14 @@ func hasIniSection(data []byte, section string) bool {
 	}
 	return false
 }
+
+// AffectsCollection reports whether a change to path, relative to the repository root, can change which tests
+// pytest collects or what it names them: a test file by pytest's default names, a conftest.py or __init__.py, or
+// a file pytest may read its configuration from.
+func (p *PyTest) AffectsCollection(path string) bool {
+	name := filepath.Base(filepath.FromSlash(path))
+	if name == "conftest.py" || name == "__init__.py" || slices.Contains(pytestConfigFileNames, name) {
+		return true
+	}
+	return strings.HasSuffix(name, ".py") && (strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test.py"))
+}

@@ -108,7 +108,7 @@ func leaveCheckout(t *testing.T) {
 func selectFromInventories(t *testing.T, paths ...string) (catalogSelection, error) {
 	t.Helper()
 	var output bytes.Buffer
-	err := SelectInventories(t.Context(), paths, "selection.json", &output, telemetry.NoopClient())
+	err := SelectInventories(t.Context(), InventoryOptions{Inventories: paths, Output: "selection.json"}, &output, telemetry.NoopClient())
 	if err != nil {
 		return catalogSelection{}, err
 	}
@@ -155,7 +155,7 @@ func TestCollectThenSelectEqualsSelectWithLiveCollection(t *testing.T) {
 	leaveCheckout(t)
 	backend.paths, backend.skippable = nil, nil
 	var fromInventory bytes.Buffer
-	require.NoError(t, SelectInventories(t.Context(), []string{inventory}, "selection.json", &fromInventory, telemetry.NoopClient()))
+	require.NoError(t, SelectInventories(t.Context(), InventoryOptions{Inventories: []string{inventory}, Output: "selection.json"}, &fromInventory, telemetry.NoopClient()))
 	require.JSONEq(t, live.String(), fromInventory.String())
 	require.Equal(t, liveRequests, backend.skippable)
 	require.False(t, backend.requested("/api/v2/git/"), "select without a checkout must not upload git metadata")
@@ -442,27 +442,91 @@ func rawInventory(t *testing.T, inventory Inventory) map[string]any {
 	return raw
 }
 
-func TestSelectSkipsOnlyFromTheSelectedCommit(t *testing.T) {
-	newSkippableBackend(t)
-	path, sha := collectFixtureInventory(t)
+// selectWithChangedFiles selects from paths with the listed changed files, or without a list when changed is nil.
+func selectWithChangedFiles(t *testing.T, changed []string, paths ...string) catalogSelection {
+	t.Helper()
+	options := InventoryOptions{Inventories: paths, Output: "selection.json"}
+	if changed != nil {
+		options.ChangedFiles = "changed.txt"
+		planTestFile(t, "changed.txt", strings.Join(changed, "\n")+"\n")
+	}
+	var output bytes.Buffer
+	require.NoError(t, SelectInventories(t.Context(), options, &output, telemetry.NoopClient()))
+	var selection catalogSelection
+	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
+	return selection
+}
+
+func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
+	backend := newSkippableBackend(t)
+	path, earlier := collectFixtureInventory(t)
 	leaveCheckout(t)
-	other := readFixtureInventory(t, path)
-	other.Identity.Job, other.Identity.Commit = "earlier", strings.Repeat("2", 40)
-	other.Datadog.Git[constants.GitCommitSHA] = other.Identity.Commit
-	writeFixtureInventory(t, "earlier.json", other)
+	selected := strings.Repeat("3", 40)
+	t.Setenv("DD_GIT_COMMIT_SHA", selected)
+	t.Setenv("DD_GIT_BRANCH", "feature")
 
-	t.Setenv("DD_GIT_COMMIT_SHA", sha)
-	selection, err := selectFromInventories(t, path, "earlier.json")
-	require.NoError(t, err)
-	require.Equal(t, sha, selection.SHA)
-	require.Equal(t, "skip", selection.Jobs[0].Decision)
-	require.Equal(t, "run", selection.Jobs[1].Decision)
-	require.Contains(t, selection.Commands[1].Reason, "another commit's inventory is never used to skip")
+	backend.skippable = nil
+	selection := selectWithChangedFiles(t, nil, path)
+	require.Equal(t, selected, selection.SHA)
+	require.Equal(t, "skip", selection.Jobs[0].Decision, "without the changes, Datadog's answer for the selected commit decides")
+	require.Len(t, backend.skippable, 1)
+	attributes := backend.skippable[0]["data"].(map[string]any)["attributes"].(map[string]any)
+	require.Equal(t, selected, attributes["sha"], "Datadog is asked about the selected commit, not the inventory's")
+	require.NotEqual(t, earlier, attributes["sha"])
 
-	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
-	selection, err = selectFromInventories(t, path)
-	require.NoError(t, err)
-	require.Equal(t, "run", selection.Commands[0].Decision, "an inventory of another commit is valid but never skips")
+	for name, changed := range map[string][]string{
+		"no changes":                     {},
+		"a source file":                  {"src/shapes/area.py"},
+		"a helper outside test patterns": {"tests/helpers.py", "README.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			selection := selectWithChangedFiles(t, changed, path)
+			require.Equal(t, "skip", selection.Jobs[0].Decision)
+		})
+	}
+	for name, changed := range map[string][]string{
+		"a new test file":     {"src/a.py", "tests/test_new.py"},
+		"a conftest":          {"tests/conftest.py"},
+		"a package marker":    {"tests/__init__.py"},
+		"the config file":     {"alternate.ini"},
+		"a pytest config":     {"pyproject.toml"},
+		"an edited test file": {"./tests/test_actual.py"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			selection := selectWithChangedFiles(t, changed, path)
+			require.Equal(t, "run", selection.Jobs[0].Decision)
+			require.Contains(t, selection.Commands[0].Reason, "changed since, which can change the collected tests")
+		})
+	}
+
+	t.Run("changes don't stop an inventory of the selected commit", func(t *testing.T) {
+		t.Setenv("DD_GIT_COMMIT_SHA", earlier)
+		selection := selectWithChangedFiles(t, []string{"tests/test_new.py"}, path)
+		require.Equal(t, "skip", selection.Jobs[0].Decision)
+	})
+
+	t.Run("a missing changed files list is an error", func(t *testing.T) {
+		var output bytes.Buffer
+		err := SelectInventories(t.Context(), InventoryOptions{Inventories: []string{path}, Output: "selection.json", ChangedFiles: "missing.txt"}, &output, telemetry.NoopClient())
+		require.ErrorContains(t, err, "changed files")
+	})
+}
+
+func TestRequestGitDescribesTheSelectedCommit(t *testing.T) {
+	inventory := Inventory{Identity: InventoryIdentity{Commit: "aaa"}, Datadog: InventoryDatadog{Git: map[string]string{
+		constants.GitRepositoryURL: "https://example.com/org/repo.git", constants.GitCommitSHA: "aaa", constants.GitBranch: "main",
+		constants.GitTag: "v1", constants.GitCommitMessage: "earlier", constants.GitHeadCommit: "hhh", constants.GitHeadMessage: "head",
+	}}}
+	require.Equal(t, inventory.Datadog.Git, requestGit([]Inventory{inventory}, "aaa"))
+	git := requestGit([]Inventory{inventory}, "bbb")
+	require.Equal(t, map[string]string{constants.GitRepositoryURL: "https://example.com/org/repo.git", constants.GitCommitSHA: "bbb",
+		constants.GitBranch: "main", constants.GitTag: "", constants.GitCommitMessage: "", constants.GitHeadCommit: "", constants.GitHeadMessage: ""}, git)
+	require.Equal(t, "aaa", inventory.Datadog.Git[constants.GitCommitSHA], "the inventory is unchanged")
+	t.Setenv("DD_GIT_BRANCH", "feature")
+	t.Setenv("DD_GIT_COMMIT_MESSAGE", "selected")
+	git = requestGit([]Inventory{inventory}, "bbb")
+	require.Equal(t, "feature", git[constants.GitBranch])
+	require.Equal(t, "selected", git[constants.GitCommitMessage])
 }
 
 func TestSelectRejectsInconsistentInventories(t *testing.T) {

@@ -49,3 +49,14 @@ func TestPytestCommandConfigFile(t *testing.T) {
 func TestPytestCommandPluginGroup(t *testing.T) {
 	require.Equal(t, "pytest11", NewPytest(nil).CommandPluginGroup())
 }
+
+func TestPytestAffectsCollection(t *testing.T) {
+	pytest := NewPytest(nil)
+	for _, path := range []string{"tests/test_new.py", "tests/unit/shapes_test.py", "conftest.py", "tests/conftest.py",
+		"tests/__init__.py", "pyproject.toml", "ci/pytest.ini", "setup.cfg", "tox.ini", "pytest.toml"} {
+		require.True(t, pytest.AffectsCollection(path), path)
+	}
+	for _, path := range []string{"src/shapes/area.py", "README.md", "tests/helpers.py", "docs/test_plan.md", "contest.py"} {
+		require.False(t, pytest.AffectsCollection(path), path)
+	}
+}

@@ -6,9 +6,11 @@ package selection
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
@@ -79,7 +81,7 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	selection, err := decideInventories(ctx, []Inventory{inventory}, true, s.telemetryClient)
+	selection, err := decideInventories(ctx, []Inventory{inventory}, true, nil, s.telemetryClient)
 	if err != nil {
 		return err
 	}
@@ -105,20 +107,54 @@ func (s *Selector) Collect(ctx context.Context, options Options, out io.Writer) 
 	return write(out, "", inventory.Keys)
 }
 
+// InventoryOptions configures a selection from inventories.
+type InventoryOptions struct {
+	// Inventories are the inventory files that collect wrote.
+	Inventories []string
+	// Output is the file that receives the decisions.
+	Output string
+	// ChangedFiles is a file that lists the paths changed between the inventories' commits and the selected
+	// commit, one per line, or empty when the changes are unknown.
+	ChangedFiles string
+}
+
 // SelectInventories decides from inventories that collect wrote, without a checkout, and writes the decisions to
-// output and to out. An inconsistent inventory is an error, and an existing output file is left unchanged.
-func SelectInventories(ctx context.Context, inventories []string, output string, out io.Writer, telemetryClient telemetry.Client) error {
+// options.Output and to out. An inconsistent inventory is an error, and an existing output file is left unchanged.
+func SelectInventories(ctx context.Context, options InventoryOptions, out io.Writer, telemetryClient telemetry.Client) error {
 	// Inventory paths are relative to the collected repository's root, wherever this process runs.
 	utils.IgnoreCwdSubdirPrefix()
-	read, err := readInventories(inventories)
+	read, err := readInventories(options.Inventories)
 	if err != nil {
 		return err
 	}
-	selection, err := decideInventories(ctx, read, false, telemetryClient)
+	changed, err := readChangedFiles(options.ChangedFiles)
 	if err != nil {
 		return err
 	}
-	return write(out, output, selection)
+	selection, err := decideInventories(ctx, read, false, changed, telemetryClient)
+	if err != nil {
+		return err
+	}
+	return write(out, options.Output, selection)
+}
+
+// readChangedFiles reads the changed paths listed in file, one per line. It returns nil without a file, when the
+// changes are unknown.
+func readChangedFiles(file string) ([]string, error) {
+	if file == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read changed files: %w", err)
+	}
+	changed := []string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if path := utils.NormalizePath(strings.TrimSpace(line)); path != "" {
+			changed = append(changed, path)
+		}
+	}
+	return changed, nil
 }
 
 func write(out io.Writer, output string, selection any) error {

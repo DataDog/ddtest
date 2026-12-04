@@ -1037,20 +1037,21 @@ Only the variables that change Datadog's answer reach the file with their values
 
 Both keys are sha256 over canonical JSON (RFC 8785):
 
-- The environment key covers `identity` without the commit, and all of `inputs`. It matches for the same command in the same environment on any commit, so an inventory of an earlier commit is good for estimates and splits.
-- The exact key is the environment key plus the commit. Only an inventory of the commit being selected can skip.
+- The environment key covers `identity` without the commit, and all of `inputs`. It matches for the same command in the same environment on any commit, so an inventory of an earlier commit can be reused.
+- The exact key is the environment key plus the commit. It matches only the inventory of that commit.
 
-Store inventories by their keys and give `select` the inventories of the jobs to decide. `select` applies these rules:
+Store inventories by their keys and give `select` the inventories of the jobs to decide: the inventory of the selected commit when there is one, otherwise the latest inventory with the job's environment key. `select` applies these rules:
 
 - It decides for `DD_GIT_COMMIT_SHA` when set, otherwise for the one commit the inventories name. Inventories of several commits without `DD_GIT_COMMIT_SHA` are an error.
-- An inventory of the selected commit that is complete, and whose keys and test digest match its contents, can skip.
-- An inventory of another commit is valid, but its command stays at `run`. Use it for estimates and splits, never to skip.
+- Datadog is always asked about the selected commit, also for an inventory of an earlier commit. For such an inventory, select sends the selected commit with the select process's `DD_GIT_BRANCH`, `DD_GIT_TAG`, `DD_GIT_COMMIT_MESSAGE`, `DD_GIT_COMMIT_HEAD_SHA` and `DD_GIT_COMMIT_HEAD_MESSAGE`, keeping the inventory's branch when `DD_GIT_BRANCH` isn't set.
+- A complete inventory whose keys and test digest match its contents can skip, as Datadog's answer allows.
+- An inventory of an earlier commit lists the tests of that commit. Tests added since are not in it. With `--changed-files`, select reads the paths changed between the inventories' commits and the selected commit, one per line, as `git diff --name-only <inventory commit> <selected commit>` writes them. An earlier commit's inventory then can't skip when a changed path can change what its command collects: a test file by pytest's default names (`test_*.py`, `*_test.py`), a `conftest.py` or `__init__.py`, a pytest configuration file, or the inventory's own configuration or lock files. Without `--changed-files`, select trusts Datadog's answer for the inventory's tests, and new test files are not seen. When several inventories of different earlier commits are reused, list the changes since the oldest of them.
 - A job with no inventory gets no decision; run every job without a decision.
 
 #### Selecting from inventories
 
 `ddtest select --inventory` decides as `select` with live collection would have, and writes the same selection file.
-It takes no collection flags or test patterns.
+It takes no collection flags or test patterns; `--changed-files` is its only other flag.
 Repeat `--inventory` for every command of every job; inventories with the same `identity.job` are that job's commands, and the job skips only when all of them do.
 Datadog is asked about the inventory's repository, commit and worker identity, not the select process's:
 

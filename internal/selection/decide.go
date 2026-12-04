@@ -30,9 +30,11 @@ var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TES
 
 // decideInventories decides the command of every inventory, grouped by job in the order the inventories name
 // them. checkout reports whether this process collected them in its own checkout; otherwise the inventories' git
-// values and identities are the ones Datadog is asked about. Only an inventory of the commit select decides for can
-// skip; another commit's inventory keeps its command at run.
-func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, telemetryClient telemetry.Client) (catalogSelection, error) {
+// values and identities are the ones Datadog is asked about. Datadog is always asked about the commit select decides
+// for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
+// or is nil when the changes are unknown; an earlier commit's inventory can't skip when one of them can change what
+// its command collects.
+func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, changed []string, telemetryClient telemetry.Client) (catalogSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return catalogSelection{}, err
 	}
@@ -43,16 +45,17 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 	result := catalogSelection{SchemaVersion: 1, SHA: commit, TestLevel: "suite", Commands: []commandSelection{}, Jobs: []jobSelection{}}
 	jobs, byJob := []string{}, map[string][]Inventory{}
 	for _, inventory := range inventories {
-		if result.RepositoryURL == "" {
-			result.RepositoryURL = inventory.Datadog.Git[constants.GitRepositoryURL]
-		}
-		if !checkout && strings.EqualFold(inventory.Identity.Commit, commit) {
-			environment.AddCITagsMap(inventory.Datadog.Git)
-		}
 		if _, seen := byJob[inventory.Identity.Job]; !seen {
 			jobs = append(jobs, inventory.Identity.Job)
 		}
 		byJob[inventory.Identity.Job] = append(byJob[inventory.Identity.Job], inventory)
+	}
+	if len(inventories) > 0 {
+		git := requestGit(inventories, commit)
+		result.RepositoryURL = git[constants.GitRepositoryURL]
+		if !checkout {
+			environment.AddCITagsMap(git)
+		}
 	}
 	// The select process can only turn skipping off. With live collection its controls are the inventory's.
 	selectControls := disablingSkippingControls()
@@ -72,7 +75,9 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			job.Variables = workerVariables(collected)
 			command := catalogCommand(collected)
 			if command.Unresolved == "" && !strings.EqualFold(inventory.Identity.Commit, commit) {
-				command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + "; another commit's inventory is never used to skip"
+				if file := collectionChange(inventory, changed); file != "" {
+					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and " + file + " changed since, which can change the collected tests"
+				}
 			}
 			if command.Unresolved == "" && !checkout {
 				command.Unresolved = suitePlanningPolicy(selectControls)
@@ -94,6 +99,40 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 	}
 	recordSelectedJobs(telemetryClient, result.Jobs)
 	return result, nil
+}
+
+// requestGit are the git values Datadog is asked about: those of an inventory of the selected commit, or else the
+// first inventory's with the selected commit, and the branch, tag and messages the select process sets, since an
+// earlier commit's values don't describe the selected one.
+func requestGit(inventories []Inventory, commit string) map[string]string {
+	for _, inventory := range inventories {
+		if strings.EqualFold(inventory.Identity.Commit, commit) {
+			return inventory.Datadog.Git
+		}
+	}
+	git := maps.Clone(inventories[0].Datadog.Git)
+	git[constants.GitCommitSHA] = commit
+	for key, variable := range map[string]string{constants.GitTag: "DD_GIT_TAG", constants.GitCommitMessage: "DD_GIT_COMMIT_MESSAGE",
+		constants.GitHeadCommit: "DD_GIT_COMMIT_HEAD_SHA", constants.GitHeadMessage: "DD_GIT_COMMIT_HEAD_MESSAGE"} {
+		git[key] = os.Getenv(variable)
+	}
+	if branch := os.Getenv("DD_GIT_BRANCH"); branch != "" {
+		git[constants.GitBranch] = branch
+	}
+	return git
+}
+
+// collectionChange returns the first changed path that can change what an inventory's command collects: its
+// configuration or lock files, or a file its framework names. Without the changes, it returns "".
+func collectionChange(inventory Inventory, changed []string) string {
+	detector, known := decisionFramework(inventory.Datadog.Framework)
+	affects, detects := detector.(interface{ AffectsCollection(path string) bool })
+	for _, path := range changed {
+		if !known || !detects || path == inventory.Identity.PytestConfig.File || slices.Contains(inventory.Inputs.LockFiles, path) || affects.AffectsCollection(path) {
+			return path
+		}
+	}
+	return ""
 }
 
 // commandID names an inventory's command in the selection: its job, and the start of its exact key when the job
