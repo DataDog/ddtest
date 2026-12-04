@@ -2793,6 +2793,29 @@ and a per-binary session that ran a test, as in
 the PR, so the tests that compare Mini with it expect its session-only events
 as the PR reports them (`withPortedEmptySession`).
 
+## Runtime tag overrides
+
+dd-trace-go PR #5982 (`1c1465e4d`) is ported; `feature_ports` records its
+revision of each file. `createCITagsMap` replaces the detected OS
+and runtime tags with the values set in `DD_TEST_OPTIMIZATION_RUNTIME_TAGS`, a
+JSON object keyed by tag name, so every event and every backend request
+`configurations` carries them. Unsupported keys, non-string values and blank
+values are ignored; an invalid value logs a warning and keeps the detected tags.
+
+The PR also sets the overrides again on each span after it starts, because
+dd-trace-go applies `DD_TAGS` after a span's options. Mini sets `DD_TAGS` first,
+in `startSpan`, and the CI tags afterwards as span options, so the overrides
+already take precedence and that part is not ported. ddto's own test session
+and its Git worker's request clients report the test processes' runtime version
+and architecture; local `cli_session_owner.go` and `CLITestProcessClients` in
+`utils/net/client.go` keep an overridden value instead. Checks:
+`TestParseRuntimeTagsOverrides` and `TestGetCITagsAppliesRuntimeTagsOverrides`
+in local `utils/environmentTags_runtime_tags_test.go`,
+`TestCLISessionRuntimeTagsKeepOverrides` in local
+`integrations/cli_session_runtime_tags_test.go`, and
+`TestCLITestProcessClientsKeepsRuntimeTagOverrides` in local
+`utils/net/cli_test_process_test.go`.
+
 ## Debug lines for reporting decisions
 
 ddto adds the debug lines that

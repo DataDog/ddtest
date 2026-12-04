@@ -229,15 +229,24 @@ func initializeCLISessionOwner(goVersion, goarch string) {
 		}
 		utils.AddCITagsMap(libraryCapabilities())
 		ciTags := utils.GetCITagsReadOnly()
-		if goVersion != "" {
-			utils.AddCITagsMap(map[string]string{constants.RuntimeVersion: goVersion})
-		}
-		if goarch != "" {
-			utils.AddCITagsMap(map[string]string{constants.OSArchitecture: goarch})
-		}
+		utils.AddCITagsMap(cliSessionRuntimeTags(goVersion, goarch))
 		_, opts := ciVisibilityService(ciTags)
 		tracer.Start(opts...)
 	})
+}
+
+// cliSessionRuntimeTags returns the test processes' runtime version and
+// architecture for ddto's session, without the tags that
+// DD_TEST_OPTIMIZATION_RUNTIME_TAGS overrides.
+func cliSessionRuntimeTags(goVersion, goarch string) map[string]string {
+	tags := map[string]string{}
+	overrides := utils.GetRuntimeTagsOverrides()
+	for tag, value := range map[string]string{constants.RuntimeVersion: goVersion, constants.OSArchitecture: goarch} {
+		if _, overridden := overrides[tag]; value != "" && !overridden {
+			tags[tag] = value
+		}
+	}
+	return tags
 }
 
 // readCLIProcesses reads the records and crash outputs in the session

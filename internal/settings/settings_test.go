@@ -817,6 +817,27 @@ func TestGetRuntimeTagsMap(t *testing.T) {
 		}
 	})
 
+	t.Run("trims values and drops blank ones", func(t *testing.T) {
+		config = &Config{RuntimeTags: `{"os.version":" 6.12.0 ","runtime.version":"  ","os.platform":""}`}
+		result, err := GetRuntimeTagsMap()
+
+		if err != nil {
+			t.Errorf("expected no error, got %v", err)
+		}
+		if len(result) != 1 || result["os.version"] != "6.12.0" {
+			t.Errorf("expected {os.version: 6.12.0}, got %v", result)
+		}
+	})
+
+	t.Run("blank runtime tags", func(t *testing.T) {
+		config = &Config{RuntimeTags: "  "}
+		result, err := GetRuntimeTagsMap()
+
+		if err != nil || result != nil {
+			t.Errorf("expected nil and no error for blank runtime_tags, got %v, %v", result, err)
+		}
+	})
+
 	t.Run("single key-value pair", func(t *testing.T) {
 		config = &Config{RuntimeTags: `{"os.platform":"darwin"}`}
 		result, err := GetRuntimeTagsMap()
