@@ -42,7 +42,7 @@ func reviewMochaBrowserStep(root, directory, command string) (commandResolution,
 	}
 	var commands []string
 	for _, stmt := range file.Stmts {
-		if declaration, ok := stmt.Cmd.(*syntax.DeclClause); ok && declaration.Variant.Value == "export" {
+		if declaration, ok := stmt.Cmd.(*syntax.DeclClause); ok && declaration.Variant.Value == "export" && len(declaration.Assigns) == 0 {
 			continue
 		}
 		call, ok := stmt.Cmd.(*syntax.CallExpr)
@@ -97,6 +97,9 @@ func mochaBrowserShell(root, directory, name string) bool {
 	}
 	browser, unknown := false, false
 	syntax.Walk(file, func(node syntax.Node) bool {
+		if decl, ok := node.(*syntax.DeclClause); ok && len(decl.Assigns) > 0 {
+			unknown = true
+		}
 		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
 			switch call.Args[0].Lit() {
 			case "mochify":

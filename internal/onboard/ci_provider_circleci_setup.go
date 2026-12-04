@@ -213,7 +213,7 @@ func circleStateOnly(stmt *syntax.Stmt) bool {
 	}
 	switch command := stmt.Cmd.(type) {
 	case *syntax.DeclClause:
-		return command.Variant.Value == "export"
+		return command.Variant.Value == "export" && len(command.Assigns) == 0
 	case *syntax.CallExpr:
 		return len(command.Args) == 0
 	case *syntax.IfClause:

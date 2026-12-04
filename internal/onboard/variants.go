@@ -308,7 +308,7 @@ func resolveVariantStep(workflow ciWorkflow, job runtimeJob, step runtimeStep, r
 		// A literal export sets the environment of the commands after it,
 		// which the language's resolver reads.
 		if declaration, ok := stmt.Cmd.(*syntax.DeclClause); ok {
-			if declaration.Variant.Value != "export" {
+			if declaration.Variant.Value != "export" || len(declaration.Assigns) > 0 {
 				return false
 			}
 			for _, assign := range declaration.Args {
