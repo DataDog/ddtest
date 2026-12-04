@@ -182,7 +182,7 @@ var perRunVariables = []string{
 	"DD_GIT_COMMIT_AUTHOR_NAME", "DD_GIT_COMMIT_AUTHOR_EMAIL", "DD_GIT_COMMIT_AUTHOR_DATE",
 	"DD_GIT_COMMIT_COMMITTER_NAME", "DD_GIT_COMMIT_COMMITTER_EMAIL", "DD_GIT_COMMIT_COMMITTER_DATE", "DD_GIT_PULL_REQUEST_BASE_BRANCH_SHA",
 	// GitHub Actions
-	"GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT", "JOB_CHECK_RUN_ID", "RUNNER_TRACKING_ID", "GITHUB_SHA",
+	"GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT", "JOB_CHECK_RUN_ID", "RUNNER_TRACKING_ID", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA",
 	"GITHUB_ENV", "GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY",
 	// GitLab
 	"CI_PIPELINE_ID", "CI_PIPELINE_IID", "CI_PIPELINE_URL", "CI_PIPELINE_CREATED_AT", "CI_JOB_ID", "CI_JOB_URL",
@@ -274,7 +274,8 @@ func environmentInputs(environ []string, producer []string) (env map[string]stri
 }
 
 // lockFileDigest hashes the lock files a job installs from: the explicit files, or the platform's lock files found
-// at the repository root. The digest is the sha256 of a single file, the sha256 of the canonical JSON of each
+// at the repository root, the working directory. Files are recorded relative to it, as changed-file lists name them;
+// a file outside the repository is an error. The digest is the sha256 of a single file, the sha256 of the canonical JSON of each
 // file's sha256 for several, and "none" without one.
 func lockFileDigest(explicit []string, patterns []string) ([]string, string, error) {
 	files := slices.Clone(explicit)
@@ -287,13 +288,26 @@ func lockFileDigest(explicit []string, patterns []string) ([]string, string, err
 			files = append(files, matches...)
 		}
 	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, "", err
+	}
 	digests := map[string]string{}
 	for _, file := range files {
-		data, err := os.ReadFile(file)
+		relative := filepath.Clean(file)
+		if filepath.IsAbs(relative) {
+			if relative, err = filepath.Rel(cwd, relative); err != nil {
+				return nil, "", fmt.Errorf("lock file %q: %w", file, err)
+			}
+		}
+		if !filepath.IsLocal(relative) {
+			return nil, "", fmt.Errorf("lock file %q is outside the repository", file)
+		}
+		data, err := os.ReadFile(relative)
 		if err != nil {
 			return nil, "", fmt.Errorf("read lock file: %w", err)
 		}
-		digests[filepath.ToSlash(filepath.Clean(file))] = sha256Hex(data)
+		digests[filepath.ToSlash(relative)] = sha256Hex(data)
 	}
 	names := slices.Sorted(maps.Keys(digests))
 	switch len(names) {

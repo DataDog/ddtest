@@ -323,28 +323,53 @@ func localPath(path string) bool {
 	return path == "" || (filepath.IsLocal(path) && !strings.Contains(path, `\`) && !slices.Contains(strings.Split(path, "/"), ".."))
 }
 
-// readInventories reads the inventories select decides from. An inventory of an unknown version is no inventory:
-// its job gets no decision.
-func readInventories(paths []string) ([]Inventory, error) {
-	inventories := []Inventory{}
+// readInventories reads the inventories select decides from. An inventory of an unknown version can't be decided
+// from, but its job may have other commands that can, so its job is returned in unknownJobs and runs. When its job
+// can't be read either, any job may have a command select can't see, so no inventory is returned and no job gets a
+// decision.
+func readInventories(paths []string) (inventories []Inventory, unknownJobs []string, err error) {
+	inventories = []Inventory{}
 	for _, path := range paths {
 		inventory, err := readInventory(path)
 		if errors.Is(err, errUnknownInventoryVersion) {
-			slog.Warn("Ignoring inventory; its job gets no decision", "error", err)
+			job := unknownInventoryJob(path)
+			if job == "" {
+				slog.Warn("Inventory of an unknown schema version names no job; no job gets a decision", "error", err)
+				return []Inventory{}, nil, nil
+			}
+			slog.Warn("Inventory of an unknown schema version; its job runs", "job", job, "error", err)
+			unknownJobs = append(unknownJobs, job)
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		inventories = append(inventories, inventory)
 	}
-	return inventories, nil
+	return inventories, unknownJobs, nil
+}
+
+// unknownInventoryJob reads identity.job from an inventory of an unknown version, or returns "".
+func unknownInventoryJob(path string) string {
+	data, err := readInventoryBytes(path)
+	if err != nil {
+		return ""
+	}
+	var named struct {
+		Identity struct {
+			Job string `json:"job"`
+		} `json:"identity"`
+	}
+	if json.Unmarshal(data, &named) != nil {
+		return ""
+	}
+	return named.Identity.Job
 }
 
 // selectionCommit checks that the inventories name one repository and never the same command twice, and returns
 // the commit select decides for: DD_GIT_COMMIT_SHA when set, otherwise the one commit the inventories name. An
-// inventory of another commit is valid, but select never skips from it. The process's DD_GIT_REPOSITORY_URL must
-// match the inventories' repository when set.
+// earlier commit's inventory is valid; whether it can skip is up to the changed files. The process's
+// DD_GIT_REPOSITORY_URL must match the inventories' repository when set.
 func selectionCommit(inventories []Inventory) (string, error) {
 	if len(inventories) == 0 {
 		return strings.TrimSpace(os.Getenv("DD_GIT_COMMIT_SHA")), nil

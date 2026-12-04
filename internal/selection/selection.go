@@ -82,7 +82,7 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	selection, err := decideInventories(ctx, []Inventory{inventory}, true, nil, s.telemetryClient)
+	selection, err := decideInventories(ctx, []Inventory{inventory}, true, nil, nil, s.telemetryClient)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,7 @@ type InventoryOptions struct {
 func SelectInventories(ctx context.Context, options InventoryOptions, out io.Writer, telemetryClient telemetry.Client) error {
 	// Inventory paths are relative to the collected repository's root, wherever this process runs.
 	utils.IgnoreCwdSubdirPrefix()
-	read, err := readInventories(options.Inventories)
+	read, unknownJobs, err := readInventories(options.Inventories)
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func SelectInventories(ctx context.Context, options InventoryOptions, out io.Wri
 	if err != nil {
 		return err
 	}
-	selection, err := decideInventories(ctx, read, false, changed, telemetryClient)
+	selection, err := decideInventories(ctx, read, false, changed, unknownJobs, telemetryClient)
 	if err != nil {
 		return err
 	}

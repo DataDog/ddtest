@@ -471,7 +471,31 @@ func TestSelectKeepsUnusableInventoryCommandsAtRun(t *testing.T) {
 		writeRawInventory(t, "inventory.json", inventory)
 		selection, err := selectFromInventories(t, "inventory.json")
 		require.NoError(t, err)
-		require.Empty(t, selection.Jobs, "an unknown inventory gives its job no decision, so it runs")
+		require.Len(t, selection.Jobs, 1)
+		require.Equal(t, "run", selection.Jobs[0].Decision, "a job with an inventory this ddtest can't read runs")
+		require.Empty(t, selection.Commands)
+	})
+
+	t.Run("unknown schema version in a job with another command", func(t *testing.T) {
+		writeRawInventory(t, "usable.json", base)
+		unknown := rawInventory(t, base)
+		unknown["schema_version"] = InventorySchemaVersion + 1
+		unknown["identity"].(map[string]any)["argv"] = []any{"python", "-m", "pytest", "tests/other"}
+		writeRawInventory(t, "unknown.json", unknown)
+		selection, err := selectFromInventories(t, "usable.json", "unknown.json")
+		require.NoError(t, err)
+		require.Equal(t, "skip", selection.Commands[0].Decision, "the readable command is still decided")
+		require.Len(t, selection.Jobs, 1)
+		require.Equal(t, "run", selection.Jobs[0].Decision, "the job runs: one of its commands can't be read")
+		require.Contains(t, selection.Jobs[0].Reason, "unknown schema version")
+	})
+
+	t.Run("unknown schema version without a job", func(t *testing.T) {
+		writeRawInventory(t, "usable.json", base)
+		writeRawInventory(t, "unknown.json", map[string]any{"schema_version": InventorySchemaVersion + 1, "commands": []any{}})
+		selection, err := selectFromInventories(t, "usable.json", "unknown.json")
+		require.NoError(t, err)
+		require.Empty(t, selection.Jobs, "any job may have a command select can't see, so no job gets a decision")
 	})
 }
 

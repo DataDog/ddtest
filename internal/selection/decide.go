@@ -34,7 +34,9 @@ var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TES
 // for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
 // or is nil when the changes are unknown; an earlier commit's inventory can't skip when one of them can change what
 // its command collects.
-func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, changed []string, telemetryClient telemetry.Client) (catalogSelection, error) {
+//
+// unknownJobs are the jobs with an inventory this ddtest can't read; they run, whatever their other commands decide.
+func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, changed []string, unknownJobs []string, telemetryClient telemetry.Client) (catalogSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return catalogSelection{}, err
 	}
@@ -91,12 +93,21 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			planned.Commands = append(planned.Commands, command.ID)
 			result.Commands = append(result.Commands, decision)
 		}
-		if allSkip {
+		switch {
+		case slices.Contains(unknownJobs, name):
+			planned.Reason = "an inventory of this job has an unknown schema version"
+		case allSkip:
 			planned.Decision, planned.Reason = "skip", "all commands skippable"
-		} else {
+		default:
 			planned.Reason = "a command requires execution"
 		}
 		result.Jobs = append(result.Jobs, planned)
+	}
+	for _, name := range unknownJobs {
+		if _, decided := byJob[name]; !decided && !slices.ContainsFunc(result.Jobs, func(job jobSelection) bool { return job.Name == name }) {
+			result.Jobs = append(result.Jobs, jobSelection{CICommandJob: CICommandJob{Name: name}, Decision: "run",
+				Reason: "an inventory of this job has an unknown schema version", Commands: []string{}})
+		}
 	}
 	recordSelectedJobs(telemetryClient, result.Jobs)
 	return result, nil

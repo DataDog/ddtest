@@ -2,6 +2,7 @@ package selection
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -47,14 +48,14 @@ func TestSecretVariables(t *testing.T) {
 
 func TestEnvironmentInputs(t *testing.T) {
 	env, excluded, setByProducer := environmentInputs(
-		[]string{"CI=true", "GITHUB_RUN_ID=123", "_DD_ROOT_GO_SESSION_ID=abc", "GITHUB_SHA=abc", "GITHUB_ENV=/runner/set_env_1", "DD_API_KEY=secret", "PYTEST_ADDOPTS=-q", "EMPTY=", "MALFORMED", "=value"},
+		[]string{"CI=true", "GITHUB_RUN_ID=123", "_DD_ROOT_GO_SESSION_ID=abc", "GITHUB_SHA=abc", "GITHUB_WORKFLOW_SHA=def", "GITHUB_ENV=/runner/set_env_1", "DD_API_KEY=secret", "PYTEST_ADDOPTS=-q", "EMPTY=", "MALFORMED", "=value"},
 		[]string{"PYTEST_ADDOPTS", "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED"})
 	require.Equal(t, map[string]string{
 		"CI":             "sha256:" + sha256Hex([]byte("true")),
 		"PYTEST_ADDOPTS": "sha256:" + sha256Hex([]byte("-q")),
 		"EMPTY":          "sha256:" + sha256Hex(nil),
 	}, env, "a producer-set variable the environment also sets keeps its hashed value")
-	require.Equal(t, []string{"GITHUB_ENV", "GITHUB_RUN_ID", "GITHUB_SHA", "_DD_ROOT_GO_SESSION_ID"}, excluded, "per-run and per-commit variables are left out")
+	require.Equal(t, []string{"GITHUB_ENV", "GITHUB_RUN_ID", "GITHUB_SHA", "GITHUB_WORKFLOW_SHA", "_DD_ROOT_GO_SESSION_ID"}, excluded, "per-run and per-commit variables are left out")
 	require.Equal(t, []string{"DD_API_KEY", "DD_TEST_OPTIMIZATION_DISCOVERY_ENABLED", "PYTEST_ADDOPTS"}, setByProducer)
 }
 
@@ -85,4 +86,16 @@ func TestLockFileDigest(t *testing.T) {
 	require.Equal(t, []string{"uv.lock"}, files, "explicit lock files replace the detected ones")
 	_, _, err = lockFileDigest([]string{"missing.lock"}, patterns)
 	require.ErrorContains(t, err, "missing.lock")
+
+	absolute, err := filepath.Abs("uv.lock")
+	require.NoError(t, err)
+	files, _, err = lockFileDigest([]string{absolute}, patterns)
+	require.NoError(t, err)
+	require.Equal(t, []string{"uv.lock"}, files, "an absolute lock file is recorded as changed-file lists name it")
+	outside := filepath.Join(t.TempDir(), "uv.lock")
+	require.NoError(t, os.WriteFile(outside, []byte("lock"), 0644))
+	for _, file := range []string{outside, "../uv.lock"} {
+		_, _, err = lockFileDigest([]string{file}, patterns)
+		require.ErrorContains(t, err, "outside the repository", file)
+	}
 }

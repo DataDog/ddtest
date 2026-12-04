@@ -1008,7 +1008,7 @@ Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metad
 - `--output`: the inventory file.
 - `--job`: the CI job the command belongs to, such as `test (ubuntu-latest, 3.12)`. Without it, the job is named after the framework. Collect each command of a job with the same `--job`.
 - `--env-hash`: the job's environment hash, such as the one a test matrix runner computes. Empty without it.
-- `--lock-file`: a lock file the job installs from; repeat it for several. Without it, collect hashes the lock files it finds at the repository root: `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock` and `requirements*.txt`.
+- `--lock-file`: a lock file the job installs from, inside the repository; repeat it for several. It is recorded relative to the repository root, as changed-file lists name it. Without it, collect hashes the lock files it finds at the repository root: `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile.lock` and `requirements*.txt`.
 - `--image`: the digest of the image the job runs in. Without it, collect reads `CI_JOB_IMAGE`.
 
 #### The inventory
@@ -1063,5 +1063,5 @@ Datadog is asked about the inventory's repository, commit and worker identity, n
 
 An inventory is untrusted input, since repository code produced it.
 A command stays runnable when its inventory is incomplete, records collection errors, lacks its identity or unskippable files, or has keys, counts or a test digest that don't match its contents; a field the keys cover that this ddtest doesn't know is such a mismatch.
-An inventory of a schema version this ddtest doesn't know is ignored with a warning, and its job gets no decision.
+An inventory of a schema version this ddtest doesn't know can't be decided from: its job runs, whatever its other commands decide. When such an inventory doesn't even name its `identity.job`, any job may have a command select can't see, so no job gets a decision.
 Select fails, and leaves an existing selection file in place, when an inventory doesn't decode, is larger than 256 MiB uncompressed, has no repository or commit, names a git repository or commit other than its identity's, names a test or unskippable file outside the repository, or when two inventories name different repositories or the same command.

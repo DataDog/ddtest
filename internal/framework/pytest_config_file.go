@@ -49,8 +49,8 @@ func (p *PyTest) CommandConfigFile(args []string) string {
 			continue
 		}
 		if value, ok := strings.CutPrefix(arg, "-c"); ok && !strings.HasPrefix(arg, "--") {
-			// pytest takes the short option's value attached too, as -ccustom.ini.
-			explicit = value
+			// pytest takes the short option's value attached too, as -ccustom.ini or -c=custom.ini.
+			explicit = strings.TrimPrefix(value, "=")
 			continue
 		}
 		if slices.Contains(pytestValueOptions, arg) {
