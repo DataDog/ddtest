@@ -80,10 +80,13 @@ func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) e
 	return write(out, options.Output, selection)
 }
 
-// Collect collects the project's test command and writes its inventory to options.Output. It sends nothing to
-// Datadog. A failure leaves an existing inventory unchanged.
+// Collect collects the project's test command and writes its inventory to options.Output. With a Datadog API key,
+// it also uploads the checkout's git metadata, which select needs and can't upload without the checkout; without
+// one, it sends nothing to Datadog. A failure leaves an existing inventory unchanged.
 func (s *Selector) Collect(ctx context.Context, options Options) error {
+	uploaded := uploadGitMetadata()
 	inventory, err := s.collectProjectCommand(ctx, options)
+	waitGitMetadataUpload(uploaded)
 	if err != nil {
 		return err
 	}

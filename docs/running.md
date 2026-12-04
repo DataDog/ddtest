@@ -983,7 +983,7 @@ Collection needs the test environment; the decision needs Datadog credentials.
 To keep credentials out of the test environment, split the two:
 
 ```sh
-# in the test environment, at the repository root; no credentials needed
+# in the test environment, at the repository root
 ddtest collect --command '.venv/bin/python -m pytest tests/unit' --output inventory.json
 
 # where the credentials are; no checkout, test files or Python needed
@@ -1002,7 +1002,9 @@ ddtest select --inventory unit.json --inventory integration.json --output select
 
 It writes one inventory file: the checkout's git values, and for each job its commands with their collected tests, runtime configuration, unskippable files, and the identity their workers report.
 The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
-`collect` sends nothing to Datadog, and turns off the instrumentation telemetry of the command it collects.
+`collect` turns off the instrumentation telemetry of the command it collects.
+With `DD_API_KEY` set, `collect` uploads the checkout's git metadata to Datadog while it collects, as `plan` does; this is the only request it sends, and a failed upload is a warning.
+Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metadata must then reach Datadog from the checkout in another way, for example `datadog-ci git-metadata upload`.
 Only the variables that change the decision are recorded: `DD_SERVICE`, `DD_ENV`, `_CI_DD_ENV`, `DD_TAGS`, `_CI_DD_TAGS`, `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, `DD_TEST_OPTIMIZATION_RUNTIME_TAGS`, `DD_CIVISIBILITY_ITR_ENABLED`, `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING`, `_DD_CIVISIBILITY_ITR_SUITE_MODE`, and `DD_TEST_MANAGEMENT_ENABLED`.
 No other variable, and no credential, reaches the file.
 
@@ -1015,7 +1017,7 @@ Datadog is asked about the inventory's repository, commit and worker identity, n
 - `DD_CIVISIBILITY_ITR_ENABLED=false` and `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=true` apply and keep every command runnable. The select process can turn skipping off, never on.
 - When `DD_GIT_REPOSITORY_URL` or `DD_GIT_COMMIT_SHA` is set and differs from the inventory, select fails. Credentials in the URL are removed before the comparison.
 - Paths come from the inventory, relative to the collected repository's root, wherever select runs.
-- Select uploads no git metadata from its working directory. The commit's git metadata must reach Datadog from the checkout, as it does for any Test Impact Analysis run.
+- Select uploads no git metadata, since it has no checkout. Datadog gets the commit's git metadata from `collect` with `DD_API_KEY`, or from another upload from the checkout.
 
 An inventory is untrusted input, since repository code produced it.
 A command whose entry is incomplete, records collection errors, or lacks its identity or unskippable files stays runnable.

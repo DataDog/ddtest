@@ -772,3 +772,15 @@ func TestGetDisabledTestsFromNilTestManagementData(t *testing.T) {
 		t.Fatalf("expected no disabled tests for nil data, got %#v", disabled)
 	}
 }
+
+func TestUploadRepositoryChangesRequiresAConnection(t *testing.T) {
+	client := newTestOptimizationClient(nil, func(string, settings.TestSkippingLevel) api.Transport { return nil }, func() (int64, error) { return 7, nil })
+	if _, err := client.UploadRepositoryChanges(); err == nil {
+		t.Fatal("UploadRepositoryChanges() without a connection returned no error")
+	}
+
+	client = newTestOptimizationClient(&MockAPIClient{}, nil, func() (int64, error) { return 7, nil })
+	if bytes, err := client.UploadRepositoryChanges(); bytes != 7 || err != nil {
+		t.Fatalf("UploadRepositoryChanges() = %d, %v", bytes, err)
+	}
+}

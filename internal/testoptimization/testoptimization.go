@@ -92,6 +92,15 @@ func NewSuiteSelectionClient(tags map[string]string, checkout bool, telemetryCli
 	return client
 }
 
+// UploadRepositoryChanges uploads the git metadata of the checkout's selected commit that Datadog does not have yet,
+// so a process without the checkout can ask about the commit.
+func (c *TestOptimizationClient) UploadRepositoryChanges() (int64, error) {
+	if c.ensureAPITransport(autoDetectServiceName) == nil {
+		return 0, fmt.Errorf("testoptimization: no Datadog connection")
+	}
+	return c.uploadRepositoryChanges()
+}
+
 func NewTestOptimizationClientWithDependencies(apiTransport api.Transport) *TestOptimizationClient {
 	return newTestOptimizationClient(apiTransport, nil, func() (int64, error) { return 0, nil })
 }

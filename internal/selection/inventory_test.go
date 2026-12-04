@@ -135,7 +135,9 @@ func writeFixtureInventory(t *testing.T, path string, inventory any) {
 func TestCollectThenSelectEqualsSelectWithLiveCollection(t *testing.T) {
 	backend := newSkippableBackend(t)
 	inventory, sha := collectFixtureInventory(t)
-	require.False(t, backend.requested("/"), "collect must not contact Datadog")
+	require.False(t, backend.requested("/api/v2/libraries/"), "collect must not ask for decisions")
+	require.False(t, backend.requested("/api/v2/ci/"), "collect must not ask for decisions")
+	backend.paths = nil
 
 	var live bytes.Buffer
 	require.NoError(t, newFixtureSelector(t).Select(t.Context(), Options{Output: "live.json"}, &live))
@@ -168,6 +170,7 @@ func TestCollectWritesTheInventoryFormat(t *testing.T) {
 	clearIdentityVariables(t)
 	t.Setenv("DD_ENV", "ci")
 	t.Setenv("DD_TEST_MANAGEMENT_ENABLED", "true")
+	newSkippableBackend(t)
 	t.Setenv("DD_API_KEY", "secret-key")
 	t.Setenv("DD_TRACE_DEBUG", "true")
 	path, sha := collectFixtureInventory(t)
@@ -196,6 +199,22 @@ func TestCollectWritesTheInventoryFormat(t *testing.T) {
 	require.Equal(t, "tests/test_actual.py", command.Tests[0].SuiteSourceFile)
 	require.Equal(t, []string{}, command.UnskippableFiles)
 	require.Equal(t, "CPython", command.Configurations["runtime.name"])
+}
+
+func TestCollectUploadsGitMetadataWithAnAPIKey(t *testing.T) {
+	backend := newSkippableBackend(t)
+	collectFixtureInventory(t)
+	require.True(t, backend.requested(constants.SearchCommitsURLPath))
+	require.True(t, backend.requested(constants.SendPackFilesURLPath))
+	require.False(t, backend.requested("/api/v2/libraries/tests/services/setting"))
+	require.False(t, backend.requested("/api/v2/ci/tests/skippable"))
+}
+
+func TestCollectWithoutAnAPIKeySendsNothing(t *testing.T) {
+	backend := newSkippableBackend(t)
+	t.Setenv("DD_API_KEY", "")
+	collectFixtureInventory(t)
+	require.Empty(t, backend.paths)
 }
 
 func TestCollectFailureLeavesTheExistingInventory(t *testing.T) {

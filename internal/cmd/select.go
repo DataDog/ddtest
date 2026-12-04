@@ -141,8 +141,8 @@ func runSelection(cmd *cobra.Command, telemetryClient telemetry.Client) error {
 	return selection.New(p, fw, telemetryClient).Select(commandContext(cmd), collectionOptions(cmd), cmd.OutOrStdout())
 }
 
-// runCollection writes the project's inventory. Collection sends nothing to Datadog, and neither does the tracer
-// inside the collected command.
+// runCollection writes the project's inventory. Collection sends Datadog only the checkout's git metadata, and only
+// with an API key; the tracer inside the collected command sends nothing.
 func runCollection(cmd *cobra.Command) error {
 	if err := os.Setenv("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false"); err != nil {
 		return err

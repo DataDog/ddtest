@@ -3,6 +3,7 @@ package selection
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -182,4 +183,36 @@ func repositoryCheckout() (collectedCheckout, error) {
 		tags[key] = selected[key]
 	}
 	return collectedCheckout{RepositoryURL: tags[constants.GitRepositoryURL], Tags: tags}, nil
+}
+
+// gitMetadataUploadTimeout bounds how long collection waits for the git metadata upload, as plan does.
+const gitMetadataUploadTimeout = time.Minute
+
+// uploadGitMetadata uploads the checkout's git metadata, while collection runs, when a Datadog API key is set.
+// The returned channel closes when the upload ends. A failed upload is a warning, as it is for plan.
+func uploadGitMetadata() <-chan struct{} {
+	done := make(chan struct{})
+	if os.Getenv(constants.APIKeyEnvironmentVariable) == "" {
+		slog.Debug("No Datadog API key; collect uploads no git metadata")
+		close(done)
+		return done
+	}
+	go func() {
+		defer close(done)
+		bytes, err := testoptimization.NewTestOptimizationClient().UploadRepositoryChanges()
+		if err != nil {
+			slog.Warn("Failed to upload git metadata", "error", err)
+			return
+		}
+		slog.Debug("Uploaded git metadata", "bytes", bytes)
+	}()
+	return done
+}
+
+func waitGitMetadataUpload(done <-chan struct{}) {
+	select {
+	case <-done:
+	case <-time.After(gitMetadataUploadTimeout):
+		slog.Warn("Timed out waiting for the git metadata upload")
+	}
 }
