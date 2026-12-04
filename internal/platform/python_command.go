@@ -166,6 +166,12 @@ func (p *Python) CommandPackages(ctx context.Context, argv []string, framework, 
 	return packages, nil
 }
 
+// ResetCommandEnvironment reads the framework's base environment, such as PYTEST_ADDOPTS, from the process again.
+// Collection calls it once a command's environment is applied, and again once it is restored.
+func (p *Python) ResetCommandEnvironment() {
+	p.frameworkEnv = p.baseEnv()
+}
+
 // CommandLockFiles are the lock files a Python job may install from, as patterns relative to the repository root.
 func (p *Python) CommandLockFiles() []string {
 	return []string{"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "requirements*.txt"}

@@ -21,12 +21,15 @@ var collectionRootFlags = []string{"platform", "framework", "command", "test-ski
 func addSelectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write CI command decisions as JSON")
 	cmd.Flags().StringArray("inventory", nil, "Decide from an inventory that ddtest collect wrote, instead of collecting (repeat for inventories collected in different places)")
+	cmd.Flags().String("commands", "", "Collect and decide the commands that a JSON commands file lists for each CI job, instead of the project's test command")
 	cmd.Flags().String("changed-files", "", "With --inventory: a file listing the paths changed between the inventories' commits and the selected commit, one per line, such as git diff --name-only --no-renames writes (-z output works too); a change that can affect collection keeps an earlier commit's inventory from skipping")
 	showOnlyCollectionRootFlags(cmd)
 }
 
 func addCollectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write the collected test commands as an inventory JSON file")
+	cmd.Flags().String("commands", "", "Collect the commands that a JSON commands file lists for each CI job, instead of the project's test command; requires --output-dir")
+	cmd.Flags().String("output-dir", "", "With --commands: write one inventory per command to this directory, as <id>.json.gz")
 	cmd.Flags().String("job", "", "Name of the collected CI job and its command in the inventory and the selection (default: the framework name); give each collection that select reads together its own name")
 	cmd.Flags().String("env-hash", "", "Environment hash of the CI job, such as a test matrix runner computes, recorded in the inventory's identity")
 	cmd.Flags().StringArray("lock-file", nil, "Lock file the job installs from (repeatable; default: the platform's lock files at the repository root)")
@@ -78,9 +81,36 @@ func selectInventories(cmd *cobra.Command) []string {
 	return inventories
 }
 
+// validateCommandsArguments rejects the collection flags a commands file replaces: the command, its test selection,
+// and, for collect, the job and environment hash, which each listed command carries.
+func validateCommandsArguments(cmd *cobra.Command, args []string, replaced ...string) error {
+	if len(args) != 0 || settings.GetTestsLocation() != "" {
+		return fmt.Errorf("%s --commands takes each command's tests from its argv, so drop the test patterns", cmd.Name())
+	}
+	var conflicting []string
+	for _, name := range append([]string{"command"}, replaced...) {
+		if flag := cmd.Flags().Lookup(name); flag != nil && flag.Changed {
+			conflicting = append(conflicting, "--"+name)
+		}
+	}
+	if len(conflicting) > 0 {
+		return fmt.Errorf("%s --commands takes every command from the file, so drop %s", cmd.Name(), strings.Join(conflicting, ", "))
+	}
+	return validateCollectionArguments(cmd, args)
+}
+
 func validateSelectArguments(cmd *cobra.Command, args []string) error {
 	if selectFlag(cmd, "output") == "" {
 		return fmt.Errorf("select requires --output")
+	}
+	if selectFlag(cmd, "commands") != "" {
+		if len(selectInventories(cmd)) > 0 {
+			return fmt.Errorf("select takes --commands or --inventory, not both")
+		}
+		if cmd.Flags().Changed("changed-files") {
+			return fmt.Errorf("select --changed-files requires --inventory")
+		}
+		return validateCommandsArguments(cmd, args)
 	}
 	if len(selectInventories(cmd)) == 0 && cmd.Flags().Changed("changed-files") {
 		return fmt.Errorf("select --changed-files requires --inventory")
@@ -101,6 +131,15 @@ func validateSelectArguments(cmd *cobra.Command, args []string) error {
 }
 
 func validateCollectArguments(cmd *cobra.Command, args []string) error {
+	if selectFlag(cmd, "commands") != "" {
+		if selectFlag(cmd, "output-dir") == "" {
+			return fmt.Errorf("collect --commands requires --output-dir")
+		}
+		return validateCommandsArguments(cmd, args, "output", "job", "env-hash")
+	}
+	if cmd.Flags().Changed("output-dir") {
+		return fmt.Errorf("collect --output-dir requires --commands")
+	}
 	if selectFlag(cmd, "output") == "" {
 		return fmt.Errorf("collect requires --output")
 	}
@@ -146,7 +185,15 @@ func runSelection(cmd *cobra.Command, telemetryClient telemetry.Client) error {
 	if err != nil {
 		return err
 	}
-	return selection.New(p, fw, telemetryClient).Select(commandContext(cmd), collectionOptions(cmd), cmd.OutOrStdout())
+	selector := selection.New(p, fw, telemetryClient)
+	if file := selectFlag(cmd, "commands"); file != "" {
+		commands, err := selection.ReadCommands(file)
+		if err != nil {
+			return err
+		}
+		return selector.SelectCommands(commandContext(cmd), collectionOptions(cmd), commands, cmd.OutOrStdout())
+	}
+	return selector.Select(commandContext(cmd), collectionOptions(cmd), cmd.OutOrStdout())
 }
 
 // runCollection writes the project's inventory. Collection sends Datadog only the checkout's git metadata, and only
@@ -166,5 +213,13 @@ func runCollection(cmd *cobra.Command) error {
 	if options.LockFiles, err = cmd.Flags().GetStringArray("lock-file"); err != nil {
 		return err
 	}
-	return selection.New(p, fw, telemetry.NoopClient()).Collect(commandContext(cmd), options, cmd.OutOrStdout())
+	selector := selection.New(p, fw, telemetry.NoopClient())
+	if file := selectFlag(cmd, "commands"); file != "" {
+		commands, err := selection.ReadCommands(file)
+		if err != nil {
+			return err
+		}
+		return selector.CollectCommands(commandContext(cmd), options, commands, selectFlag(cmd, "output-dir"), cmd.OutOrStdout())
+	}
+	return selector.Collect(commandContext(cmd), options, cmd.OutOrStdout())
 }

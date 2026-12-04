@@ -38,6 +38,7 @@ type CommandPlatform interface {
 	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
 	CommandPackages(ctx context.Context, argv []string, framework, pluginGroup string) (platform.CommandPackages, error)
 	CommandLockFiles() []string
+	ResetCommandEnvironment()
 	FrameworkArguments(name string, argv []string) ([]string, bool)
 }
 
@@ -57,9 +58,39 @@ var startupEnviron = os.Environ()
 // collectionEnviron returns the collection environment the inventory records.
 var collectionEnviron = func() []string { return startupEnviron }
 
-// collectProjectCommand collects the project's test command into an inventory. environ is the collection
-// environment as ddtest received it.
+// collectProjectCommand collects the project's test command, from --command or the framework's default, into an
+// inventory. environ is the collection environment as ddtest received it.
 func (s *Selector) collectProjectCommand(ctx context.Context, options Options, environ []string) (Inventory, error) {
+	executable, args := s.framework.Command()
+	job := options.Job
+	if job == "" {
+		job = s.framework.Name()
+	}
+	command := CallerCommand{Job: job, EnvHash: options.EnvHash, Argv: append([]string{executable}, args...), Cwd: "."}
+	return s.collectCommand(ctx, options, command, environ)
+}
+
+// collectCallerCommand collects one command of a commands file, with its env applied as its job sets it. The
+// platform reads its environment again, since it read it when it detected the framework.
+func (s *Selector) collectCallerCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
+	reset := func() {}
+	if commandPlatform, ok := s.platform.(CommandPlatform); ok {
+		reset = commandPlatform.ResetCommandEnvironment
+	}
+	defer reset()
+	var inventory Inventory
+	err := withCommandEnvironment(command.Env, func() error {
+		reset()
+		var err error
+		inventory, err = s.collectCommand(ctx, options, command, overlayEnviron(environ, command.Env))
+		return err
+	})
+	return inventory, err
+}
+
+// collectCommand collects command into an inventory. environ is the command's environment as its job runs it,
+// before collection changes anything; the process environment holds the same values while it runs.
+func (s *Selector) collectCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
 	mode := options.TestSkippingLevel
 	commandPlatform, ok := s.platform.(CommandPlatform)
 	if !ok {
@@ -79,12 +110,7 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 	if err != nil {
 		return Inventory{}, err
 	}
-	executable, args := fw.Command()
-	argv := append([]string{executable}, args...)
-	job := options.Job
-	if job == "" {
-		job = fw.Name()
-	}
+	argv, job := command.Argv, command.Job
 	identity := collectionIdentity()
 	lockFiles, lockSHA256, err := lockFileDigest(options.LockFiles, commandPlatform.CommandLockFiles())
 	if err != nil {
@@ -98,7 +124,8 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 	inventory := Inventory{
 		SchemaVersion: InventorySchemaVersion,
 		Identity: InventoryIdentity{Repo: repositoryName(checkout.RepositoryURL), Commit: checkout.Tags[constants.GitCommitSHA],
-			Job: job, EnvHash: options.EnvHash, Argv: argv, Cwd: "."},
+			Job: job, EnvHash: command.EnvHash, Argv: argv, Cwd: filepath.ToSlash(filepath.Clean(command.Cwd))},
+		CommandID: command.ID,
 		Inputs: InventoryInputs{LockFiles: lockFiles, LockSHA256: lockSHA256, Image: image, Configurations: map[string]string{},
 			Plugins: map[string]string{}, Env: env, EnvExcluded: excluded, EnvSetByProducer: setByProducer},
 		Producer: InventoryProducer{Name: "ddtest", Version: buildinfo.CurrentVersion(), CreatedAt: time.Now().UTC().Format(time.RFC3339)},
@@ -108,7 +135,9 @@ func (s *Selector) collectProjectCommand(ctx context.Context, options Options, e
 		Errors: []string{},
 	}
 	frameworkArgs, runsFramework := commandPlatform.FrameworkArguments(fw.Name(), argv)
-	if !runsFramework {
+	if inventory.Identity.Cwd != "." {
+		inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
+	} else if !runsFramework {
 		inventory.Errors = append(inventory.Errors, "command planning requires a "+fw.Name()+" invocation")
 	} else if reason := suitePlanningPolicy(identity); reason != "" {
 		inventory.Errors = append(inventory.Errors, reason)
