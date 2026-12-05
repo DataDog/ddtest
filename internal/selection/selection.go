@@ -67,6 +67,8 @@ type Selector struct {
 	platform        platform.Platform
 	framework       framework.Framework
 	telemetryClient telemetry.Client
+	// commandRunner is the platform's repository runner, once a command runs in it.
+	commandRunner commandRunner
 }
 
 // New returns a Selector for the selected platform and framework.

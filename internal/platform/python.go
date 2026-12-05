@@ -41,6 +41,8 @@ const (
 	requiredPackageVersion = "4.11.0"
 	pytestAddOptsEnvVar    = "PYTEST_ADDOPTS"
 	pytestDefaultAddOpts   = "--ddtrace"
+	// pytestCollectOnlyAddOpts collects without running fixtures or tests.
+	pytestCollectOnlyAddOpts = "--collect-only"
 )
 
 type Python struct {
@@ -304,6 +306,12 @@ func (p *Python) RunEnv(options framework.RuntimeOptions) (map[string]string, er
 	return env, nil
 }
 
+// PythonDiscoveryAddOpts are the pytest options full discovery adds to PYTEST_ADDOPTS: the SDK plugin, and
+// collection without running tests. A worker whose environment sets its own PYTEST_ADDOPTS adds them again.
+func PythonDiscoveryAddOpts() string {
+	return pytestDefaultAddOpts + " " + pytestCollectOnlyAddOpts
+}
+
 func (p *Python) DiscoveryEnv(_ context.Context, kind framework.DiscoveryKind, options framework.RuntimeOptions) (map[string]string, error) {
 	switch kind {
 	case framework.FileDiscovery:
@@ -314,7 +322,7 @@ func (p *Python) DiscoveryEnv(_ context.Context, kind framework.DiscoveryKind, o
 			return nil, err
 		}
 		// Collect without running fixtures or tests, even when the SDK plugin is disabled.
-		env[pytestAddOptsEnvVar] = strings.TrimSpace(env[pytestAddOptsEnvVar] + " --collect-only")
+		env[pytestAddOptsEnvVar] = strings.TrimSpace(env[pytestAddOptsEnvVar] + " " + pytestCollectOnlyAddOpts)
 		return env, nil
 	default:
 		return nil, fmt.Errorf("unknown discovery kind: %d", kind)

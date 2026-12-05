@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,13 +30,15 @@ import (
 
 // CommandPlatform is what a platform provides so select can collect its test commands: the arguments a command
 // passes to a framework, the environment name and skipping level the command's workers report, the runtime tags
-// and installed packages of the interpreter the command runs, and the lock files a job installs from. Python
-// implements it; another platform joins select by implementing it.
+// and installed packages of the interpreter the command runs, or the configurations of the runtime tags measured
+// where a repository runner runs it, and the lock files a job installs from. Python implements it; another platform
+// joins select by implementing it.
 type CommandPlatform interface {
 	platform.Platform
 	CommandEnvironmentName() string
 	CommandTestSkippingLevel(override settings.TestSkippingLevel) settings.TestSkippingLevel
 	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
+	MeasuredCommandConfigurations(measured map[string]string) (map[string]string, error)
 	CommandPackages(ctx context.Context, argv []string, framework, pluginGroup string) (platform.CommandPackages, error)
 	CommandLockFiles() []string
 	ResetCommandEnvironment()
@@ -134,8 +137,18 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 			Variables: identity, Git: checkout.Tags},
 		Errors: []string{},
 	}
+	inventory.Identity.Runner = command.Runner
 	frameworkArgs, runsFramework := commandPlatform.FrameworkArguments(fw.Name(), argv)
-	if inventory.Identity.Cwd != "." {
+	if command.Runner != nil {
+		if inventory.Identity.Cwd != "." {
+			inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
+		} else {
+			inventory.Errors = append(inventory.Errors, s.collectInRunner(ctx, &inventory, commandPlatform, collector, *command.Runner, mode, checkout.RepositoryURL)...)
+		}
+		if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
+			return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
+		}
+	} else if inventory.Identity.Cwd != "." {
 		inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
 	} else if !runsFramework {
 		inventory.Errors = append(inventory.Errors, "command planning requires a "+fw.Name()+" invocation")
@@ -179,6 +192,61 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 		return Inventory{}, err
 	}
 	return inventory, ctx.Err()
+}
+
+// collectInRunner collects a command that runs its tests in a repository runner's environment. The runner prepares
+// the environment and runs ddtest's worker there, which reports what the command runs with: its interpreter's
+// runtime and packages, and the identity and skipping controls its environment sets, which the inventory records
+// instead of ddtest's own. It returns the collection's errors.
+func (s *Selector) collectInRunner(ctx context.Context, inventory *Inventory, commandPlatform CommandPlatform, collector CommandFramework, reference RunnerReference, mode settings.TestSkippingLevel, repositoryURL string) []string {
+	runner, err := s.runner()
+	if err != nil {
+		return []string{err.Error()}
+	}
+	invocation, err := runner.resolve(ctx, reference)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	frameworkArgs, runsFramework := commandPlatform.FrameworkArguments(s.framework.Name(), invocation.Argv)
+	if !runsFramework {
+		return []string{"command planning requires a " + s.framework.Name() + " invocation; the runner runs " + strconv.Quote(invocation.Command)}
+	}
+	// The worker reports the identity variables and the framework options the runner gives the command.
+	variables := append(slices.Clone(inventoryIdentityVariables), "PYTEST_ADDOPTS")
+	collection, err := runner.collect(ctx, invocation, s.framework.Name(), collector.CommandPluginGroup(), variables)
+	if err != nil {
+		return []string{"full discovery failed: " + err.Error()}
+	}
+	inventory.Inputs.VenvSHA256 = sha256Hex([]byte(strings.Join(collection.Packages.Distributions, "\n")))
+	inventory.Inputs.Plugins = collection.Packages.Plugins
+	// The measured runtime is checked against the environment before any runtime tags name the workers' runtime.
+	if measured := collection.RuntimeTags["runtime.version"]; !runnerVersionMatches(measured, invocation.RuntimeVersion) {
+		return []string{fmt.Sprintf("the runner environment declares runtime %s, but its command collects with %s %s", invocation.RuntimeVersion, collection.RuntimeTags["runtime.name"], measured)}
+	}
+	var problems []string
+	withExactEnvironment(variables, collection.Variables, func() {
+		identity := collectionIdentity()
+		inventory.Datadog.Variables = identity
+		inventory.Datadog.Service = runmetadata.ResolveServiceName(repositoryURL)
+		inventory.Datadog.Env = commandPlatform.CommandEnvironmentName()
+		inventory.Datadog.TestLevel = commandPlatform.CommandTestSkippingLevel(mode).String()
+		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
+		if reason := suitePlanningPolicy(identity); reason != "" {
+			problems = append(problems, reason)
+		}
+		tags, err := commandPlatform.MeasuredCommandConfigurations(collection.RuntimeTags)
+		if err != nil {
+			problems = append(problems, "runtime configuration unavailable: "+err.Error())
+		} else {
+			inventory.Inputs.Configurations = tags
+		}
+	})
+	inventory.Tests = collection.Tests
+	if len(collection.Tests) == 0 {
+		problems = append(problems, "full discovery returned no tests")
+	}
+	inventory.UnskippableFiles = unskippableFiles(s.framework, candidateTestFiles(collection.Tests))
+	return problems
 }
 
 // inheritedFrameworkArgs are the arguments pytest reads from PYTEST_ADDOPTS before the command's own.

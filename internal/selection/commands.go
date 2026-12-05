@@ -24,7 +24,8 @@ type CommandsFile struct {
 }
 
 // CallerCommand is one test command of a CI job, as the job runs it. Env holds the variables the job sets for the
-// command, on top of ddtest's own environment.
+// command, on top of ddtest's own environment. Runner names the repository runner environment the command runs its
+// tests in, when the job runs them through the repository's own runner instead of calling the framework itself.
 type CallerCommand struct {
 	ID      string            `json:"id"`
 	Job     string            `json:"job"`
@@ -32,6 +33,18 @@ type CallerCommand struct {
 	Argv    []string          `json:"argv"`
 	Cwd     string            `json:"cwd"`
 	Env     map[string]string `json:"env"`
+	Runner  *RunnerReference  `json:"runner,omitempty"`
+}
+
+// RunnerReference names one test invocation of a repository runner: an environment of one of its suites, as the
+// runner lists them. Collection runs it inside that environment, which the runner prepares itself.
+type RunnerReference struct {
+	Suite       string `json:"suite"`
+	Environment string `json:"environment"`
+	// Invocation is the index of the environment's test command, when it runs more than one.
+	Invocation *int `json:"invocation,omitempty"`
+	// Args are the arguments the job passes through the runner to the test command.
+	Args []string `json:"args,omitempty"`
 }
 
 // commandIDPattern keeps a command ID usable as a file name.
@@ -86,6 +99,14 @@ func ReadCommands(path string) ([]CallerCommand, error) {
 		} else if !filepath.IsLocal(command.Cwd) && filepath.Clean(command.Cwd) != "." {
 			return nil, fmt.Errorf("%s: cwd %q must be a path inside the repository", where, command.Cwd)
 		}
+		if runner := command.Runner; runner != nil {
+			if strings.TrimSpace(runner.Suite) == "" || strings.TrimSpace(runner.Environment) == "" {
+				return nil, fmt.Errorf("%s: runner needs a suite and an environment", where)
+			}
+			if runner.Invocation != nil && *runner.Invocation < 0 {
+				return nil, fmt.Errorf("%s: runner invocation %d is no index", where, *runner.Invocation)
+			}
+		}
 		for _, name := range slices.Sorted(maps.Keys(command.Env)) {
 			if !variableNamePattern.MatchString(name) {
 				return nil, fmt.Errorf("%s: env name %q is not a variable name", where, name)
@@ -126,6 +147,36 @@ func withCommandEnvironment(env map[string]string, fn func() error) error {
 		settings.Init()
 	}()
 	return fn()
+}
+
+// withExactEnvironment runs fn with the process environment's names set to values, and unset where values has
+// none, and with settings read again. It restores the process environment and settings afterwards.
+func withExactEnvironment(names []string, values map[string]string, fn func()) {
+	previous := map[string]*string{}
+	for _, name := range names {
+		if old, exists := os.LookupEnv(name); exists {
+			previous[name] = &old
+		} else {
+			previous[name] = nil
+		}
+		if value, exists := values[name]; exists {
+			_ = os.Setenv(name, value)
+		} else {
+			_ = os.Unsetenv(name)
+		}
+	}
+	settings.Init()
+	defer func() {
+		for name, value := range previous {
+			if value == nil {
+				_ = os.Unsetenv(name)
+			} else {
+				_ = os.Setenv(name, *value)
+			}
+		}
+		settings.Init()
+	}()
+	fn()
 }
 
 // overlayEnviron is environ with env's values in place of its own.

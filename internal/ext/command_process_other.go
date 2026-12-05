@@ -21,3 +21,11 @@ func signalCommand(cmd *exec.Cmd, signal os.Signal) error {
 	}
 	return cmd.Process.Signal(signal)
 }
+
+// ConfigureProcessTree is a no-op where processes have no groups.
+func ConfigureProcessTree(cmd *exec.Cmd) {}
+
+// KillProcessTree kills cmd's process where processes have no groups.
+func KillProcessTree(cmd *exec.Cmd) {
+	_ = signalCommand(cmd, os.Kill)
+}

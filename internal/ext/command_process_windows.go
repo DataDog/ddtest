@@ -24,3 +24,11 @@ func signalCommand(cmd *exec.Cmd, _ os.Signal) error {
 	// instead of waiting through a grace period that cannot succeed.
 	return cmd.Process.Kill()
 }
+
+// ConfigureProcessTree is a no-op on Windows, where cancellation kills the process itself.
+func ConfigureProcessTree(cmd *exec.Cmd) {}
+
+// KillProcessTree kills cmd's process on Windows.
+func KillProcessTree(cmd *exec.Cmd) {
+	_ = signalCommand(cmd, os.Kill)
+}

@@ -44,3 +44,15 @@ func signalCommand(cmd *exec.Cmd, signal os.Signal) error {
 	}
 	return nil
 }
+
+// ConfigureProcessTree starts cmd in its own process group, and cancels it by killing the whole group, so a timeout
+// also stops the descendants it started.
+func ConfigureProcessTree(cmd *exec.Cmd) {
+	configureCommandProcess(cmd)
+}
+
+// KillProcessTree kills what is left of cmd's process group once cmd returned, such as a descendant that kept running
+// after cmd exited.
+func KillProcessTree(cmd *exec.Cmd) {
+	_ = signalCommand(cmd, os.Kill)
+}

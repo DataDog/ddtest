@@ -78,7 +78,10 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			job.Variables = workerVariables(collected)
 			command := catalogCommand(collected)
 			if command.Unresolved == "" && !strings.EqualFold(inventory.Identity.Commit, commit) {
-				if file := collectionChange(inventory, changed); file != "" {
+				// A runner's own definitions, wherever the repository keeps them, decide what its command collects.
+				if inventory.Identity.Runner != nil {
+					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and a repository runner's definitions can change what its command collects"
+				} else if file := collectionChange(inventory, changed); file != "" {
 					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and " + file + " changed since, which can change the collected tests"
 				}
 			}
