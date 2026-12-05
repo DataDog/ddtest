@@ -181,7 +181,10 @@ func TestCollectCommandsInARunnerEnvironment(t *testing.T) {
 		inventory.Datadog.Variables, "the identity is the one the runner gives the command")
 	require.NotEmpty(t, inventory.Inputs.VenvSHA256)
 
-	require.Contains(t, readLines(t, "entry-point-calls.txt"), "-c", "the interpreter the entry point names is probed")
+	entryPointCalls := readLines(t, "entry-point-calls.txt")
+	require.Contains(t, entryPointCalls, "-c", "the interpreter the entry point names is probed")
+	require.True(t, strings.HasSuffix(entryPointCalls[0], "pytest"), "the probes run after the command, which may install dependencies as it starts: %v", entryPointCalls)
+	require.Equal(t, []string{"-c", "-c"}, entryPointCalls[1:])
 	_, err := os.Stat("python-calls.txt")
 	require.True(t, os.IsNotExist(err), "the python on PATH is not the one pytest runs")
 	require.Equal(t, []string{"dummy_key"}, readLines(t, "api-keys.txt")[:1], "the runner never gets the Datadog key")
@@ -309,11 +312,14 @@ func TestRunnerListingIsBounded(t *testing.T) {
 	require.ErrorContains(t, err, "runner listing exceeds 64 bytes")
 
 	pythonRunnerListingWaitDelay = 100 * time.Millisecond
-	planTestFile(t, "scripts/uv-run-script", "#!/bin/sh\nsleep 30 &\necho '{\"suites\":[]}'\n")
+	planTestFile(t, "scripts/uv-run-script", "#!/bin/sh\nsleep 30 &\necho $! > child.pid\necho '{\"suites\":[]}'\n")
 	started := time.Now()
 	_, err = newPythonRunner().resolve(t.Context(), RunnerReference{Suite: "unit", Environment: "env-unit"})
 	require.Error(t, err, "a descendant holding the output open fails the listing")
 	require.Less(t, time.Since(started), 10*time.Second, "the listing does not wait for the descendant")
+	pid := readLines(t, "child.pid")[0]
+	require.Eventually(t, func() bool { return exec.Command("kill", "-0", pid).Run() != nil }, 5*time.Second, 50*time.Millisecond,
+		"the descendant doesn't outlive the listing")
 }
 
 func TestCappedOutputHasNoReadFrom(t *testing.T) {

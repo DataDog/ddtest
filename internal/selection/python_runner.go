@@ -144,9 +144,14 @@ func (r *pythonRunner) listing(ctx context.Context) (pythonRunnerListing, error)
 	// The runner is repository code, which never gets Datadog keys; listing needs none.
 	cmd.Env = overlayEnviron(slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "DD_APP_KEY=") }),
 		map[string]string{"DD_API_KEY": discovery.BaseEnv()["DD_API_KEY"]})
-	// A descendant that keeps the output pipes open must not hold the listing past its exit or its timeout.
+	// A descendant that keeps the output pipes open must not hold the listing past its exit or its timeout, nor
+	// outlive it: the listing runs in its own process group, which a timeout kills, and what is left of it is killed
+	// once the listing returns.
 	cmd.WaitDelay = pythonRunnerListingWaitDelay
-	if err := cmd.Run(); err != nil {
+	ext.ConfigureProcessTree(cmd)
+	err = cmd.Run()
+	ext.KillProcessTree(cmd)
+	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == pythonRunnerUnsupported {
 			return pythonRunnerListing{}, fmt.Errorf("runner listing unavailable: %s", strings.TrimSpace(diagnostic.String()))
