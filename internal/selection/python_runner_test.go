@@ -318,8 +318,11 @@ func TestRunnerListingIsBounded(t *testing.T) {
 	require.Error(t, err, "a descendant holding the output open fails the listing")
 	require.Less(t, time.Since(started), 10*time.Second, "the listing does not wait for the descendant")
 	pid := readLines(t, "child.pid")[0]
-	require.Eventually(t, func() bool { return exec.Command("kill", "-0", pid).Run() != nil }, 5*time.Second, 50*time.Millisecond,
-		"the descendant doesn't outlive the listing")
+	// Where nothing reaps orphans, as in some containers, the killed descendant stays a zombie.
+	require.Eventually(t, func() bool {
+		status, err := exec.Command("ps", "-o", "stat=", "-p", pid).Output()
+		return err != nil || strings.HasPrefix(strings.TrimSpace(string(status)), "Z")
+	}, 5*time.Second, 50*time.Millisecond, "the descendant doesn't outlive the listing")
 }
 
 func TestCappedOutputHasNoReadFrom(t *testing.T) {
