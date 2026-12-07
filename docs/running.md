@@ -944,7 +944,7 @@ ddtest select --output selection.json
 ```
 
 This mode currently supports Python with pytest.
-It detects the platform and framework, collects the actual command, and requests suite-level TIA decisions.
+It detects the platform and framework, collects the actual command, and requests TIA decisions at the command's test level.
 Collection imports project modules and runs collection hooks, but it does not execute test bodies.
 Pytest receives the original arguments, configuration, and inherited options.
 
@@ -964,7 +964,16 @@ The decision reads that list instead of reading the files again.
 
 The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
 It records a decision and reason for each command and job.
-A command can skip only when every collected suite can skip.
+The test level is the one the command's ddtrace skips at: `suite` when `_DD_CIVISIBILITY_ITR_SUITE_MODE` is true or unset, and `test` when it is false.
+`--test-skipping-mode suite` or `--test-skipping-mode test` sets it explicitly; it must match the level the job's ddtrace runs at.
+The inventory records it as `datadog.test_level`, and each command records it as `test_level` in the selection.
+The selection's `test_level` is the level of all its commands, or `mixed` when they differ.
+Commands at different levels each ask Datadog at their own level.
+
+At suite level, a file stays runnable while one of its suites is not skippable.
+At test level, Datadog's skippable tests are matched one by one by module, suite, name and parameters, and a file stays runnable while one of its tests is not skippable.
+A command can skip only when no file is left to run.
+A command that runs, runs unchanged: at test level, ddtrace skips its remaining skippable tests as it runs.
 Discovery failures, empty inventories, incomplete identities, and disabled skipping keep the command runnable.
 With `--strict-discovery`, collection failures stop planning without replacing an existing selection file.
 Unskippable markers and Attempt to Fix tests also require execution.

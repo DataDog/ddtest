@@ -8,8 +8,11 @@ import (
 	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/DataDog/ddtest/internal/selection"
+	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -181,4 +184,34 @@ func TestCommandsFileArguments(t *testing.T) {
 	err := root.Execute()
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "drop", "--runtime-tags still applies to every listed command")
+}
+
+func TestCollectionAcceptsBothTestSkippingLevels(t *testing.T) {
+	for _, level := range []settings.TestSkippingLevel{settings.TestSkippingLevelSuite, settings.TestSkippingLevelTest} {
+		for _, name := range []string{"select", "collect"} {
+			t.Run(name+" "+level.String(), func(t *testing.T) {
+				viper.Set("test_skipping_mode", level)
+				settings.Init()
+				t.Cleanup(func() { viper.Reset(); settings.Init() })
+				var options selection.Options
+				sub := &cobra.Command{Use: name, Args: validateSelectArguments, RunE: func(cmd *cobra.Command, _ []string) error {
+					options = collectionOptions(cmd)
+					return nil
+				}}
+				if name == "collect" {
+					sub.Args = validateCollectArguments
+					addCollectFlags(sub)
+				} else {
+					addSelectFlags(sub)
+				}
+				root := &cobra.Command{Use: "ddtest"}
+				root.PersistentFlags().String("test-skipping-mode", "test", "")
+				root.AddCommand(sub)
+				root.SetArgs([]string{name, "--test-skipping-mode", level.String(), "--output", "out.json"})
+				root.SilenceUsage, root.SilenceErrors = true, true
+				require.NoError(t, root.Execute())
+				require.Equal(t, level, options.TestSkippingLevel)
+			})
+		}
+	}
 }

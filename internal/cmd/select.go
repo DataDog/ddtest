@@ -162,9 +162,6 @@ func validateCollectionArguments(cmd *cobra.Command, args []string) error {
 	if len(args) != 0 || settings.GetTestsLocation() != "" || settings.GetTestDiscoveryCache() != "" {
 		return fmt.Errorf("%s takes test selection from the command arguments", cmd.Name())
 	}
-	if cmd.Flags().Changed("test-skipping-mode") && settings.GetTestSkippingLevel() != settings.TestSkippingLevelSuite {
-		return fmt.Errorf("%s supports suite level only", cmd.Name())
-	}
 	return nil
 }
 

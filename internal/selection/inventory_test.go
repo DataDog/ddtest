@@ -25,11 +25,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// skippableBackend answers like Datadog with the collector fixture's suite skippable, and records the requests.
+// skippableBackend answers like Datadog with the collector fixture's suite skippable, or, when byLevel is set, with
+// its response for the requested test level, and records the requests.
 type skippableBackend struct {
 	mu        sync.Mutex
 	paths     []string
 	skippable []map[string]any
+	byLevel   map[string]string
 }
 
 func newSkippableBackend(t *testing.T) *skippableBackend {
@@ -49,8 +51,15 @@ func newSkippableBackend(t *testing.T) *skippableBackend {
 			require.NoError(t, json.Unmarshal(body, &request))
 			backend.mu.Lock()
 			backend.skippable = append(backend.skippable, request)
+			response := `{"data":[{"type":"suite","attributes":{"suite":"actual-suite","configurations":{"test.bundle":"actual.module"}}}]}`
+			if backend.byLevel != nil {
+				response = `{"data":[]}`
+				if answer, exists := backend.byLevel[requestedTestLevel(request)]; exists {
+					response = answer
+				}
+			}
 			backend.mu.Unlock()
-			_, _ = w.Write([]byte(`{"data":[{"type":"suite","attributes":{"suite":"actual-suite","configurations":{"test.bundle":"actual.module"}}}]}`))
+			_, _ = w.Write([]byte(response))
 		case "/api/v2/ci/ddtest/test_suite_durations":
 			_, _ = w.Write([]byte(`{"data":{"attributes":{"test_suites":{"actual.module":{"actual-suite":{"source_file":"tests/test_actual.py"}}}}}}`))
 		default:

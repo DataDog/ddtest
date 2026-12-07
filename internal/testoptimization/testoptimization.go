@@ -72,13 +72,14 @@ func NewTestOptimizationClientWithTelemetry(testSkippingLevel settings.TestSkipp
 	return client
 }
 
-// NewSuiteSelectionClient owns a worker configuration and does not write response caches. Without a checkout
-// it uploads no git metadata, since the process's working directory is not the repository the tags name.
-func NewSuiteSelectionClient(tags map[string]string, checkout bool, telemetryClient telemetry.Client) *TestOptimizationClient {
+// NewSelectionClient asks for skippables at testSkippingLevel, owns a worker configuration and does not write
+// response caches. Without a checkout it uploads no git metadata, since the process's working directory is not the
+// repository the tags name.
+func NewSelectionClient(testSkippingLevel settings.TestSkippingLevel, tags map[string]string, checkout bool, telemetryClient telemetry.Client) *TestOptimizationClient {
 	if telemetryClient == nil {
 		telemetryClient = telemetry.NoopClient()
 	}
-	client := NewTestOptimizationClientWithTelemetry(settings.TestSkippingLevelSuite, telemetryClient)
+	client := NewTestOptimizationClientWithTelemetry(testSkippingLevel, telemetryClient)
 	client.cacheManager.disabled = true
 	client.newAPITransport = func(serviceName string, level settings.TestSkippingLevel) api.Transport {
 		return api.NewTransportWithConfigurations(serviceName, level, tags, telemetryClient)

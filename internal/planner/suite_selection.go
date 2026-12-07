@@ -12,25 +12,28 @@ import (
 
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/testoptimization/api"
 )
 
-// SuiteFileSelection reports runnable files without writing a worker plan.
-type SuiteFileSelection struct {
+// FileSelection reports runnable files without writing a worker plan.
+type FileSelection struct {
 	RunnableFiles     []string
 	UnskippableSuites int
 }
 
-// SelectDiscoveredSuiteTests selects collected suite identities without writing a worker plan.
+// SelectDiscoveredTests selects collected test identities without writing a worker plan, with the skippables of
+// level: test-level skippables match each test, suite-level ones each suite. A file stays runnable while one of its
+// tests is not skippable.
 // controls holds the skipping controls of the planning environment.
 // checkout reports whether the process runs in the repository's checkout, which can upload its git metadata.
-func SelectDiscoveredSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, tags map[string]string, controls map[string]string, checkout bool, telemetryClient telemetry.Client) (SuiteFileSelection, error) {
+func SelectDiscoveredTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, level settings.TestSkippingLevel, tags map[string]string, controls map[string]string, checkout bool, telemetryClient telemetry.Client) (FileSelection, error) {
 	if !completeRuntimeTags(tags) {
-		return SuiteFileSelection{}, fmt.Errorf("suite selection requires complete worker runtime tags")
+		return FileSelection{}, fmt.Errorf("selection requires complete worker runtime tags")
 	}
-	return selectSuiteTests(ctx, tests, fw, controls, testoptimization.NewSuiteSelectionClient(tags, checkout, telemetryClient))
+	return selectDiscoveredTests(ctx, tests, fw, controls, testoptimization.NewSelectionClient(level, tags, checkout, telemetryClient))
 }
 
 // WithUnskippableFiles answers unskippable-marker checks from files found at collection instead of reading sources.
@@ -53,20 +56,20 @@ func (c collectedMarkers) HasUnskippableMarker(testFile string) bool {
 	return !c.checked || c.marked[normalizeSuiteSourceFile(testFile)]
 }
 
-func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, controls map[string]string, client testOptimizationClient) (SuiteFileSelection, error) {
+func selectDiscoveredTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, controls map[string]string, client testOptimizationClient) (FileSelection, error) {
 	if err := ctx.Err(); err != nil {
-		return SuiteFileSelection{}, err
+		return FileSelection{}, err
 	}
 	// Each command owns its planner and backend client. No worker-plan cache is shared.
 	tp := newTestPlannerWithDefaults()
 	tp.optimizationClient = client
 	if len(tests) == 0 {
-		return SuiteFileSelection{}, fmt.Errorf("full discovery returned no tests")
+		return FileSelection{}, fmt.Errorf("full discovery returned no tests")
 	}
 	for _, test := range tests {
 		file := normalizeSuiteSourceFile(test.SuiteSourceFile)
 		if test.Name == "" || test.Suite == "" || file == "" || !filepath.IsLocal(file) {
-			return SuiteFileSelection{}, fmt.Errorf("full discovery returned an incomplete test identity or source file")
+			return FileSelection{}, fmt.Errorf("full discovery returned an incomplete test identity or source file")
 		}
 		// The collected command runs every file it collected. A ddtest runner exclusion from the environment
 		// filters tests inside the shared discovery step, but must not turn their files into skips.
@@ -75,7 +78,7 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 	defer client.StoreCacheAndExit()
 	tiaSkippingEnabled, matcher, err := tp.fetchSkippingData(nil, controls, false, nil)
 	if err != nil {
-		return SuiteFileSelection{}, err
+		return FileSelection{}, err
 	}
 	if !tiaSkippingEnabled {
 		// Planning skips nothing when TIA skipping is off: it cancels full discovery, so no test, not even a
@@ -84,13 +87,13 @@ func selectSuiteTests(ctx context.Context, tests []testoptimization.Test, fw fra
 	}
 	tp.loadSuiteDurations()
 	if err := tp.recordDiscoveredTests(tests, discovery.TestFileSet{}, matcher, fw); err != nil {
-		return SuiteFileSelection{}, err
+		return FileSelection{}, err
 	}
 	tp.selectRunnableFiles(fw)
 	if err := ctx.Err(); err != nil {
-		return SuiteFileSelection{}, err
+		return FileSelection{}, err
 	}
-	return SuiteFileSelection{
+	return FileSelection{
 		RunnableFiles:     append([]string{}, slices.Sorted(maps.Keys(tp.testFileWeights))...),
 		UnskippableSuites: tp.reportStats.unskippableMarkerSuitesForced,
 	}, nil
