@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
+	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 )
@@ -44,7 +45,7 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 	if err != nil {
 		return catalogSelection{}, err
 	}
-	result := catalogSelection{SchemaVersion: 1, SHA: commit, TestLevel: "suite", Commands: []commandSelection{}, Jobs: []jobSelection{}}
+	result := catalogSelection{SchemaVersion: 1, SHA: commit, Commands: []commandSelection{}, Jobs: []jobSelection{}}
 	jobs, byJob := []string{}, map[string][]Inventory{}
 	for _, inventory := range inventories {
 		if _, seen := byJob[inventory.Identity.Job]; !seen {
@@ -113,6 +114,7 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 				Reason: "an inventory of this job has an unknown schema version", Commands: []string{}})
 		}
 	}
+	result.TestLevel = selectionTestLevel(result.Commands)
 	recordSelectedJobs(telemetryClient, result.Jobs)
 	return result, nil
 }
@@ -232,31 +234,58 @@ func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, 
 	}
 	base, _ := decisionFramework(command.Framework)
 	fw := planner.WithUnskippableFiles(base, command.UnskippableFiles)
-	var selected planner.SuiteFileSelection
+	level := commandTestSkippingLevel(command)
+	var selected planner.FileSelection
 	// The command's identity, which for live collection of one project command is the process's own, and for a
-	// commands file's command its job's.
+	// commands file's command its job's. Each command asks Datadog at the level its workers' tracer skips at.
 	err := withRequestIdentity(identity, true, func() error {
 		var err error
-		selected, err = planner.SelectDiscoveredSuiteTests(ctx, command.DiscoveredTests, fw, command.Configurations, plannerEnv, checkout, telemetryClient)
+		selected, err = planner.SelectDiscoveredTests(ctx, command.DiscoveredTests, fw, level, command.Configurations, plannerEnv, checkout, telemetryClient)
 		return err
 	})
 	switch {
 	case ctx.Err() != nil:
 		return commandSelection{}, ctx.Err()
 	case err != nil:
-		decision.Reason = "suite planning unavailable: " + err.Error()
+		decision.Reason = level.String() + " planning unavailable: " + err.Error()
 	default:
+		// A command that still runs runs unchanged: at test level its workers' tracer skips the skippable tests.
 		decision.RunnableFiles = selected.RunnableFiles
 		decision.UnskippableSuites = selected.UnskippableSuites
-		decision.Reason = "runnable suites"
+		decision.Reason = "runnable " + level.String() + "s"
 		if selected.UnskippableSuites > 0 {
 			decision.Reason = "unskippable suites require execution"
 		}
 		if len(selected.RunnableFiles) == 0 {
-			decision.Decision, decision.Reason = "skip", "all current suites skippable"
+			decision.Decision, decision.Reason = "skip", "all current "+level.String()+"s skippable"
 		}
 	}
 	return decision, nil
+}
+
+// commandTestSkippingLevel is the level the command's workers' tracer skips at. An inventory that records none was
+// collected when selection supported suite level only.
+func commandTestSkippingLevel(command CatalogCommand) settings.TestSkippingLevel {
+	if command.TestLevel == string(settings.TestSkippingLevelTest) {
+		return settings.TestSkippingLevelTest
+	}
+	return settings.TestSkippingLevelSuite
+}
+
+// selectionTestLevel is the level of every decided command, or "mixed" when commands differ. Without commands, it
+// is suite.
+func selectionTestLevel(commands []commandSelection) string {
+	levels := map[settings.TestSkippingLevel]bool{}
+	for _, command := range commands {
+		levels[commandTestSkippingLevel(command.CatalogCommand)] = true
+	}
+	switch len(levels) {
+	case 0:
+		return settings.TestSkippingLevelSuite.String()
+	case 1:
+		return slices.Collect(maps.Keys(levels))[0].String()
+	}
+	return "mixed"
 }
 
 // catalogCommand is the selection record of an inventory command.
@@ -371,8 +400,8 @@ func commandPlanningGap(job CatalogJob, command CatalogCommand, repositoryURL st
 		return reason
 	}
 	if command.TestLevel != "" {
-		if command.TestLevel != "suite" {
-			return "command planning supports suite level only"
+		if !slices.Contains([]settings.TestSkippingLevel{settings.TestSkippingLevelSuite, settings.TestSkippingLevelTest}, settings.TestSkippingLevel(command.TestLevel)) {
+			return "unsupported test level " + strconv.Quote(command.TestLevel)
 		}
 		if command.Service != planningIdentityValue("DD_SERVICE", plannerEnv["DD_SERVICE"], repositoryURL) || command.Env != runmetadata.EnvironmentName(plannerEnv["DD_ENV"]) {
 			return "worker identity override requires separate planning"

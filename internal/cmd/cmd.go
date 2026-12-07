@@ -84,7 +84,7 @@ var planCmd = &cobra.Command{
 var selectCmd = &cobra.Command{
 	Use:   "select",
 	Short: "Decide which CI test commands can skip",
-	Long:  "Collects the project's test command as CI runs it and decides, with suite-level Test Impact Analysis, whether the command can skip. Writes the decisions as JSON to --output. Collection imports project modules but does not run test bodies. With --commands, collects and decides every command that a commands file lists for each CI job, each with its job's environment; a job skips only when all its commands can. With --inventory, decides from inventories that ddtest collect wrote instead, without a checkout. Supports Python with pytest.",
+	Long:  "Collects the project's test command as CI runs it and decides, with Test Impact Analysis at the level the command's tracer skips at, whether the command can skip. Writes the decisions as JSON to --output. Collection imports project modules but does not run test bodies. With --commands, collects and decides every command that a commands file lists for each CI job, each with its job's environment; a job skips only when all its commands can. With --inventory, decides from inventories that ddtest collect wrote instead, without a checkout. Supports Python with pytest.",
 	Args:  validateSelectArguments,
 	Run:   runSelectCommand,
 }

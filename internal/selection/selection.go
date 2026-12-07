@@ -1,6 +1,6 @@
 // Package selection decides which CI test commands can skip. It collects each
 // command as CI runs it into an inventory, and decides from inventories with
-// suite-level Test Impact Analysis, in the same process or another one.
+// suite-level or test-level Test Impact Analysis, in the same process or another one.
 package selection
 
 import (
