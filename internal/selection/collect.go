@@ -134,10 +134,17 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 			Variables: identity, Git: checkout.Tags},
 		Errors: []string{},
 	}
+	inventory.Identity.Interpreter = command.Interpreter
 	frameworkArgs, runsFramework := commandPlatform.FrameworkArguments(fw.Name(), argv)
+	// A command that names its interpreter, such as a repository's test runner, may run the framework itself:
+	// collection runs it unchanged, and probes the named interpreter instead of one in argv.
+	probed := argv
+	if command.Interpreter != "" {
+		probed = []string{command.Interpreter}
+	}
 	if inventory.Identity.Cwd != "." {
 		inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
-	} else if !runsFramework {
+	} else if !runsFramework && command.Interpreter == "" {
 		inventory.Errors = append(inventory.Errors, "command planning requires a "+fw.Name()+" invocation")
 	} else if reason := suitePlanningPolicy(identity); reason != "" {
 		inventory.Errors = append(inventory.Errors, reason)
@@ -145,7 +152,7 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
 		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
-		packages, packagesErr := commandPlatform.CommandPackages(ctx, argv, fw.Name(), collector.CommandPluginGroup())
+		packages, packagesErr := commandPlatform.CommandPackages(ctx, probed, fw.Name(), collector.CommandPluginGroup())
 		if packagesErr != nil {
 			inventory.Errors = append(inventory.Errors, "installed packages unavailable: "+packagesErr.Error())
 		} else {
@@ -158,7 +165,7 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 			}
 			inventory.Errors = append(inventory.Errors, "full discovery failed: "+collectErr.Error())
 		} else {
-			tags, configErr := commandPlatform.CommandConfigurations(ctx, argv)
+			tags, configErr := commandPlatform.CommandConfigurations(ctx, probed)
 			if configErr != nil {
 				inventory.Errors = append(inventory.Errors, "runtime configuration unavailable: "+configErr.Error())
 			} else {

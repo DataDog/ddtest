@@ -32,6 +32,10 @@ type CallerCommand struct {
 	Argv    []string          `json:"argv"`
 	Cwd     string            `json:"cwd"`
 	Env     map[string]string `json:"env"`
+	// Interpreter is the interpreter the command runs, when argv doesn't name it, as for a repository's own test
+	// runner that prepares an environment and runs the framework inside it. Collection probes it, as the platform
+	// probes its interpreters, after the command ran.
+	Interpreter string `json:"interpreter,omitempty"`
 }
 
 // commandIDPattern keeps a command ID usable as a file name.
@@ -80,6 +84,9 @@ func ReadCommands(path string) ([]CallerCommand, error) {
 		}
 		if len(command.Argv) == 0 || command.Argv[0] == "" {
 			return nil, fmt.Errorf("%s has no argv", where)
+		}
+		if command.Interpreter != "" && strings.TrimSpace(command.Interpreter) != command.Interpreter {
+			return nil, fmt.Errorf("%s: interpreter %q has surrounding spaces", where, command.Interpreter)
 		}
 		if command.Cwd == "" {
 			file.Commands[i].Cwd = "."
