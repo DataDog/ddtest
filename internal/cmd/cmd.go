@@ -100,9 +100,19 @@ Supports Python with pytest.`,
 var collectCmd = &cobra.Command{
 	Use:   "collect",
 	Short: "Collect the project's test command into an inventory",
-	Long:  "Collects the project's test command as CI runs it, with every test it runs, the identity its workers report and fingerprints of its environment, and writes them as a gzipped inventory JSON file to --output. Prints the inventory's environment and exact keys, which find it again for the same command and environment on any commit or on this one. With --commands, collects every command that a commands file lists for each CI job, each with its job's environment, and writes one inventory per command to --output-dir. ddtest select --inventory decides from the file where the checkout is not available. Collection imports project modules but does not run test bodies. With DD_API_KEY set, it uploads the checkout's git metadata to Datadog, which select --inventory needs, and keeps the key from the commands it runs; otherwise it sends nothing to Datadog. Supports Python with pytest.",
-	Args:  validateCollectArguments,
-	Run:   runCollectCommand,
+	Long: `Collects your project's test command the way CI runs it, and writes it to --output as a gzipped inventory. The inventory holds every test the command runs, the identity its tests report to Datadog and fingerprints of its environment. Collection imports your modules, but it never runs a test.
+
+collect prints the inventory's keys. They find the inventory again for the same command and environment, on this commit or any other.
+
+With --commands, collect collects every command in a commands file, each in its own job's environment, and writes one inventory per command to --output-dir.
+
+Run ddtest select --inventory to decide from inventories where there is no checkout.
+
+With DD_API_KEY set, collect uploads the checkout's git metadata to Datadog, which select --inventory needs. The commands it runs never see the key. Without the key, collect sends nothing to Datadog.
+
+Supports Python with pytest.`,
+	Args: validateCollectArguments,
+	Run:  runCollectCommand,
 }
 
 var runCmd = &cobra.Command{
