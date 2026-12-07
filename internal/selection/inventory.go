@@ -76,6 +76,8 @@ type InventoryIdentity struct {
 	Argv         []string            `json:"argv"`
 	Cwd          string              `json:"cwd"`
 	PytestConfig InventoryFileDigest `json:"pytest_config"`
+	// Python is the interpreter the command runs, when the caller names it, or empty.
+	Python string `json:"python,omitempty"`
 }
 
 // InventoryFileDigest names a file and the sha256 of its bytes. Both are empty when there is no file.

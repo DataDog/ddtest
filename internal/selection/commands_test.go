@@ -57,6 +57,7 @@ func TestReadCommands(t *testing.T) {
 		"a bad variable name":        {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"A-B": "1"}})}},
 		"the API key":                {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"DD_API_KEY": "key"}})}},
 		"a git value":                {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"DD_GIT_COMMIT_SHA": "abc"}})}},
+		"a python with spaces":       {"schema_version": 1, "commands": []any{command(map[string]any{"python": " env/bin/python"})}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ReadCommands(writeCommandsFile(t, "commands.json", file))
@@ -246,4 +247,79 @@ func TestSelectFromCollectedCommandsKeepsTheirIDs(t *testing.T) {
 	var selection catalogSelection
 	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
 	require.Equal(t, []string{"unit-a", "unit-b"}, selection.Jobs[0].Commands)
+}
+
+// installTestRunner makes scripts/run-tests a repository test runner: it prepares an environment, whose python
+// exists only once it ran, and runs pytest inside it, as dd-trace-py's runner does.
+func installTestRunner(t *testing.T) {
+	t.Helper()
+	installCommandCollector(t, "0")
+	planTestFile(t, "scripts/run-tests", "#!/bin/sh\nmkdir -p env/bin && cp collector/python env/bin/python\nexec env/bin/python -m pytest tests/test_actual.py\n")
+	require.NoError(t, os.Chmod("scripts/run-tests", 0755))
+}
+
+func runnerCommand(id, job string) CallerCommand {
+	return CallerCommand{ID: id, Job: job, Argv: []string{"scripts/run-tests", "--venv", "abc123"}, Cwd: ".", Python: "env/bin/python"}
+}
+
+func TestCollectCommandsRunsATestRunnerAndProbesItsPython(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installTestRunner(t)
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, []CallerCommand{runnerCommand("unit", "unit")}, "inventories", &output))
+
+	inventory := readFixtureInventory(t, filepath.Join("inventories", "unit.json.gz"))
+	require.True(t, inventory.Complete, inventory.Errors)
+	require.Equal(t, []string{"scripts/run-tests", "--venv", "abc123"}, inventory.Identity.Argv, "the command runs unchanged")
+	require.Equal(t, "env/bin/python", inventory.Identity.Python)
+	require.Equal(t, "pytest.ini", inventory.Identity.PytestConfig.File, "pytest reads the repository's configuration")
+	require.Len(t, inventory.Tests, 1)
+	require.Equal(t, "3.12.9", inventory.Inputs.Configurations["runtime.version"], "the named python's runtime")
+	require.Equal(t, "4.16.1", inventory.Inputs.Plugins["ddtrace"], "the named python's packages, listed once the runner created it")
+	require.Contains(t, readLines(t, "arguments.txt"), "tests/test_actual.py", "pytest ran inside the runner")
+}
+
+func TestCollectCommandsRequiresAPythonForACommandThatRunsNoFramework(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installTestRunner(t)
+	command := runnerCommand("unit", "unit")
+	command.Python = ""
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, []CallerCommand{command}, "inventories", &output))
+	inventory := readFixtureInventory(t, filepath.Join("inventories", "unit.json.gz"))
+	require.False(t, inventory.Complete)
+	require.Contains(t, strings.Join(inventory.Errors, "; "), "command planning requires a pytest invocation")
+	_, err := os.Stat("env/bin/python")
+	require.True(t, os.IsNotExist(err), "a command collection can't use doesn't run")
+}
+
+func TestATestRunnersInventoryDecidesOnlyForItsCommit(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installTestRunner(t)
+	var output bytes.Buffer
+	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, []CallerCommand{runnerCommand("unit", "unit")}, "inventories", &output))
+	path, err := filepath.Abs(filepath.Join("inventories", "unit.json.gz"))
+	require.NoError(t, err)
+	earlier := readFixtureInventory(t, path).Identity.Commit
+	leaveCheckout(t)
+
+	t.Setenv("DD_GIT_COMMIT_SHA", earlier)
+	require.Equal(t, "skip", selectWithChangedFiles(t, nil, path).Jobs[0].Decision, "the inventory decides for its own commit")
+	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+	selection := selectWithChangedFiles(t, []string{}, path)
+	require.Equal(t, "run", selection.Jobs[0].Decision, "even when nothing is listed as changed")
+	require.Contains(t, selection.Commands[0].Reason, "a command that names its python can read files that change what it collects")
+}
+
+func readLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 }

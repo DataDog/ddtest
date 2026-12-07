@@ -1020,6 +1020,28 @@ A command uses the field names of an inventory's identity, so a commands file is
   `DD_TEST_OPTIMIZATION_RUNNER_RUNTIME_TAGS`, are checked against the interpreter that collects, as `--runtime-tags`
   are; `--runtime-tags` wins over them. `env` may not set `DD_API_KEY`, `DD_APP_KEY` or `DD_GIT_*`, in any case: collection never
   passes Datadog keys to repository code, and git values come from the checkout.
+- `python` is the interpreter the command runs, when `argv` doesn't name it. Optional. See below.
+
+#### Commands that run pytest through a test runner
+
+Some repositories' CI jobs call the repository's own test runner, which prepares an environment and runs pytest
+inside it. List such a command as the job runs it, and name the Python it runs with `python`:
+
+```json
+{"id": "vendor-py312", "job": "vendor 3.12",
+ "argv": ["scripts/run-tests", "--venv", "f4cf61b462bb"],
+ "python": ".cache/test-environments/f4cf61b462bb/bin/python"}
+```
+
+Collection runs `argv` unchanged, as it runs any command, so the runner prepares its environment as it does for the
+job. pytest collects there, as long as the runner passes ddtest's variables through to it. Collection then probes
+`python` for the runtime and packages that the inventory records, so the interpreter may be one that the runner
+creates. A command that doesn't run pytest itself and names no `python` stays at `run`.
+
+A command that names its `python` can read files that ddtest doesn't know about, such as a runner's suite definitions,
+so its inventory decides only for its own commit: `select --inventory` for another commit keeps it at `run`.
+Collection records one pytest run per command: ddtrace's discovery report keeps only the last run of a command that
+runs pytest more than once, so list one command per pytest run.
 
 With `--commands`, `select` and `collect` take no `--command` or test patterns, and `collect` takes `--output-dir`
 instead of `--output`, `--job` and `--env-hash`. `collect --commands` prints a JSON list of the inventories it wrote,
