@@ -1055,6 +1055,7 @@ runs pytest more than once, so list one command per pytest run.
 With `--commands`, `select` and `collect` take no `--command` or test patterns, and `collect` takes `--output-dir`
 instead of `--output`, `--job` and `--env-hash`. `collect --commands` prints a JSON list of the inventories it wrote,
 with each command's `id`, `job`, `file` and `keys`; it writes none when a command fails with `--strict-discovery`.
+`fingerprint --commands` takes no `--job` or `--env-hash` either, and prints the same list without each `file`.
 `--runtime-tags`, `--lock-file` and `--image` apply to every listed command.
 
 ### Collect in one place, select in another
@@ -1127,6 +1128,26 @@ Store inventories by their keys and give `select` the inventories of the jobs to
 - A complete inventory whose keys and test digest match its contents can skip, as Datadog's answer allows.
 - An inventory of an earlier commit lists the tests of that commit. Tests added since are not in it. With `--changed-files`, select reads the paths changed between the inventories' commits and the selected commit, one per line, as `git diff --name-only --no-renames <inventory commit> <selected commit>` writes them. Pass `--no-renames`, so a renamed file is listed under its old name too; `-z` output and git's quoted paths are read as well. An earlier commit's inventory then can't skip when a changed path can change what its command collects: a test file by pytest's default names (`test_*.py`, `*_test.py`), a `conftest.py` or `__init__.py`, a pytest configuration file, or the inventory's own configuration or lock files. Without `--changed-files`, select trusts Datadog's answer for the inventory's tests, and new test files are not seen. When several inventories of different earlier commits are reused, list the changes since the oldest of them.
 - A job with no inventory gets no decision; run every job without a decision.
+- When a changed path keeps an earlier commit's inventory from skipping, the command and its job record `"inventory": "stale"` in the selection, next to the reason. The inventory's keys still match, since the changed files are outside them, but its tests are out of date. Other reasons to run, and skipped commands, leave the field out.
+
+`ddtest fingerprint` prints the keys that `collect` prints for the same command and environment, without collecting:
+
+```sh
+ddtest fingerprint --job unit --command '.venv/bin/python -m pytest tests/unit'
+```
+
+```json
+{"environment": "4f0c…", "exact": "9a1e…"}
+```
+
+It computes the inventory's `identity` and `inputs` as `collect` does: it reads the pytest configuration and lock files and runs the runtime and packages probes, but it doesn't run the command, so it takes seconds. It takes the flags of `collect` except `--output` and `--output-dir`, and the same root flags. With `--commands`, it prints one entry per command, with its `id`, `job` and `keys`, as `collect --commands` does without the `file`. It writes no file, uploads no git metadata, sends nothing to Datadog and needs no API key. Give it the job's options and environment, as for `collect`: a different `--job`, `--lock-file` or variable gives another key.
+
+On each change, the keys and the stale field keep inventories up to date:
+
+1. Run `select --inventory --changed-files` with each job's latest inventory.
+2. Run only the jobs it doesn't skip.
+3. Each job that runs runs `fingerprint` and looks up the environment key among the stored inventories.
+4. When no stored inventory has the key, or the selection marked the job's inventory stale, the job runs `collect` and stores the result as its latest inventory.
 
 #### Selecting from inventories
 

@@ -59,20 +59,21 @@ var startupEnviron = os.Environ()
 var collectionEnviron = func() []string { return startupEnviron }
 
 // collectProjectCommand collects the project's test command, from --command or the framework's default, into an
-// inventory. environ is the collection environment as ddtest received it.
-func (s *Selector) collectProjectCommand(ctx context.Context, options Options, environ []string) (Inventory, error) {
+// inventory. environ is the collection environment as ddtest received it. Without discover, the inventory has
+// the identity, inputs and keys of a collection, and no tests.
+func (s *Selector) collectProjectCommand(ctx context.Context, options Options, environ []string, discover bool) (Inventory, error) {
 	executable, args := s.framework.Command()
 	job := options.Job
 	if job == "" {
 		job = s.framework.Name()
 	}
 	command := CallerCommand{Job: job, EnvHash: options.EnvHash, Argv: append([]string{executable}, args...), Cwd: "."}
-	return s.collectCommand(ctx, options, command, environ)
+	return s.collectCommand(ctx, options, command, environ, discover)
 }
 
 // collectCallerCommand collects one command of a commands file, with its env applied as its job sets it. The
 // platform reads its environment again, since it read it when it detected the framework.
-func (s *Selector) collectCallerCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
+func (s *Selector) collectCallerCommand(ctx context.Context, options Options, command CallerCommand, environ []string, discover bool) (Inventory, error) {
 	reset := func() {}
 	if commandPlatform, ok := s.platform.(CommandPlatform); ok {
 		reset = commandPlatform.ResetCommandEnvironment
@@ -82,15 +83,17 @@ func (s *Selector) collectCallerCommand(ctx context.Context, options Options, co
 	err := withCommandEnvironment(command.Env, func() error {
 		reset()
 		var err error
-		inventory, err = s.collectCommand(ctx, options, command, overlayEnviron(environ, command.Env))
+		inventory, err = s.collectCommand(ctx, options, command, overlayEnviron(environ, command.Env), discover)
 		return err
 	})
 	return inventory, err
 }
 
 // collectCommand collects command into an inventory. environ is the command's environment as its job runs it,
-// before collection changes anything; the process environment holds the same values while it runs.
-func (s *Selector) collectCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
+// before collection changes anything; the process environment holds the same values while it runs. Without
+// discover, it runs the probes but not the command, so the inventory has the identity, inputs and keys a
+// collection would give it, and no tests.
+func (s *Selector) collectCommand(ctx context.Context, options Options, command CallerCommand, environ []string, discover bool) (Inventory, error) {
 	mode := options.TestSkippingLevel
 	commandPlatform, ok := s.platform.(CommandPlatform)
 	if !ok {
@@ -150,7 +153,11 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 		inventory.Errors = append(inventory.Errors, reason)
 	} else {
 		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
-		collected, collectErr := collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
+		var collected []testoptimization.Test
+		var collectErr error
+		if discover {
+			collected, collectErr = collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
+		}
 		// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 		packages, packagesErr := commandPlatform.CommandPackages(ctx, probed, fw.Name(), collector.CommandPluginGroup())
 		if packagesErr != nil {
@@ -171,13 +178,15 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 			} else {
 				inventory.Inputs.Configurations = tags
 			}
-			inventory.Tests = collected
-			if len(collected) == 0 {
-				inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
-			}
-			inventory.UnskippableFiles = unskippableFiles(fw, candidateTestFiles(collected))
-			if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
-				return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
+			if discover {
+				inventory.Tests = collected
+				if len(collected) == 0 {
+					inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
+				}
+				inventory.UnskippableFiles = unskippableFiles(fw, candidateTestFiles(collected))
+				if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
+					return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
+				}
 			}
 		}
 	}

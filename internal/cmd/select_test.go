@@ -215,3 +215,67 @@ func TestCollectionAcceptsBothTestSkippingLevels(t *testing.T) {
 		}
 	}
 }
+
+func fingerprintTestCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "fingerprint", Args: validateFingerprintArguments, RunE: func(cmd *cobra.Command, _ []string) error {
+		return nil
+	}}
+	addFingerprintFlags(cmd)
+	return cmd
+}
+
+func TestFingerprintArguments(t *testing.T) {
+	newRoot := func() *cobra.Command {
+		root := &cobra.Command{Use: "ddtest"}
+		root.PersistentFlags().String("command", "", "")
+		root.PersistentFlags().String("runtime-tags", "", "")
+		root.PersistentFlags().Int("ci-node", -1, "")
+		root.AddCommand(fingerprintTestCommand())
+		root.SilenceUsage, root.SilenceErrors = true, true
+		return root
+	}
+	for _, tc := range []struct {
+		args    []string
+		message string
+	}{
+		{[]string{"fingerprint", "--output", "inventory.json.gz"}, "unknown flag: --output"},
+		{[]string{"fingerprint", "--output-dir", "inventories"}, "unknown flag: --output-dir"},
+		{[]string{"fingerprint", "--ci-node", "1"}, "fingerprint does not use --ci-node"},
+		{[]string{"fingerprint", "tests"}, "takes test selection from the command arguments"},
+		{[]string{"fingerprint", "--job", " "}, "fingerprint --job requires a name"},
+		{[]string{"fingerprint", "--commands", "c.json", "--job", "unit"}, "drop --job"},
+		{[]string{"fingerprint", "--commands", "c.json", "--env-hash", "py312"}, "drop --env-hash"},
+		{[]string{"fingerprint", "--commands", "c.json", "--command", "pytest"}, "drop --command"},
+		{[]string{"fingerprint", "--commands", "c.json", "tests"}, "test patterns"},
+	} {
+		root := newRoot()
+		root.SetArgs(tc.args)
+		require.ErrorContains(t, root.Execute(), tc.message, tc.args)
+	}
+	for _, args := range [][]string{
+		{"fingerprint"},
+		{"fingerprint", "--job", "unit", "--env-hash", "py312", "--lock-file", "uv.lock", "--image", "sha256:image", "--command", "pytest", "--runtime-tags", "{}"},
+		{"fingerprint", "--commands", "c.json", "--lock-file", "uv.lock", "--image", "sha256:image", "--runtime-tags", "{}"},
+	} {
+		root := newRoot()
+		root.SetArgs(args)
+		require.NoError(t, root.Execute(), args)
+	}
+	for _, name := range []string{"commands", "job", "env-hash", "lock-file", "image"} {
+		require.NotNil(t, fingerprintCmd.Flags().Lookup(name), name)
+	}
+	require.Nil(t, fingerprintCmd.Flags().Lookup("output"))
+}
+
+func TestFingerprintOptionsMatchCollect(t *testing.T) {
+	args := []string{"--job", "unit", "--env-hash", "py312", "--lock-file", "uv.lock", "--lock-file", "requirements.txt", "--image", "sha256:image"}
+	options := func(cmd *cobra.Command) selection.Options {
+		require.NoError(t, cmd.ParseFlags(args))
+		parsed, err := collectionInputOptions(cmd)
+		require.NoError(t, err)
+		return parsed
+	}
+	fingerprint := options(fingerprintTestCommand())
+	require.Equal(t, selection.Options{Job: "unit", EnvHash: "py312", LockFiles: []string{"uv.lock", "requirements.txt"}, Image: "sha256:image"}, fingerprint)
+	require.Equal(t, fingerprint, options(collectTestCommand()))
+}

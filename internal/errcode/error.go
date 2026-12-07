@@ -59,6 +59,8 @@ const (
 	SelectFrameworkDetectionFailed             Code = "select_framework_detection_failed"
 	CollectPlatformDetectionFailed             Code = "collect_platform_detection_failed"
 	CollectFrameworkDetectionFailed            Code = "collect_framework_detection_failed"
+	FingerprintPlatformDetectionFailed         Code = "fingerprint_platform_detection_failed"
+	FingerprintFrameworkDetectionFailed        Code = "fingerprint_framework_detection_failed"
 )
 
 // Error associates a stable code with an underlying error while preserving

@@ -315,6 +315,7 @@ func TestATestRunnersInventoryDecidesOnlyForItsCommit(t *testing.T) {
 	selection := selectWithChangedFiles(t, []string{}, path)
 	require.Equal(t, "run", selection.Jobs[0].Decision, "even when nothing is listed as changed")
 	require.Contains(t, selection.Commands[0].Reason, "a command that names its interpreter can read files that change what it collects")
+	require.Empty(t, selection.Commands[0].Inventory, "a test runner's inventory is never reused, so it isn't stale")
 }
 
 func readLines(t *testing.T, path string) []string {
