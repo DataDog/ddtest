@@ -134,17 +134,17 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 			Variables: identity, Git: checkout.Tags},
 		Errors: []string{},
 	}
-	inventory.Identity.Python = command.Python
+	inventory.Identity.Interpreter = command.Interpreter
 	frameworkArgs, runsFramework := commandPlatform.FrameworkArguments(fw.Name(), argv)
-	// A command that names its Python, such as a repository's test runner, may run the framework itself: collection
-	// runs it unchanged, and probes the named Python instead of one in argv.
+	// A command that names its interpreter, such as a repository's test runner, may run the framework itself:
+	// collection runs it unchanged, and probes the named interpreter instead of one in argv.
 	probed := argv
-	if command.Python != "" {
-		probed = []string{command.Python}
+	if command.Interpreter != "" {
+		probed = []string{command.Interpreter}
 	}
 	if inventory.Identity.Cwd != "." {
 		inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
-	} else if !runsFramework && command.Python == "" {
+	} else if !runsFramework && command.Interpreter == "" {
 		inventory.Errors = append(inventory.Errors, "command planning requires a "+fw.Name()+" invocation")
 	} else if reason := suitePlanningPolicy(identity); reason != "" {
 		inventory.Errors = append(inventory.Errors, reason)

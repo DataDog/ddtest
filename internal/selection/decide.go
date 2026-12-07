@@ -78,10 +78,10 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			job.Variables = workerVariables(collected)
 			command := catalogCommand(collected)
 			if command.Unresolved == "" && !strings.EqualFold(inventory.Identity.Commit, commit) {
-				// A command that names its Python can run the framework through files ddtest doesn't know, such as a
+				// A command that names its interpreter can run the framework through files ddtest doesn't know, such as a
 				// repository runner's definitions, so their changes can't be told apart.
-				if inventory.Identity.Python != "" {
-					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and a command that names its python can read files that change what it collects"
+				if inventory.Identity.Interpreter != "" {
+					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and a command that names its interpreter can read files that change what it collects"
 				} else if file := collectionChange(inventory, changed); file != "" {
 					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and " + file + " changed since, which can change the collected tests"
 				}

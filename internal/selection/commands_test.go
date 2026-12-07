@@ -57,7 +57,7 @@ func TestReadCommands(t *testing.T) {
 		"a bad variable name":        {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"A-B": "1"}})}},
 		"the API key":                {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"DD_API_KEY": "key"}})}},
 		"a git value":                {"schema_version": 1, "commands": []any{command(map[string]any{"env": map[string]string{"DD_GIT_COMMIT_SHA": "abc"}})}},
-		"a python with spaces":       {"schema_version": 1, "commands": []any{command(map[string]any{"python": " env/bin/python"})}},
+		"an interpreter with spaces": {"schema_version": 1, "commands": []any{command(map[string]any{"interpreter": " env/bin/python"})}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ReadCommands(writeCommandsFile(t, "commands.json", file))
@@ -259,10 +259,10 @@ func installTestRunner(t *testing.T) {
 }
 
 func runnerCommand(id, job string) CallerCommand {
-	return CallerCommand{ID: id, Job: job, Argv: []string{"scripts/run-tests", "--venv", "abc123"}, Cwd: ".", Python: "env/bin/python"}
+	return CallerCommand{ID: id, Job: job, Argv: []string{"scripts/run-tests", "--venv", "abc123"}, Cwd: ".", Interpreter: "env/bin/python"}
 }
 
-func TestCollectCommandsRunsATestRunnerAndProbesItsPython(t *testing.T) {
+func TestCollectCommandsRunsATestRunnerAndProbesItsInterpreter(t *testing.T) {
 	newSkippableBackend(t)
 	planRepositoryFixture(t)
 	planTestSettings(t)
@@ -273,21 +273,21 @@ func TestCollectCommandsRunsATestRunnerAndProbesItsPython(t *testing.T) {
 	inventory := readFixtureInventory(t, filepath.Join("inventories", "unit.json.gz"))
 	require.True(t, inventory.Complete, inventory.Errors)
 	require.Equal(t, []string{"scripts/run-tests", "--venv", "abc123"}, inventory.Identity.Argv, "the command runs unchanged")
-	require.Equal(t, "env/bin/python", inventory.Identity.Python)
+	require.Equal(t, "env/bin/python", inventory.Identity.Interpreter)
 	require.Equal(t, "pytest.ini", inventory.Identity.PytestConfig.File, "pytest reads the repository's configuration")
 	require.Len(t, inventory.Tests, 1)
-	require.Equal(t, "3.12.9", inventory.Inputs.Configurations["runtime.version"], "the named python's runtime")
-	require.Equal(t, "4.16.1", inventory.Inputs.Plugins["ddtrace"], "the named python's packages, listed once the runner created it")
+	require.Equal(t, "3.12.9", inventory.Inputs.Configurations["runtime.version"], "the named interpreter's runtime")
+	require.Equal(t, "4.16.1", inventory.Inputs.Plugins["ddtrace"], "the named interpreter's packages, listed once the runner created it")
 	require.Contains(t, readLines(t, "arguments.txt"), "tests/test_actual.py", "pytest ran inside the runner")
 }
 
-func TestCollectCommandsRequiresAPythonForACommandThatRunsNoFramework(t *testing.T) {
+func TestCollectCommandsRequiresAnInterpreterForACommandThatRunsNoFramework(t *testing.T) {
 	newSkippableBackend(t)
 	planRepositoryFixture(t)
 	planTestSettings(t)
 	installTestRunner(t)
 	command := runnerCommand("unit", "unit")
-	command.Python = ""
+	command.Interpreter = ""
 	var output bytes.Buffer
 	require.NoError(t, newFixtureSelector(t).CollectCommands(t.Context(), Options{}, []CallerCommand{command}, "inventories", &output))
 	inventory := readFixtureInventory(t, filepath.Join("inventories", "unit.json.gz"))
@@ -314,7 +314,7 @@ func TestATestRunnersInventoryDecidesOnlyForItsCommit(t *testing.T) {
 	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
 	selection := selectWithChangedFiles(t, []string{}, path)
 	require.Equal(t, "run", selection.Jobs[0].Decision, "even when nothing is listed as changed")
-	require.Contains(t, selection.Commands[0].Reason, "a command that names its python can read files that change what it collects")
+	require.Contains(t, selection.Commands[0].Reason, "a command that names its interpreter can read files that change what it collects")
 }
 
 func readLines(t *testing.T, path string) []string {
