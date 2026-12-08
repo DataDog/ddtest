@@ -171,6 +171,40 @@ func PythonProbeCommand(command string, args []string) (string, []string, error)
 	return "", nil, fmt.Errorf("cannot identify a Python interpreter in %q", command)
 }
 
+// UVSyncCheckArguments returns the arguments of `uv sync --check --inexact` with the environment options of a
+// command that runs Python through `uv run`. The check reports, without changing anything, whether `uv run` would
+// install or change packages before it runs Python; like `uv run`, it leaves extra packages in place. ok is false
+// when the command doesn't run Python through `uv run`, runs it with --no-sync, or has options ddtest can't follow.
+func UVSyncCheckArguments(command string, args []string) ([]string, bool) {
+	if strings.TrimSuffix(filepath.Base(command), ".exe") != "uv" || len(args) < 2 || args[0] != "run" {
+		return nil, false
+	}
+	check := []string{"sync", "--check", "--inexact"}
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if IsPythonExecutable(arg) || strings.TrimSuffix(filepath.Base(arg), ".exe") == "pytest" {
+			return check, true
+		}
+		option, _, hasValue := strings.Cut(arg, "=")
+		switch option {
+		case "--":
+		case "--no-sync":
+			return nil, false
+		case "--locked", "--frozen", "--offline", "--active", "--no-python-downloads", "--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras":
+			check = append(check, arg)
+		case "--project", "--directory", "--package", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra":
+			check = append(check, arg)
+			if !hasValue && i+1 < len(args) {
+				i++
+				check = append(check, args[i])
+			}
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
 // pytestEntryPointPython returns the Python a pytest entry point runs. On Windows the launcher is an executable next
 // to its environment's python.exe. Elsewhere the script names its interpreter on its #! line, which can differ from
 // the Python next to it, for example when the entry point links to another environment's pytest.

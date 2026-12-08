@@ -29,7 +29,8 @@ import (
 
 // CommandPlatform is what a platform provides so select can collect its test commands: the arguments a command
 // passes to a framework, the environment name and skipping level the command's workers report, the runtime tags
-// and installed packages of the interpreter the command runs, and the lock files a job installs from. Python
+// and installed packages of the interpreter the command runs, the lock files a job installs from, and whether the
+// command's environment is installed before it runs. Python
 // implements it; another platform joins select by implementing it.
 type CommandPlatform interface {
 	platform.Platform
@@ -38,6 +39,7 @@ type CommandPlatform interface {
 	CommandConfigurations(ctx context.Context, argv []string) (map[string]string, error)
 	CommandPackages(ctx context.Context, argv []string, framework, pluginGroup string) (platform.CommandPackages, error)
 	CommandLockFiles() []string
+	CheckCommandEnvironment(ctx context.Context, argv []string) error
 	ResetCommandEnvironment()
 	FrameworkArguments(name string, argv []string) ([]string, bool)
 }
@@ -92,7 +94,9 @@ func (s *Selector) collectCallerCommand(ctx context.Context, options Options, co
 // collectCommand collects command into an inventory. environ is the command's environment as its job runs it,
 // before collection changes anything; the process environment holds the same values while it runs. Without
 // discover, it runs the probes but not the command, so the inventory has the identity, inputs and keys a
-// collection would give it, and no tests.
+// collection would give it, and no tests. Without discover, an error that would leave the inventory incomplete is
+// returned, since its keys would then describe the probes' failure rather than the command's environment; that
+// includes an environment the command installs as it starts, whose packages only the command's own run can list.
 func (s *Selector) collectCommand(ctx context.Context, options Options, command CallerCommand, environ []string, discover bool) (Inventory, error) {
 	mode := options.TestSkippingLevel
 	commandPlatform, ok := s.platform.(CommandPlatform)
@@ -158,6 +162,12 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 		if discover {
 			collected, collectErr = collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		}
+		if !discover {
+			// The probes run the command's Python, which can create the environment it doesn't have yet.
+			if err := commandPlatform.CheckCommandEnvironment(ctx, probed); err != nil {
+				return Inventory{}, fmt.Errorf("command environment not installed: %w", err)
+			}
+		}
 		// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 		packages, packagesErr := commandPlatform.CommandPackages(ctx, probed, fw.Name(), collector.CommandPluginGroup())
 		if packagesErr != nil {
@@ -189,6 +199,9 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 				}
 			}
 		}
+	}
+	if !discover && len(inventory.Errors) > 0 {
+		return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
 	}
 	inventory.Complete = len(inventory.Errors) == 0
 	if err := inventory.seal(); err != nil {
@@ -472,20 +485,14 @@ const gitMetadataUploadTimeout = time.Minute
 // and restore puts DD_API_KEY back. A failed upload is a warning, as it is for plan.
 func startGitMetadataUpload() (done <-chan struct{}, restore func()) {
 	finished := make(chan struct{})
-	apiKey, exists := os.LookupEnv(constants.APIKeyEnvironmentVariable)
-	if apiKey == "" {
+	if os.Getenv(constants.APIKeyEnvironmentVariable) == "" {
 		slog.Debug("No Datadog API key; collect uploads no git metadata")
 		close(finished)
 		return finished, func() {}
 	}
 	client := testoptimization.NewTestOptimizationClient()
 	connected := client.Connect()
-	_ = os.Unsetenv(constants.APIKeyEnvironmentVariable)
-	restore = func() {
-		if exists {
-			_ = os.Setenv(constants.APIKeyEnvironmentVariable, apiKey)
-		}
-	}
+	restore = withoutAPIKey()
 	if !connected {
 		slog.Warn("Failed to upload git metadata: no Datadog connection")
 		close(finished)
@@ -501,6 +508,17 @@ func startGitMetadataUpload() (done <-chan struct{}, restore func()) {
 		slog.Debug("Uploaded git metadata", "bytes", bytes)
 	}()
 	return finished, restore
+}
+
+// withoutAPIKey removes DD_API_KEY from the process environment, so the commands collection runs, which run
+// repository code, never see the key. The returned function puts it back.
+func withoutAPIKey() (restore func()) {
+	apiKey, exists := os.LookupEnv(constants.APIKeyEnvironmentVariable)
+	if !exists {
+		return func() {}
+	}
+	_ = os.Unsetenv(constants.APIKeyEnvironmentVariable)
+	return func() { _ = os.Setenv(constants.APIKeyEnvironmentVariable, apiKey) }
 }
 
 func waitGitMetadataUpload(done <-chan struct{}) {

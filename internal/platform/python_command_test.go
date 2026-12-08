@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -279,4 +280,64 @@ func TestPythonPackagesScriptListsDistributionsAndPlugins(t *testing.T) {
 	for _, distribution := range packages.Distributions {
 		require.Contains(t, distribution, "==")
 	}
+}
+
+func TestUVSyncCheckArguments(t *testing.T) {
+	for _, tc := range []struct {
+		argv  []string
+		check []string
+	}{
+		{[]string{"uv", "run", "pytest", "tests"}, []string{"sync", "--check", "--inexact"}},
+		{[]string{"uv", "run", "--frozen", "--no-dev", "--extra", "test", "--group=ci", "python", "-m", "pytest"},
+			[]string{"sync", "--check", "--inexact", "--frozen", "--no-dev", "--extra", "test", "--group=ci"}},
+		{[]string{"uv", "run", "--project", "sub", "--", "python", "-m", "pytest"}, []string{"sync", "--check", "--inexact", "--project", "sub"}},
+	} {
+		check, ok := UVSyncCheckArguments(tc.argv[0], tc.argv[1:])
+		require.True(t, ok, tc.argv)
+		require.Equal(t, tc.check, check, tc.argv)
+	}
+	for _, argv := range [][]string{
+		{"uv", "run", "--no-sync", "python", "-m", "pytest"},
+		{"uv", "run", "--with", "pytest-xdist", "pytest"},
+		{"uv", "run", "tox"},
+		{"poetry", "run", "pytest"},
+		{".venv/bin/python", "-m", "pytest"},
+		{"uv", "pip", "list"},
+	} {
+		_, ok := UVSyncCheckArguments(argv[0], argv[1:])
+		require.False(t, ok, argv)
+	}
+}
+
+func TestPythonCheckCommandEnvironment(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("pyproject.toml", []byte("[project]\nname = \"demo\"\n"), 0644))
+	var calls [][]string
+	executor := &mockCommandExecutor{onCombinedOutput: func(name string, args []string, _ map[string]string) {
+		calls = append(calls, append([]string{name}, args...))
+	}}
+	python := &Python{executor: executor}
+	argv := []string{"uv", "run", "--no-dev", "pytest", "tests"}
+
+	require.NoError(t, python.CheckCommandEnvironment(t.Context(), argv))
+	require.Equal(t, [][]string{{"uv", "sync", "--check", "--inexact", "--no-dev"}}, calls)
+
+	executor.combinedOutput = []byte("Would install 1 package\n + iniconfig==2.3.1\nerror: The environment is outdated; run `uv sync` to update the environment\n")
+	executor.combinedOutputErr = errors.New("exit status 1")
+	err := python.CheckCommandEnvironment(t.Context(), argv)
+	require.ErrorContains(t, err, "run uv sync first")
+	require.ErrorContains(t, err, "The environment is outdated")
+	require.NotContains(t, err.Error(), "iniconfig")
+
+	calls = nil
+	require.NoError(t, python.CheckCommandEnvironment(t.Context(), []string{"uv", "run", "--no-sync", "pytest"}))
+	require.NoError(t, python.CheckCommandEnvironment(t.Context(), []string{".venv/bin/python", "-m", "pytest"}))
+	t.Setenv("UV_NO_SYNC", "1")
+	require.NoError(t, python.CheckCommandEnvironment(t.Context(), argv))
+	t.Setenv("UV_NO_SYNC", "0")
+	require.Error(t, python.CheckCommandEnvironment(t.Context(), argv), "UV_NO_SYNC=0 keeps the sync")
+	require.NoError(t, os.Remove("pyproject.toml"))
+	require.NoError(t, python.CheckCommandEnvironment(t.Context(), argv), "outside a uv project, uv run syncs nothing")
+	require.Error(t, python.CheckCommandEnvironment(t.Context(), []string{"uv", "run", "--project", "sub", "pytest"}), "a named project is checked")
+	require.Len(t, calls, 2)
 }

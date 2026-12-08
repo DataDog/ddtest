@@ -162,8 +162,11 @@ type FingerprintedCommand struct {
 
 // Fingerprint computes the keys of the inventory Collect writes for the project's test command, in the same
 // environment, and writes them to out. It runs the probes and reads the files Collect hashes, but not the command,
-// so it collects no tests. It writes no file and sends nothing to Datadog.
+// so it collects no tests. It fails where the keys could differ from collect's: when a probe fails, or the command
+// would install its environment as it starts. It writes no file and sends nothing to Datadog, and the probes never
+// see DD_API_KEY.
 func (s *Selector) Fingerprint(ctx context.Context, options Options, out io.Writer) error {
+	defer withoutAPIKey()()
 	inventory, err := s.collectProjectCommand(ctx, options, collectionEnviron(), false)
 	if err != nil {
 		return err
@@ -172,8 +175,10 @@ func (s *Selector) Fingerprint(ctx context.Context, options Options, out io.Writ
 }
 
 // FingerprintCommands computes the keys of the inventories CollectCommands writes for every command of a commands
-// file, each with its job's env, and writes the list to out. It writes no file and sends nothing to Datadog.
+// file, each with its job's env, and writes the list to out. It fails as Fingerprint does, for any command. It
+// writes no file and sends nothing to Datadog, and the probes never see DD_API_KEY.
 func (s *Selector) FingerprintCommands(ctx context.Context, options Options, commands []CallerCommand, out io.Writer) error {
+	defer withoutAPIKey()()
 	environ := collectionEnviron()
 	fingerprinted := make([]FingerprintedCommand, 0, len(commands))
 	for _, command := range commands {

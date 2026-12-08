@@ -124,7 +124,7 @@ Look up the environment key among your stored inventories: on a miss, or when dd
 
 With --commands, fingerprint prints the keys of every command in a commands file, each in its own job's environment.
 
-fingerprint writes no file and sends nothing to Datadog.
+fingerprint fails when a probe fails, or when a command that runs through uv run would first install its environment; run uv sync, or the job's setup, first. It writes no file and sends nothing to Datadog.
 
 Supports Python with pytest.`,
 	Args: validateFingerprintArguments,

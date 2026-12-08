@@ -1140,13 +1140,18 @@ ddtest fingerprint --job unit --command '.venv/bin/python -m pytest tests/unit'
 {"environment": "4f0c…", "exact": "9a1e…"}
 ```
 
-It computes the inventory's `identity` and `inputs` as `collect` does: it reads the pytest configuration and lock files and runs the runtime and packages probes, but it doesn't run the command, so it takes seconds. It takes the flags of `collect` except `--output` and `--output-dir`, and the same root flags. With `--commands`, it prints one entry per command, with its `id`, `job` and `keys`, as `collect --commands` does without the `file`. It writes no file, uploads no git metadata, sends nothing to Datadog and needs no API key. Give it the job's options and environment, as for `collect`: a different `--job`, `--lock-file` or variable gives another key.
+It computes the inventory's `identity` and `inputs` as `collect` does: it reads the pytest configuration and lock files and runs the runtime and packages probes, but it doesn't run the command, so it takes seconds. It takes the flags of `collect` except `--output` and `--output-dir`, and the same root flags. With `--commands`, it prints one entry per command, with its `id`, `job` and `keys`, as `collect --commands` does without the `file`. It writes no file, uploads no git metadata, sends nothing to Datadog and needs no API key; like `collect`, it removes `DD_API_KEY` from the environment of the probes. Give it the job's options and environment, as for `collect`: a different `--job`, `--lock-file` or variable gives another key.
+
+`fingerprint` fails, and prints no keys, where its keys could differ from the ones `collect` would print:
+
+- A probe fails, for example because the command's Python is missing, or `--runtime-tags` are incomplete, or the inventory `collect` writes would be incomplete for another reason, such as a `cwd` other than the repository root.
+- The command runs Python through `uv run`, which installs the project's environment as it starts, and that environment is out of date. `collect` lists the packages after the command ran, so `fingerprint` checks with `uv sync --check --inexact` and the command's uv options, which changes nothing, and fails with uv's message when the check fails. Run `uv sync`, or the job's own setup, before `fingerprint`. Commands with `--no-sync`, with `UV_NO_SYNC` set or without a `pyproject.toml` are not checked, since `uv run` doesn't install anything for them.
 
 On each change, the keys and the stale field keep inventories up to date:
 
 1. Run `select --inventory --changed-files` with each job's latest inventory.
 2. Run only the jobs it doesn't skip.
-3. Each job that runs runs `fingerprint` and looks up the environment key among the stored inventories.
+3. Each job that runs installs its environment, then runs `fingerprint` and looks up the environment key among the stored inventories.
 4. When no stored inventory has the key, or the selection marked the job's inventory stale, the job runs `collect` and stores the result as its latest inventory.
 
 #### Selecting from inventories

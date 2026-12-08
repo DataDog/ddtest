@@ -166,6 +166,39 @@ func (p *Python) CommandPackages(ctx context.Context, argv []string, framework, 
 	return packages, nil
 }
 
+// CheckCommandEnvironment reports an error when the environment argv runs in isn't installed yet, so that the
+// packages listed before argv runs aren't the ones listed after it ran. That is the case for a command that runs
+// Python through `uv run`, which first syncs the project's environment, when the environment is out of date. It
+// checks with `uv sync --check`, which changes nothing. A command that runs Python without syncing, through
+// --no-sync, UV_NO_SYNC or outside a uv project, passes.
+func (p *Python) CheckCommandEnvironment(ctx context.Context, argv []string) error {
+	if len(argv) == 0 {
+		return nil
+	}
+	args, ok := UVSyncCheckArguments(argv[0], argv[1:])
+	if !ok || uvNoSync() {
+		return nil
+	}
+	namesProject := slices.ContainsFunc(args, func(arg string) bool {
+		option, _, _ := strings.Cut(arg, "=")
+		return option == "--project" || option == "--directory"
+	})
+	if _, err := os.Stat("pyproject.toml"); err != nil && !namesProject {
+		return nil
+	}
+	if combined, err := p.executor.CombinedOutput(ctx, argv[0], args, nil); err != nil {
+		lines := strings.Split(strings.TrimSpace(string(combined)), "\n")
+		return fmt.Errorf("the uv environment is not in sync with the project; run uv sync first: %s", lines[len(lines)-1])
+	}
+	return nil
+}
+
+// uvNoSync reports whether UV_NO_SYNC turns off the sync that `uv run` does.
+func uvNoSync() bool {
+	value, exists := os.LookupEnv("UV_NO_SYNC")
+	return exists && !slices.Contains([]string{"", "0", "false", "no", "off"}, strings.ToLower(value))
+}
+
 // ResetCommandEnvironment reads the framework's base environment, such as PYTEST_ADDOPTS, from the process again.
 // Collection calls it once a command's environment is applied, and again once it is restored.
 func (p *Python) ResetCommandEnvironment() {
