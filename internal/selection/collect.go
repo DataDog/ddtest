@@ -60,22 +60,23 @@ var startupEnviron = os.Environ()
 // collectionEnviron returns the collection environment the inventory records.
 var collectionEnviron = func() []string { return startupEnviron }
 
-// collectProjectCommand collects the project's test command, from --command or the framework's default, into an
-// inventory. environ is the collection environment as ddtest received it. Without discover, the inventory has
-// the identity, inputs and keys of a collection, and no tests.
-func (s *Selector) collectProjectCommand(ctx context.Context, options Options, environ []string, discover bool) (Inventory, error) {
+// projectCommand is the project's test command, from --command or the framework's default, as its CI job runs it.
+func (s *Selector) projectCommand(options Options) CallerCommand {
 	executable, args := s.framework.Command()
 	job := options.Job
 	if job == "" {
 		job = s.framework.Name()
 	}
-	command := CallerCommand{Job: job, EnvHash: options.EnvHash, Argv: append([]string{executable}, args...), Cwd: "."}
-	return s.collectCommand(ctx, options, command, environ, discover)
+	return CallerCommand{Job: job, EnvHash: options.EnvHash, Argv: append([]string{executable}, args...), Cwd: "."}
 }
 
-// collectCallerCommand collects one command of a commands file, with its env applied as its job sets it. The
-// platform reads its environment again, since it read it when it detected the framework.
-func (s *Selector) collectCallerCommand(ctx context.Context, options Options, command CallerCommand, environ []string, discover bool) (Inventory, error) {
+// inventoryBuilder builds the inventory of one command in environ: collectCommand, which collects its tests, or
+// fingerprintCommand, which computes only its keys.
+type inventoryBuilder func(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error)
+
+// callerCommandInventory builds the inventory of one command of a commands file, with its env applied as its job
+// sets it. The platform reads its environment again, since it read it when it detected the framework.
+func (s *Selector) callerCommandInventory(ctx context.Context, options Options, command CallerCommand, environ []string, build inventoryBuilder) (Inventory, error) {
 	reset := func() {}
 	if commandPlatform, ok := s.platform.(CommandPlatform); ok {
 		reset = commandPlatform.ResetCommandEnvironment
@@ -85,27 +86,86 @@ func (s *Selector) collectCallerCommand(ctx context.Context, options Options, co
 	err := withCommandEnvironment(command.Env, func() error {
 		reset()
 		var err error
-		inventory, err = s.collectCommand(ctx, options, command, overlayEnviron(environ, command.Env), discover)
+		inventory, err = build(ctx, options, command, overlayEnviron(environ, command.Env))
 		return err
 	})
 	return inventory, err
 }
 
 // collectCommand collects command into an inventory. environ is the command's environment as its job runs it,
-// before collection changes anything; the process environment holds the same values while it runs. Without
-// discover, it runs the probes but not the command, so the inventory has the identity, inputs and keys a
-// collection would give it, and no tests. Without discover, an error that would leave the inventory incomplete is
-// returned, since its keys would then describe the probes' failure rather than the command's environment; that
-// includes an environment the command installs as it starts, whose packages only the command's own run can list.
-func (s *Selector) collectCommand(ctx context.Context, options Options, command CallerCommand, environ []string, discover bool) (Inventory, error) {
+// before collection changes anything; the process environment holds the same values while it runs.
+func (s *Selector) collectCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
+	inventory, target, err := s.newCommandInventory(ctx, options, command, environ)
+	if err != nil || target == nil {
+		return sealInventory(ctx, inventory, err)
+	}
+	collected, collectErr := target.collector.DiscoverCommand(ctx, command.Argv, framework.RuntimeOptions{})
+	// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
+	target.recordPackages(ctx, &inventory)
+	if collectErr != nil {
+		if settings.GetStrictDiscovery() {
+			return Inventory{}, fmt.Errorf("full discovery failed: %w", collectErr)
+		}
+		inventory.Errors = append(inventory.Errors, "full discovery failed: "+collectErr.Error())
+		return sealInventory(ctx, inventory, nil)
+	}
+	target.recordConfigurations(ctx, &inventory)
+	inventory.Tests = collected
+	if len(collected) == 0 {
+		inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
+	}
+	inventory.UnskippableFiles = unskippableFiles(s.framework, candidateTestFiles(collected))
+	if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
+		return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
+	}
+	return sealInventory(ctx, inventory, nil)
+}
+
+// fingerprintCommand builds the inventory collectCommand would build for command in environ, with the same
+// identity, inputs and keys, but without running command, so it has no tests. It runs the probes in the
+// environment command runs in as it is now, so it fails when command would install that environment as it starts,
+// since collection lists the packages after that, and when the inventory would be incomplete, since its keys would
+// then describe the probes' failure rather than the environment.
+func (s *Selector) fingerprintCommand(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, error) {
+	inventory, target, err := s.newCommandInventory(ctx, options, command, environ)
+	if err != nil {
+		return Inventory{}, err
+	}
+	if target != nil {
+		// The probes run the command's Python, which can create the environment it doesn't have yet.
+		if err := target.platform.CheckCommandEnvironment(ctx, target.probed); err != nil {
+			return Inventory{}, fmt.Errorf("command environment not installed: %w", err)
+		}
+		target.recordPackages(ctx, &inventory)
+		target.recordConfigurations(ctx, &inventory)
+	}
+	if len(inventory.Errors) > 0 {
+		return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
+	}
+	return sealInventory(ctx, inventory, nil)
+}
+
+// commandTarget is a command collection can run: its platform and framework, and the argv the probes run, which
+// may name another interpreter than the command's own.
+type commandTarget struct {
+	platform  CommandPlatform
+	collector CommandFramework
+	framework string
+	probed    []string
+}
+
+// newCommandInventory starts command's inventory with every identity value and input except the ones the
+// interpreter probes record. It returns no target, and the reason in the inventory's errors, when collection
+// can't run the command.
+func (s *Selector) newCommandInventory(ctx context.Context, options Options, command CallerCommand, environ []string) (Inventory, *commandTarget, error) {
 	mode := options.TestSkippingLevel
 	commandPlatform, ok := s.platform.(CommandPlatform)
 	if !ok {
-		return Inventory{}, fmt.Errorf("select does not support platform %q", s.platform.Name())
+		return Inventory{}, nil, fmt.Errorf("select does not support platform %q", s.platform.Name())
 	}
 	collector, ok := s.framework.(CommandFramework)
 	if !ok {
-		return Inventory{}, fmt.Errorf("select does not support framework %q", s.framework.Name())
+		return Inventory{}, nil, fmt.Errorf("select does not support framework %q", s.framework.Name())
 	}
 	fw := s.framework
 	telemetry.RecordCLICommandAttributes(s.telemetryClient, telemetry.CLICommandAttributes{
@@ -115,13 +175,13 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	})
 	checkout, err := repositoryCheckout()
 	if err != nil {
-		return Inventory{}, err
+		return Inventory{}, nil, err
 	}
 	argv, job := command.Argv, command.Job
 	identity := collectionIdentity()
 	lockFiles, lockSHA256, err := lockFileDigest(options.LockFiles, commandPlatform.CommandLockFiles())
 	if err != nil {
-		return Inventory{}, err
+		return Inventory{}, nil, err
 	}
 	env, excluded, setByProducer := environmentInputs(environ, producerVariables(ctx, commandPlatform))
 	image := options.Image
@@ -143,65 +203,53 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	}
 	inventory.Identity.Interpreter = command.Interpreter
 	frameworkArgs, runsFramework := commandPlatform.FrameworkArguments(fw.Name(), argv)
+	switch {
+	case inventory.Identity.Cwd != ".":
+		inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
+		return inventory, nil, nil
+	case !runsFramework && command.Interpreter == "":
+		inventory.Errors = append(inventory.Errors, "command planning requires a "+fw.Name()+" invocation")
+		return inventory, nil, nil
+	}
+	if reason := suitePlanningPolicy(identity); reason != "" {
+		inventory.Errors = append(inventory.Errors, reason)
+		return inventory, nil, nil
+	}
+	inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
 	// A command that names its interpreter, such as a repository's test runner, may run the framework itself:
 	// collection runs it unchanged, and probes the named interpreter instead of one in argv.
 	probed := argv
 	if command.Interpreter != "" {
 		probed = []string{command.Interpreter}
 	}
-	if inventory.Identity.Cwd != "." {
-		inventory.Errors = append(inventory.Errors, "collection supports commands that run at the repository root only")
-	} else if !runsFramework && command.Interpreter == "" {
-		inventory.Errors = append(inventory.Errors, "command planning requires a "+fw.Name()+" invocation")
-	} else if reason := suitePlanningPolicy(identity); reason != "" {
-		inventory.Errors = append(inventory.Errors, reason)
-	} else {
-		inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
-		var collected []testoptimization.Test
-		var collectErr error
-		if discover {
-			collected, collectErr = collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
-		}
-		if !discover {
-			// The probes run the command's Python, which can create the environment it doesn't have yet.
-			if err := commandPlatform.CheckCommandEnvironment(ctx, probed); err != nil {
-				return Inventory{}, fmt.Errorf("command environment not installed: %w", err)
-			}
-		}
-		// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
-		packages, packagesErr := commandPlatform.CommandPackages(ctx, probed, fw.Name(), collector.CommandPluginGroup())
-		if packagesErr != nil {
-			inventory.Errors = append(inventory.Errors, "installed packages unavailable: "+packagesErr.Error())
-		} else {
-			inventory.Inputs.VenvSHA256 = sha256Hex([]byte(strings.Join(packages.Distributions, "\n")))
-			inventory.Inputs.Plugins = packages.Plugins
-		}
-		if collectErr != nil {
-			if settings.GetStrictDiscovery() {
-				return Inventory{}, fmt.Errorf("full discovery failed: %w", collectErr)
-			}
-			inventory.Errors = append(inventory.Errors, "full discovery failed: "+collectErr.Error())
-		} else {
-			tags, configErr := commandPlatform.CommandConfigurations(ctx, probed)
-			if configErr != nil {
-				inventory.Errors = append(inventory.Errors, "runtime configuration unavailable: "+configErr.Error())
-			} else {
-				inventory.Inputs.Configurations = tags
-			}
-			if discover {
-				inventory.Tests = collected
-				if len(collected) == 0 {
-					inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
-				}
-				inventory.UnskippableFiles = unskippableFiles(fw, candidateTestFiles(collected))
-				if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
-					return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
-				}
-			}
-		}
+	return inventory, &commandTarget{platform: commandPlatform, collector: collector, framework: fw.Name(), probed: probed}, nil
+}
+
+// recordPackages records the packages installed for the probed interpreter in the inventory's inputs.
+func (t *commandTarget) recordPackages(ctx context.Context, inventory *Inventory) {
+	packages, err := t.platform.CommandPackages(ctx, t.probed, t.framework, t.collector.CommandPluginGroup())
+	if err != nil {
+		inventory.Errors = append(inventory.Errors, "installed packages unavailable: "+err.Error())
+		return
 	}
-	if !discover && len(inventory.Errors) > 0 {
-		return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
+	inventory.Inputs.VenvSHA256 = sha256Hex([]byte(strings.Join(packages.Distributions, "\n")))
+	inventory.Inputs.Plugins = packages.Plugins
+}
+
+// recordConfigurations records the probed interpreter's runtime configuration in the inventory's inputs.
+func (t *commandTarget) recordConfigurations(ctx context.Context, inventory *Inventory) {
+	tags, err := t.platform.CommandConfigurations(ctx, t.probed)
+	if err != nil {
+		inventory.Errors = append(inventory.Errors, "runtime configuration unavailable: "+err.Error())
+		return
+	}
+	inventory.Inputs.Configurations = tags
+}
+
+// sealInventory completes an inventory: whether it has errors, and its counts, digest and keys.
+func sealInventory(ctx context.Context, inventory Inventory, err error) (Inventory, error) {
+	if err != nil {
+		return Inventory{}, err
 	}
 	inventory.Complete = len(inventory.Errors) == 0
 	if err := inventory.seal(); err != nil {

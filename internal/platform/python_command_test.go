@@ -341,3 +341,31 @@ func TestPythonCheckCommandEnvironment(t *testing.T) {
 	require.Error(t, python.CheckCommandEnvironment(t.Context(), []string{"uv", "run", "--project", "sub", "pytest"}), "a named project is checked")
 	require.Len(t, calls, 2)
 }
+
+func TestParseLauncherRun(t *testing.T) {
+	for _, tc := range []struct {
+		words []string
+		run   launcherRun
+	}{
+		{[]string{"uv", "run", "pytest", "-k", "x"}, launcherRun{launcher: "uv", command: []string{"pytest", "-k", "x"}}},
+		{[]string{"/usr/bin/uv", "run", "--frozen", "--group", "ci", "--extra=test", "python", "-m", "pytest"},
+			launcherRun{launcher: "uv", options: []string{"--frozen", "--group", "ci", "--extra=test"}, command: []string{"python", "-m", "pytest"}}},
+		{[]string{"uv", "run", "--no-sync", "--", "--odd-name", "tests"},
+			launcherRun{launcher: "uv", options: []string{"--no-sync"}, separated: true, command: []string{"--odd-name", "tests"}}},
+		{[]string{"poetry", "run", "pytest"}, launcherRun{launcher: "poetry", command: []string{"pytest"}}},
+	} {
+		run, ok, err := parseLauncherRun(tc.words)
+		require.True(t, ok, tc.words)
+		require.NoError(t, err, tc.words)
+		require.Equal(t, tc.run, run, tc.words)
+	}
+	run, _, _ := parseLauncherRun([]string{"uv", "run", "--no-sync", "pytest"})
+	require.True(t, run.noSync())
+	for _, words := range [][]string{{"uv", "pip", "list"}, {"tox", "run", "pytest"}, {"uv", "run"}, {"pytest", "tests"}} {
+		_, ok, _ := parseLauncherRun(words)
+		require.False(t, ok, words)
+	}
+	_, ok, err := parseLauncherRun([]string{"uv", "run", "--with", "pytest-xdist", "pytest"})
+	require.True(t, ok)
+	require.ErrorContains(t, err, `cannot inspect uv option "--with"`)
+}

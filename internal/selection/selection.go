@@ -86,7 +86,7 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 // options.Output and to out. It decides from the same inventory that Collect writes. A failure leaves an existing
 // output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
-	inventory, err := s.collectProjectCommand(ctx, options, collectionEnviron(), true)
+	inventory, err := s.collectCommand(ctx, options, s.projectCommand(options), collectionEnviron())
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (s *Selector) SelectCommands(ctx context.Context, options Options, commands
 	environ := collectionEnviron()
 	inventories := make([]Inventory, 0, len(commands))
 	for _, command := range commands {
-		inventory, err := s.collectCallerCommand(ctx, options, command, environ, true)
+		inventory, err := s.callerCommandInventory(ctx, options, command, environ, s.collectCommand)
 		if err != nil {
 			return fmt.Errorf("command %q: %w", command.ID, err)
 		}
@@ -134,7 +134,7 @@ func (s *Selector) CollectCommands(ctx context.Context, options Options, command
 	defer restore()
 	inventories := make([]Inventory, 0, len(commands))
 	for _, command := range commands {
-		inventory, err := s.collectCallerCommand(ctx, options, command, environ, true)
+		inventory, err := s.callerCommandInventory(ctx, options, command, environ, s.collectCommand)
 		if err != nil {
 			waitGitMetadataUpload(uploaded)
 			return fmt.Errorf("command %q: %w", command.ID, err)
@@ -167,7 +167,7 @@ type FingerprintedCommand struct {
 // see DD_API_KEY.
 func (s *Selector) Fingerprint(ctx context.Context, options Options, out io.Writer) error {
 	defer withoutAPIKey()()
-	inventory, err := s.collectProjectCommand(ctx, options, collectionEnviron(), false)
+	inventory, err := s.fingerprintCommand(ctx, options, s.projectCommand(options), collectionEnviron())
 	if err != nil {
 		return err
 	}
@@ -182,7 +182,7 @@ func (s *Selector) FingerprintCommands(ctx context.Context, options Options, com
 	environ := collectionEnviron()
 	fingerprinted := make([]FingerprintedCommand, 0, len(commands))
 	for _, command := range commands {
-		inventory, err := s.collectCallerCommand(ctx, options, command, environ, false)
+		inventory, err := s.callerCommandInventory(ctx, options, command, environ, s.fingerprintCommand)
 		if err != nil {
 			return fmt.Errorf("command %q: %w", command.ID, err)
 		}
@@ -199,7 +199,7 @@ func (s *Selector) Collect(ctx context.Context, options Options, out io.Writer) 
 	environ := collectionEnviron()
 	uploaded, restore := startGitMetadataUpload()
 	defer restore()
-	inventory, err := s.collectProjectCommand(ctx, options, environ, true)
+	inventory, err := s.collectCommand(ctx, options, s.projectCommand(options), environ)
 	waitGitMetadataUpload(uploaded)
 	if err != nil {
 		return err
