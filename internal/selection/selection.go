@@ -20,6 +20,10 @@ import (
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
+// staleInventory marks a command, and its job, that runs because a file changed since its inventory's commit can
+// change what the command collects. The inventory's keys still match, so the caller collects it again.
+const staleInventory = "stale"
+
 type commandSelection struct {
 	CatalogCommand
 	Job               string   `json:"job"`
@@ -27,6 +31,8 @@ type commandSelection struct {
 	Reason            string   `json:"reason"`
 	RunnableFiles     []string `json:"runnable_files"`
 	UnskippableSuites int      `json:"unskippable_suites,omitempty"`
+	// Inventory is staleInventory when the command's inventory is stale, or empty.
+	Inventory string `json:"inventory,omitempty"`
 }
 
 type jobSelection struct {
@@ -34,6 +40,8 @@ type jobSelection struct {
 	Decision string   `json:"decision"`
 	Reason   string   `json:"reason"`
 	Commands []string `json:"commands"`
+	// Inventory is staleInventory when the inventory of one of the job's commands is stale, or empty.
+	Inventory string `json:"inventory,omitempty"`
 }
 
 type catalogSelection struct {
@@ -78,7 +86,7 @@ func New(p platform.Platform, fw framework.Framework, telemetryClient telemetry.
 // options.Output and to out. It decides from the same inventory that Collect writes. A failure leaves an existing
 // output file unchanged.
 func (s *Selector) Select(ctx context.Context, options Options, out io.Writer) error {
-	inventory, err := s.collectProjectCommand(ctx, options, collectionEnviron())
+	inventory, err := s.collectCommand(ctx, options, s.projectCommand(options), collectionEnviron())
 	if err != nil {
 		return err
 	}
@@ -96,7 +104,7 @@ func (s *Selector) SelectCommands(ctx context.Context, options Options, commands
 	environ := collectionEnviron()
 	inventories := make([]Inventory, 0, len(commands))
 	for _, command := range commands {
-		inventory, err := s.collectCallerCommand(ctx, options, command, environ)
+		inventory, err := s.callerCommandInventory(ctx, options, command, environ, s.collectCommand)
 		if err != nil {
 			return fmt.Errorf("command %q: %w", command.ID, err)
 		}
@@ -126,7 +134,7 @@ func (s *Selector) CollectCommands(ctx context.Context, options Options, command
 	defer restore()
 	inventories := make([]Inventory, 0, len(commands))
 	for _, command := range commands {
-		inventory, err := s.collectCallerCommand(ctx, options, command, environ)
+		inventory, err := s.callerCommandInventory(ctx, options, command, environ, s.collectCommand)
 		if err != nil {
 			waitGitMetadataUpload(uploaded)
 			return fmt.Errorf("command %q: %w", command.ID, err)
@@ -145,6 +153,44 @@ func (s *Selector) CollectCommands(ctx context.Context, options Options, command
 	return write(out, "", collected)
 }
 
+// FingerprintedCommand names the keys of one command FingerprintCommands fingerprinted.
+type FingerprintedCommand struct {
+	ID   string        `json:"id"`
+	Job  string        `json:"job"`
+	Keys InventoryKeys `json:"keys"`
+}
+
+// Fingerprint computes the keys of the inventory Collect writes for the project's test command, in the same
+// environment, and writes them to out. It runs the probes and reads the files Collect hashes, but not the command,
+// so it collects no tests. It fails where the keys could differ from collect's: when a probe fails, or the command
+// would install its environment as it starts. It writes no file and sends nothing to Datadog, and the probes never
+// see DD_API_KEY.
+func (s *Selector) Fingerprint(ctx context.Context, options Options, out io.Writer) error {
+	defer withoutAPIKey()()
+	inventory, err := s.fingerprintCommand(ctx, options, s.projectCommand(options), collectionEnviron())
+	if err != nil {
+		return err
+	}
+	return write(out, "", inventory.Keys)
+}
+
+// FingerprintCommands computes the keys of the inventories CollectCommands writes for every command of a commands
+// file, each with its job's env, and writes the list to out. It fails as Fingerprint does, for any command. It
+// writes no file and sends nothing to Datadog, and the probes never see DD_API_KEY.
+func (s *Selector) FingerprintCommands(ctx context.Context, options Options, commands []CallerCommand, out io.Writer) error {
+	defer withoutAPIKey()()
+	environ := collectionEnviron()
+	fingerprinted := make([]FingerprintedCommand, 0, len(commands))
+	for _, command := range commands {
+		inventory, err := s.callerCommandInventory(ctx, options, command, environ, s.fingerprintCommand)
+		if err != nil {
+			return fmt.Errorf("command %q: %w", command.ID, err)
+		}
+		fingerprinted = append(fingerprinted, FingerprintedCommand{ID: inventory.CommandID, Job: inventory.Identity.Job, Keys: inventory.Keys})
+	}
+	return write(out, "", fingerprinted)
+}
+
 // Collect collects the project's test command, writes its inventory to options.Output as gzipped JSON, and
 // writes the inventory's keys to out. With a Datadog API key, it also uploads the checkout's git metadata, which
 // select needs and can't upload without the checkout; the collected command never gets the key. Without one, it
@@ -153,7 +199,7 @@ func (s *Selector) Collect(ctx context.Context, options Options, out io.Writer) 
 	environ := collectionEnviron()
 	uploaded, restore := startGitMetadataUpload()
 	defer restore()
-	inventory, err := s.collectProjectCommand(ctx, options, environ)
+	inventory, err := s.collectCommand(ctx, options, s.projectCommand(options), environ)
 	waitGitMetadataUpload(uploaded)
 	if err != nil {
 		return err

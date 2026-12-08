@@ -75,6 +75,74 @@ func pythonModuleOptions(args []string) (int, []string, []string) {
 	return -1, nil, nil
 }
 
+// launcherRun is a command that runs another command through `uv run` or `poetry run`: the launcher, its
+// environment options before the command it runs, and that command.
+type launcherRun struct {
+	launcher string
+	// options are the launcher's environment options in order, each with its value, as the command gives them.
+	options []string
+	// separated reports whether "--" separates the options from the command.
+	separated bool
+	command   []string
+}
+
+// noSync reports whether the launcher runs the command without syncing its environment first.
+func (run launcherRun) noSync() bool {
+	return slices.Contains(run.options, "--no-sync")
+}
+
+// uvRunFlags are the `uv run` options without a value that ddtest follows; uvRunValueOptions take one.
+var (
+	uvRunFlags = []string{"--no-sync", "--locked", "--frozen", "--offline", "--active", "--no-python-downloads",
+		"--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras"}
+	uvRunValueOptions = []string{"--project", "--directory", "--package", "--python", "-p", "--group", "--no-group",
+		"--only-group", "--extra", "--no-extra"}
+)
+
+// parseLauncherRun reads words as a command that runs another one through `uv run` or `poetry run`, with the
+// environment options ddtest knows. ok is false when words don't run a launcher. An option ddtest doesn't know is
+// an error, since it can select another environment.
+func parseLauncherRun(words []string) (run launcherRun, ok bool, err error) {
+	if len(words) < 3 || words[1] != "run" {
+		return launcherRun{}, false, nil
+	}
+	run.launcher = strings.TrimSuffix(filepath.Base(strings.ReplaceAll(words[0], `\`, "/")), ".exe")
+	if run.launcher != "uv" && run.launcher != "poetry" {
+		return launcherRun{}, false, nil
+	}
+	for i := 2; i < len(words); i++ {
+		arg := words[i]
+		if arg == "--" {
+			run.separated = true
+			run.command = words[i+1:]
+			return run, true, nil
+		}
+		option, _, hasValue := strings.Cut(arg, "=")
+		switch {
+		case !strings.HasPrefix(arg, "-"):
+			run.command = words[i:]
+			return run, true, nil
+		case slices.Contains(uvRunFlags, option):
+			run.options = append(run.options, arg)
+		case slices.Contains(uvRunValueOptions, option):
+			run.options = append(run.options, arg)
+			if !hasValue && i+1 < len(words) {
+				i++
+				run.options = append(run.options, words[i])
+			}
+		default:
+			return launcherRun{}, true, fmt.Errorf("cannot inspect %s option %q; run ddtest inside the selected %s environment", run.launcher, arg, run.launcher)
+		}
+	}
+	return run, true, nil
+}
+
+// runsPython reports whether a command word is a Python interpreter or a pytest entry point, which inside a
+// launcher's environment runs that environment's Python.
+func runsPython(word string) bool {
+	return IsPythonExecutable(word) || strings.TrimSuffix(filepath.Base(word), ".exe") == "pytest"
+}
+
 // PythonRunnerArguments returns the arguments a command passes to runner when it runs it directly, as
 // `python -m runner`, or through `uv run` or `poetry run` with their known options. ok is false otherwise.
 func PythonRunnerArguments(words []string, runner string) ([]string, bool) {
@@ -92,23 +160,8 @@ func PythonRunnerArguments(words []string, runner string) ([]string, bool) {
 		}
 		return nil, false
 	}
-	if (base == "uv" || base == "poetry") && len(words) > 2 && words[1] == "run" {
-		for i := 2; i < len(words); i++ {
-			arg := words[i]
-			if args, ok := PythonRunnerArguments(words[i:], runner); ok {
-				return args, true
-			}
-			option, _, assigned := strings.Cut(arg, "=")
-			switch option {
-			case "--no-sync", "--locked", "--frozen", "--offline", "--active", "--no-python-downloads", "--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras", "--":
-			case "--project", "--directory", "--package", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra":
-				if !assigned {
-					i++
-				}
-			default:
-				return nil, false
-			}
-		}
+	if run, ok, err := parseLauncherRun(words); ok && err == nil {
+		return PythonRunnerArguments(run.command, runner)
 	}
 	return nil, false
 }
@@ -131,44 +184,43 @@ func PythonProbeCommand(command string, args []string) (string, []string, error)
 		interpreter, err := pytestEntryPointPython(command)
 		return interpreter, nil, err
 	}
-	if (base == "uv" || base == "poetry") && len(args) >= 2 && args[0] == "run" {
-		prefix := []string{"run"}
-		for i := 1; i < len(args); i++ {
-			arg := args[i]
-			if arg == "--" {
-				prefix = append(prefix, arg)
-				continue
-			}
-			if IsPythonExecutable(arg) || strings.TrimSuffix(filepath.Base(arg), ".exe") == "pytest" {
-				// Inside the launcher's environment, its pytest runs that environment's python.
-				interpreter, interpreterArgs, err := "python"+filepath.Ext(arg), []string(nil), error(nil)
-				if strings.TrimSuffix(filepath.Base(arg), ".exe") != "pytest" {
-					interpreter, interpreterArgs, err = PythonProbeCommand(arg, args[i+1:])
-				}
-				if base == "uv" && !slices.Contains(prefix, "--no-sync") {
-					prefix = append([]string{"run", "--no-sync"}, prefix[1:]...)
-				}
-				return command, append(append(prefix, interpreter), interpreterArgs...), err
-			}
-			if base != "uv" {
-				break
-			}
-			option, _, hasValue := strings.Cut(arg, "=")
-			switch option {
-			case "--no-sync", "--locked", "--frozen", "--offline", "--active", "--no-python-downloads", "--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras":
-				prefix = append(prefix, arg)
-			case "--project", "--directory", "--package", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra":
-				prefix = append(prefix, arg)
-				if !hasValue && i+1 < len(args) {
-					i++
-					prefix = append(prefix, args[i])
-				}
-			default:
-				return "", nil, fmt.Errorf("cannot inspect uv option %q; run ddtest inside the selected uv environment", arg)
-			}
-		}
+	run, ok, err := parseLauncherRun(append([]string{command}, args...))
+	if err != nil {
+		return "", nil, err
 	}
-	return "", nil, fmt.Errorf("cannot identify a Python interpreter in %q", command)
+	if !ok || len(run.command) == 0 || (run.launcher == "poetry" && len(run.options) > 0) {
+		return "", nil, fmt.Errorf("cannot identify a Python interpreter in %q", command)
+	}
+	arg := run.command[0]
+	if !runsPython(arg) {
+		return "", nil, fmt.Errorf("cannot identify the Python %s runs in %q", run.launcher, arg)
+	}
+	// Inside the launcher's environment, its pytest runs that environment's python.
+	interpreter, interpreterArgs := "python"+filepath.Ext(arg), []string(nil)
+	if strings.TrimSuffix(filepath.Base(arg), ".exe") != "pytest" {
+		interpreter, interpreterArgs, err = PythonProbeCommand(arg, run.command[1:])
+	}
+	prefix := []string{"run"}
+	if run.launcher == "uv" && !run.noSync() {
+		prefix = append(prefix, "--no-sync")
+	}
+	prefix = append(prefix, run.options...)
+	if run.separated {
+		prefix = append(prefix, "--")
+	}
+	return command, append(append(prefix, interpreter), interpreterArgs...), err
+}
+
+// UVSyncCheckArguments returns the arguments of `uv sync --check --inexact` with the environment options of a
+// command that runs Python through `uv run`. The check reports, without changing anything, whether `uv run` would
+// install or change packages before it runs Python; like `uv run`, it leaves extra packages in place. ok is false
+// when the command doesn't run Python through `uv run`, runs it with --no-sync, or has options ddtest can't follow.
+func UVSyncCheckArguments(command string, args []string) ([]string, bool) {
+	run, ok, err := parseLauncherRun(append([]string{command}, args...))
+	if !ok || err != nil || run.launcher != "uv" || run.noSync() || len(run.command) == 0 || !runsPython(run.command[0]) {
+		return nil, false
+	}
+	return append([]string{"sync", "--check", "--inexact"}, run.options...), true
 }
 
 // pytestEntryPointPython returns the Python a pytest entry point runs. On Windows the launcher is an executable next

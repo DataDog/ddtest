@@ -30,6 +30,17 @@ func addCollectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write the collected test commands as an inventory JSON file")
 	cmd.Flags().String("commands", "", "Collect the commands that a JSON commands file lists for each CI job, instead of the project's test command; requires --output-dir")
 	cmd.Flags().String("output-dir", "", "With --commands: write one inventory per command to this directory, as <id>.json.gz")
+	addCollectionInputFlags(cmd)
+}
+
+func addFingerprintFlags(cmd *cobra.Command) {
+	cmd.Flags().String("commands", "", "Fingerprint the commands that a JSON commands file lists for each CI job, instead of the project's test command")
+	addCollectionInputFlags(cmd)
+}
+
+// addCollectionInputFlags adds the flags that name a collected command's job and environment, which collect and
+// fingerprint both record in the inventory's keys.
+func addCollectionInputFlags(cmd *cobra.Command) {
 	cmd.Flags().String("job", "", "Name of the collected CI job and its command in the inventory and the selection (default: the framework name); give each collection that select reads together its own name")
 	cmd.Flags().String("env-hash", "", "Environment hash of the CI job, such as a test matrix runner computes, recorded in the inventory's identity")
 	cmd.Flags().StringArray("lock-file", nil, "Lock file the job installs from (repeatable; default: the platform's lock files at the repository root)")
@@ -143,8 +154,19 @@ func validateCollectArguments(cmd *cobra.Command, args []string) error {
 	if selectFlag(cmd, "output") == "" {
 		return fmt.Errorf("collect requires --output")
 	}
+	return validateCollectionInputArguments(cmd, args)
+}
+
+func validateFingerprintArguments(cmd *cobra.Command, args []string) error {
+	if selectFlag(cmd, "commands") != "" {
+		return validateCommandsArguments(cmd, args, "job", "env-hash")
+	}
+	return validateCollectionInputArguments(cmd, args)
+}
+
+func validateCollectionInputArguments(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("job") && strings.TrimSpace(selectFlag(cmd, "job")) == "" {
-		return fmt.Errorf("collect --job requires a name")
+		return fmt.Errorf("%s --job requires a name", cmd.Name())
 	}
 	return validateCollectionArguments(cmd, args)
 }
@@ -203,11 +225,8 @@ func runCollection(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	options := collectionOptions(cmd)
-	options.Job = selectFlag(cmd, "job")
-	options.EnvHash = selectFlag(cmd, "env-hash")
-	options.Image = selectFlag(cmd, "image")
-	if options.LockFiles, err = cmd.Flags().GetStringArray("lock-file"); err != nil {
+	options, err := collectionInputOptions(cmd)
+	if err != nil {
 		return err
 	}
 	selector := selection.New(p, fw, telemetry.NoopClient())
@@ -219,4 +238,40 @@ func runCollection(cmd *cobra.Command) error {
 		return selector.CollectCommands(commandContext(cmd), options, commands, selectFlag(cmd, "output-dir"), cmd.OutOrStdout())
 	}
 	return selector.Collect(commandContext(cmd), options, cmd.OutOrStdout())
+}
+
+// runFingerprint prints the keys collect would print for the same command and environment, without collecting its
+// tests. It writes no file and sends nothing to Datadog.
+func runFingerprint(cmd *cobra.Command) error {
+	if err := os.Setenv("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false"); err != nil {
+		return err
+	}
+	p, fw, err := resolveTestEnvironment(errcode.FingerprintPlatformDetectionFailed, errcode.FingerprintFrameworkDetectionFailed)
+	if err != nil {
+		return err
+	}
+	options, err := collectionInputOptions(cmd)
+	if err != nil {
+		return err
+	}
+	selector := selection.New(p, fw, telemetry.NoopClient())
+	if file := selectFlag(cmd, "commands"); file != "" {
+		commands, err := selection.ReadCommands(file)
+		if err != nil {
+			return err
+		}
+		return selector.FingerprintCommands(commandContext(cmd), options, commands, cmd.OutOrStdout())
+	}
+	return selector.Fingerprint(commandContext(cmd), options, cmd.OutOrStdout())
+}
+
+// collectionInputOptions are the options of collect and fingerprint, which compute the same keys from them.
+func collectionInputOptions(cmd *cobra.Command) (selection.Options, error) {
+	options := collectionOptions(cmd)
+	options.Job = selectFlag(cmd, "job")
+	options.EnvHash = selectFlag(cmd, "env-hash")
+	options.Image = selectFlag(cmd, "image")
+	var err error
+	options.LockFiles, err = cmd.Flags().GetStringArray("lock-file")
+	return options, err
 }

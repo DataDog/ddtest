@@ -558,6 +558,8 @@ func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			selection := selectWithChangedFiles(t, changed, path)
 			require.Equal(t, "skip", selection.Jobs[0].Decision)
+			require.Empty(t, selection.Commands[0].Inventory, "a skipped command's inventory isn't stale")
+			require.Empty(t, selection.Jobs[0].Inventory)
 		})
 	}
 	for name, changed := range map[string][]string{
@@ -572,8 +574,38 @@ func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
 			selection := selectWithChangedFiles(t, changed, path)
 			require.Equal(t, "run", selection.Jobs[0].Decision)
 			require.Contains(t, selection.Commands[0].Reason, "changed since, which can change the collected tests")
+			require.Equal(t, "stale", selection.Commands[0].Inventory)
+			require.Equal(t, "stale", selection.Jobs[0].Inventory)
+			require.Equal(t, "a command requires execution", selection.Jobs[0].Reason)
 		})
 	}
+
+	t.Run("the selection file marks a stale inventory", func(t *testing.T) {
+		selectWithChangedFiles(t, []string{"tests/test_new.py"}, path)
+		data, err := os.ReadFile("selection.json")
+		require.NoError(t, err)
+		var raw struct {
+			Commands []map[string]any `json:"commands"`
+			Jobs     []map[string]any `json:"jobs"`
+		}
+		require.NoError(t, json.Unmarshal(data, &raw))
+		require.Equal(t, "stale", raw.Commands[0]["inventory"])
+		require.Equal(t, "stale", raw.Jobs[0]["inventory"])
+		selectWithChangedFiles(t, []string{"src/a.py"}, path)
+		data, err = os.ReadFile("selection.json")
+		require.NoError(t, err)
+		require.NotContains(t, string(data), `"inventory"`, "the field is left out when the inventory isn't stale")
+	})
+
+	t.Run("another reason to run isn't a stale inventory", func(t *testing.T) {
+		incomplete := readFixtureInventory(t, path)
+		incomplete.Complete, incomplete.Errors = false, []string{"full discovery failed"}
+		writeFixtureInventory(t, "incomplete.json", incomplete)
+		selection := selectWithChangedFiles(t, []string{"tests/test_new.py"}, "incomplete.json")
+		require.Equal(t, "run", selection.Commands[0].Decision)
+		require.Empty(t, selection.Commands[0].Inventory)
+		require.Empty(t, selection.Jobs[0].Inventory)
+	})
 
 	t.Run("changes don't stop an inventory of the selected commit", func(t *testing.T) {
 		t.Setenv("DD_GIT_COMMIT_SHA", earlier)

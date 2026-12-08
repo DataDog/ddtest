@@ -115,6 +115,22 @@ Supports Python with pytest.`,
 	Run:  runCollectCommand,
 }
 
+var fingerprintCmd = &cobra.Command{
+	Use:   "fingerprint",
+	Short: "Print the keys of the inventory collect would write, without collecting",
+	Long: `Computes the keys of the inventory that ddtest collect writes for your project's test command, and prints them as collect does. fingerprint reads the files and runs the interpreter probes that collect hashes, but it doesn't run the command, so it takes seconds and collects no tests.
+
+Look up the environment key among your stored inventories: on a miss, or when ddtest select --inventory --changed-files marks the job's inventory stale, run ddtest collect again.
+
+With --commands, fingerprint prints the keys of every command in a commands file, each in its own job's environment.
+
+fingerprint fails when a probe fails, or when a command that runs through uv run would first install its environment; run uv sync, or the job's setup, first. It writes no file and sends nothing to Datadog.
+
+Supports Python with pytest.`,
+	Args: validateFingerprintArguments,
+	Run:  runFingerprintCommand,
+}
+
 var runCmd = &cobra.Command{
 	Use:   "run [test-pattern ...]",
 	Short: "Run tests using test optimization",
@@ -198,8 +214,10 @@ func init() {
 
 	addSelectFlags(selectCmd)
 	addCollectFlags(collectCmd)
+	addFingerprintFlags(fingerprintCmd)
 	rootCmd.AddCommand(planCmd)
 	rootCmd.AddCommand(collectCmd)
+	rootCmd.AddCommand(fingerprintCmd)
 	rootCmd.AddCommand(selectCmd)
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(onboardCmd)
@@ -289,6 +307,14 @@ func runSelectCommand(cmd *cobra.Command, args []string) {
 func runCollectCommand(cmd *cobra.Command, args []string) {
 	if err := runCollection(cmd); err != nil {
 		slog.Error("Collection failed", "error", err)
+		exitProcess(1)
+		return
+	}
+}
+
+func runFingerprintCommand(cmd *cobra.Command, args []string) {
+	if err := runFingerprint(cmd); err != nil {
+		slog.Error("Fingerprint failed", "error", err)
 		exitProcess(1)
 		return
 	}

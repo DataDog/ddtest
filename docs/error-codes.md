@@ -75,3 +75,10 @@ or API cause. Existing codes must not be reused for a different condition.
 | --- | --- |
 | `collect_platform_detection_failed` | The configured platform could not be selected. |
 | `collect_framework_detection_failed` | The configured test framework is not supported or could not be initialized for the selected platform. |
+
+## Fingerprint errors
+
+| Code | Condition |
+| --- | --- |
+| `fingerprint_platform_detection_failed` | The configured platform could not be selected. |
+| `fingerprint_framework_detection_failed` | The configured test framework is not supported or could not be initialized for the selected platform. |

@@ -78,6 +78,7 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			collected := collectedCommandOf(inventory, ids[i])
 			job.Variables = workerVariables(collected)
 			command := catalogCommand(collected)
+			stale := false
 			if command.Unresolved == "" && !strings.EqualFold(inventory.Identity.Commit, commit) {
 				// A command that names its interpreter can run the framework through files ddtest doesn't know, such as a
 				// repository runner's definitions, so their changes can't be told apart.
@@ -85,6 +86,7 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and a command that names its interpreter can read files that change what it collects"
 				} else if file := collectionChange(inventory, changed); file != "" {
 					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and " + file + " changed since, which can change the collected tests"
+					stale = true
 				}
 			}
 			if command.Unresolved == "" && !checkout {
@@ -93,6 +95,9 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			decision, err := decideCommand(ctx, job, command, collected.Identity, selectControls, result.RepositoryURL, checkout, telemetryClient)
 			if err != nil {
 				return catalogSelection{}, err
+			}
+			if stale {
+				decision.Inventory, planned.Inventory = staleInventory, staleInventory
 			}
 			allSkip = allSkip && decision.Decision == "skip"
 			planned.Commands = append(planned.Commands, command.ID)
