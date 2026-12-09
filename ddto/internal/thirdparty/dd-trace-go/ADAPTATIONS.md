@@ -3230,3 +3230,23 @@ and `TestLateFinishingTestsCountForTheirSuite`, which fail without the
 derivation. Its benchmark case and `TestLateFinishingTestsCountForTheirSuite`
 also fail when only final statuses count as a test's span finishes, and its
 repeated cases fail when a test's last run replaces its earlier ones.
+
+## Module names of label-derived test packages
+
+rules_go derives a test's import path from its label when the test embeds no
+library and sets no `importpath`, so the SDK reports that package, which no
+backend catalog knows, as its tests' module. `utils.AliasModule` reports it as
+the module that `DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS` names, written
+`<from>=<to>` in the linker's symbol form, which rules_test_optimization sets
+for such a test; `<from>_test` becomes `<to>_test`. The value is read once, and
+one without both sides sets no alias. `GetModuleAndSuiteName` applies it to
+top-level tests.
+
+The SDK takes a Testify suite's module from `reflect.Type.PkgPath`, while top-
+level tests take theirs from symbol names, where the linker escapes the last
+path element's dots and some bytes. A suite in such a package reported another
+module than its package's tests. `testifyModule` escapes the path as
+`cmd/internal/objabi.PathToPrefix` does and applies the alias. Checks:
+`TestAliasModule`, `TestSymbolPackagePath`,
+`TestTestifyModuleMatchesTopLevelTests` and `TestMiniGoModuleAlias`, whose
+aliased case fails without the alias.

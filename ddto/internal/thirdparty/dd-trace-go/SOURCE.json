@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "799ad3fe6502e4bf5b7c770c554c2972615b95c40af16b1dfc777c05653fe354",
+      "sha256": "bf01630b67504686b771b77239e092a800a774eb8b5f1fd08b03efec6602fc8f",
       "role": "local"
     },
     {
@@ -814,7 +814,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/testify.go",
-      "sha256": "51edc0cf0a37d55c9e69d26fff77c7a5e8d51db628b424d0775a385c9eca5fc8",
+      "sha256": "0d34f2ca77c20de4c0306a54b3c18c786fc43d27e65c38f987984a2dbbca82cb",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/testify.go",
       "source_sha256": "25105ea7f1a1d46c78c639de90bf61a925c3942adb45dc73dbbdc6fe7e0248c1"
@@ -822,6 +822,11 @@
     {
       "path": "civisibility/integrations/gotesting/testify_lookup_test.go",
       "sha256": "e4fe0e6f735329dc8309f7bbb3ccb70b0b962f7a94347dc932427caaa6cceb12",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/gotesting/testify_module_test.go",
+      "sha256": "d664d786d9513b8430a1dfcf662e7d7d12a7730f6f04cc8430a53d88f070791e",
       "role": "local"
     },
     {
@@ -1481,7 +1486,7 @@
     },
     {
       "path": "civisibility/utils/names.go",
-      "sha256": "31892e795723e231e8316d004b2ca4491d65f079e05ba5ce2adbe7972acb516c",
+      "sha256": "1a22a403002aa544d4e5679bf33d7a7d66d9bdeaf6fb0ae0a744f79bdca3805e",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/names.go",
       "source_sha256": "9da426cda84079f3853a99fae67b3fdb31aba168fc1610032c4397ddc57a96e7"
@@ -1492,6 +1497,11 @@
       "role": "adapted",
       "source_path": "internal/civisibility/utils/names_test.go",
       "source_sha256": "019176c02cd84f920c0fa74ffab9165bd884a4f21f9bcb5d3539eb3ecd130451"
+    },
+    {
+      "path": "civisibility/utils/module_alias_test.go",
+      "sha256": "6ef10df3e71f59a13aae5409956a817769b29602a92212607a376d6645431349",
+      "role": "local"
     },
     {
       "path": "civisibility/utils/net/checkout_test.go",

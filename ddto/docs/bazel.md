@@ -140,6 +140,13 @@ Mini resolves it under the test's runfiles to find a test's end line; the
 rule's opt-in `stage_sources` puts the sources there. Without them,
 `test.source.end` is missing.
 
+A test that embeds no library and sets no `importpath` gets an import path
+that rules_go derives from its label, and its tests would report that package
+as their module. The rule can set `DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS` to
+`<label-derived>=<package>`, both in the linker's symbol form, so they report
+the package under test instead, `_test` kept for an external test package.
+Testify suites take the same module as their package's top-level tests.
+
 Coverage is not reported in this first version.
 
 EFD uses the earlier of Go's deadline and a `TEST_TIMEOUT` budget captured
