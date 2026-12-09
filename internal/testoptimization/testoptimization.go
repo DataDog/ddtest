@@ -73,8 +73,8 @@ func NewTestOptimizationClientWithTelemetry(testSkippingLevel settings.TestSkipp
 }
 
 // NewSelectionClient asks for skippables at testSkippingLevel, owns a worker configuration and does not write
-// response caches. Without a checkout it uploads no git metadata, since the process's working directory is not the
-// repository the tags name.
+// response caches. Without a checkout of the commit the tags name it uploads no git metadata, since the process's
+// working directory is not that repository.
 func NewSelectionClient(testSkippingLevel settings.TestSkippingLevel, tags map[string]string, checkout bool, telemetryClient telemetry.Client) *TestOptimizationClient {
 	if telemetryClient == nil {
 		telemetryClient = telemetry.NoopClient()
