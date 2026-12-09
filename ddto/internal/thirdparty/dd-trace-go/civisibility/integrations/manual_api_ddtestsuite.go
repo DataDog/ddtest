@@ -51,7 +51,8 @@ type tslvTestSuite struct {
 // and each counts: one failed run fails the test. A retried run's earlier
 // executions close without one, so once a test has a final status, its
 // executions without one no longer count. A test that never has one, such as a
-// benchmark, counts with the statuses of all its executions.
+// benchmark, counts with the statuses of all its executions, except that a
+// subtest's failure without one counts as a skip: its parent counts it.
 type suiteOutcomes struct {
 	mu     sync.Mutex
 	byTest map[string]*testOutcome
@@ -81,10 +82,15 @@ func (o *suiteOutcomes) observe(test string, status any, final bool) {
 		outcome = &testOutcome{}
 		o.byTest[test] = outcome
 	}
-	if final {
+	switch {
+	case final:
 		outcome.hasFinal = true
 		outcome.final.add(status)
-	} else {
+	case status == constants.TestStatusFail && strings.Contains(test, "/"):
+		// A subtest's failure fails its parent, whose final status already
+		// counts it, and a retry of the parent may still turn that to pass.
+		outcome.other.add(constants.TestStatusSkip)
+	default:
 		outcome.other.add(status)
 	}
 }

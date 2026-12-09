@@ -3213,7 +3213,9 @@ statuses replace the statuses of executions without one, which a retried run
 closes before its last, so a flaky test whose retries pass, or a quarantined
 failure whose final status is skip, does not fail its suite. A test that never
 has a final status, such as a benchmark, counts with the statuses of all its
-executions. A test
+executions. A subtest's failure without a final status counts as a skip: it
+fails its parent, whose final status counts it, and a retry of the parent may
+still turn that to pass. A test
 reports when `closeLocked` closes it, not when its span finishes: a delayed
 test's span finishes only when the session closes, after its suite, and a
 crash's final status arrives in the tags that the span sets as it finishes, so

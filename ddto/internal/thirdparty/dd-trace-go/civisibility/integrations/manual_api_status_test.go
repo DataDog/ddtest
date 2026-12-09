@@ -62,6 +62,22 @@ func TestSuitesAndModulesDeriveTheirStatus(t *testing.T) {
 			closeExecution(suite, "BenchmarkRepeated", ResultStatusFail, "")
 			closeExecution(suite, "BenchmarkRepeated", ResultStatusPass, "")
 		}, constants.TestStatusFail},
+		// A subtest without a final status fails its parent, whose final
+		// status counts it.
+		{"a subtest that fails before its parent's retry passes", func(suite TestSuite) {
+			closeExecution(suite, "TestParent/sub", ResultStatusFail, "")
+			closeExecution(suite, "TestParent", ResultStatusFail, "")
+			closeExecution(suite, "TestParent/sub", ResultStatusPass, "")
+			closeExecution(suite, "TestParent", ResultStatusPass, constants.TestStatusPass)
+		}, constants.TestStatusPass},
+		{"a subtest that fails with its parent", func(suite TestSuite) {
+			closeExecution(suite, "TestParent/sub", ResultStatusFail, "")
+			closeExecution(suite, "TestParent", ResultStatusFail, constants.TestStatusFail)
+		}, constants.TestStatusFail},
+		{"a sub-benchmark that fails with its benchmark", func(suite TestSuite) {
+			closeExecution(suite, "BenchmarkParent/sub", ResultStatusFail, "")
+			closeExecution(suite, "BenchmarkParent", ResultStatusFail, "")
+		}, constants.TestStatusFail},
 		{"a repeated test whose retries pass", func(suite TestSuite) {
 			closeExecution(suite, "TestFlaky", ResultStatusFail, "")
 			closeExecution(suite, "TestFlaky", ResultStatusPass, constants.TestStatusPass)
