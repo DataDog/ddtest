@@ -70,6 +70,7 @@ func TestFatalCodesAreUnique(t *testing.T) {
 		PlanSkippablePercentageWriteFailed,
 		PlanParallelRunnersWriteFailed,
 		PlanTestSplitsWriteFailed,
+		PlanInventoryInvalid,
 		RunGitUnavailable,
 		RunPlanningFailed,
 		RunPlanStatusCheckFailed,

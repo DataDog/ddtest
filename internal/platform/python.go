@@ -99,6 +99,11 @@ func (p *Python) TestSkippingLevel() settings.TestSkippingLevel {
 	return settings.NormalizeTestSkippingLevel(p.testSkippingLevel)
 }
 
+// SetTestSkippingLevel makes the workers skip at level, such as the level a saved plan was made at.
+func (p *Python) SetTestSkippingLevel(level settings.TestSkippingLevel) {
+	p.testSkippingLevel = level
+}
+
 // baseEnv returns environment variables required for Python commands.
 // It appends --ddtrace to PYTEST_ADDOPTS to load the ddtrace pytest plugin.
 func (p *Python) baseEnv() map[string]string {

@@ -9,16 +9,10 @@
 ## E2E testing
 
 <!--
-Write the test plan manual QA must perform to validate this PR:
-- Prerequisites: environment, dependencies, credentials (if needed), and sample data/repository.
-- Ordered manual actions or commands, with expected observable results.
-- Relevant failure/edge cases and cleanup.
+Outline what manual QA should check, from the user's side:
+- The user-facing flow: the commands a user runs, in order, and what they should see, one line each.
+- Edge cases worth checking: failure paths, unusual inputs and interactions with other features, one line each with the expected outcome.
 
-Use features available on this PR's branch. If the change has no public entry
-point, provide a minimal runnable manual harness and inspection instructions.
-For documentation-only changes, describe the documentation/usage review.
-
-This section is a plan, not a record of automated checks. Do not replace manual
-steps with go test/make test/make lint commands, CI status, or "tests passed".
-Keep automated validation results in PR checks or a separate comment.
+Name the setup in a sentence; leave out scripts, file contents and full command lines.
+Do not list automated checks (go test, make test, make lint, CI status).
 -->

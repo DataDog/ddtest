@@ -11,7 +11,9 @@ import (
 
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/errcode"
+	frameworkpkg "github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/planner"
+	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/spf13/viper"
@@ -566,5 +568,42 @@ func assertRunnerErrorCode(t *testing.T, err error, want errcode.Code) {
 	t.Helper()
 	if got := errcode.CodeOf(err); got != want {
 		t.Fatalf("error code = %q, want %q; error: %v", got, want, err)
+	}
+}
+
+func TestTestRunner_Run_WorkersSkipAtTheSavedPlansLevel(t *testing.T) {
+	for _, scenario := range []struct {
+		saved     string
+		suiteMode string
+	}{
+		{"suite", "true"},
+		{"test", "false"},
+		// A plan saved without a level keeps the process's default.
+		{"", "false"},
+	} {
+		t.Run("saved "+scenario.saved, func(t *testing.T) {
+			withRunnerTestSettings(t)
+			chdirTemp(t)
+			writeRunnerTestFile(t, constants.ParallelRunnersOutputPath, "1")
+			writeRunnerTestFile(t, constants.TestFilesOutputPath, "tests/test_a.py\n")
+
+			python := platform.NewPython()
+			framework := &MockFramework{FrameworkName: "pytest"}
+			testPlanner := &fakePlanner{plan: planner.PlanMetadata{Platform: "python", Framework: "pytest", TestSkippingLevel: scenario.saved}}
+			runner := NewWithDependencies(python, framework, testPlanner)
+			if err := runner.Run(context.Background()); err != nil {
+				t.Fatalf("Run() returned error: %v", err)
+			}
+			env, err := python.RunEnv(frameworkpkg.RuntimeOptions{})
+			if err != nil {
+				t.Fatalf("RunEnv() returned error: %v", err)
+			}
+			if got := env["_DD_CIVISIBILITY_ITR_SUITE_MODE"]; got != scenario.suiteMode {
+				t.Fatalf("_DD_CIVISIBILITY_ITR_SUITE_MODE = %q, want %q", got, scenario.suiteMode)
+			}
+			if prevented := env["_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"] == "true"; prevented != (scenario.suiteMode == "true") {
+				t.Fatalf("_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING = %q with suite mode %s", env["_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING"], scenario.suiteMode)
+			}
+		})
 	}
 }

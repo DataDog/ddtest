@@ -984,7 +984,7 @@ The other root flags configure `plan` and `run`, and `select` rejects them.
 Full collection requires the test environment during selection.
 The selected jobs can avoid test execution, but selection does not promise to avoid dependency setup.
 Existing saved worker plans and response caches remain unchanged.
-`ddtest plan` keeps its existing behavior.
+`ddtest plan` discovers tests as before, unless it plans from an inventory; see [Planning from inventories](#planning-from-inventories).
 
 ### Commands from the caller
 
@@ -1147,12 +1147,14 @@ It computes the inventory's `identity` and `inputs` as `collect` does: it reads 
 - A probe fails, for example because the command's Python is missing, or `--runtime-tags` are incomplete, or the inventory `collect` writes would be incomplete for another reason, such as a `cwd` other than the repository root.
 - The command runs Python through `uv run`, which installs the project's environment as it starts, and that environment is out of date. `collect` lists the packages after the command ran, so `fingerprint` checks with `uv sync --check --inexact` and the command's uv options, which changes nothing, and fails with uv's message when the check fails. Run `uv sync`, or the job's own setup, before `fingerprint`. Commands with `--no-sync`, with `UV_NO_SYNC` set or without a `pyproject.toml` are not checked, since `uv run` doesn't install anything for them.
 
-On each change, the keys and the stale field keep inventories up to date:
+On each change, the keys and the stale field keep inventories up to date, and each job's tests are discovered at most once:
 
 1. Run `select --inventory --changed-files` with each job's latest inventory.
 2. Run only the jobs it doesn't skip.
 3. Each job that runs installs its environment, then runs `fingerprint` and looks up the environment key among the stored inventories.
-4. When no stored inventory has the key, or the selection marked the job's inventory stale, the job runs `collect` and stores the result as its latest inventory.
+4. When no stored inventory has the key, or the selection marked the job's inventory stale, the job runs `collect` and stores the result as its latest inventory. Otherwise it fetches the stored inventory.
+5. The job runs `plan --inventory` with that inventory, which splits its tests without discovering them again.
+6. Each CI node runs `ddtest run --ci-node <N>` as after any plan.
 
 #### Selecting from inventories
 
@@ -1171,3 +1173,30 @@ An inventory is untrusted input, since repository code produced it.
 A command stays runnable when its inventory is incomplete, records collection errors, lacks its identity or unskippable files, or has keys, counts or a test digest that don't match its contents; a field the keys cover that this ddtest doesn't know is such a mismatch.
 An inventory of a schema version this ddtest doesn't know can't be decided from: its job runs, whatever its other commands decide. When such an inventory doesn't even name its `identity.job`, any job may have a command select can't see, so no job gets a decision.
 Select fails, and leaves an existing selection file in place, when an inventory doesn't decode, is larger than 256 MiB uncompressed, has no repository or commit, names a git repository or commit other than its identity's, names a test or unskippable file outside the repository, or when two inventories name different repositories or the same command.
+
+#### Planning from inventories
+
+`ddtest plan --inventory` splits a job's tests across CI nodes from the inventories `collect` wrote for the job's commands, instead of discovering them:
+
+```sh
+# in the job's checkout and environment, at the repository root
+ddtest plan --inventory inventories/unit-py312.json.gz --max-parallelism 8
+ddtest run --ci-node <CI_NODE_INDEX>
+```
+
+It runs no test discovery: no file scan, no pytest collection and no test command.
+The tests and `unskippable_files` come from the inventories; everything else is as without `--inventory`.
+`plan` still fetches settings, skippable tests and suite durations from Datadog for the checkout's commit, probes the runtime or takes `--runtime-tags`, and writes the same `.testoptimization/` files, which `ddtest run` reads as usual.
+For the same tests, the plan is the one live discovery gives: the same runnable files, weights, CI node count and splits.
+A job whose tests are all skippable still gets an empty plan, as without `--inventory`.
+
+- Repeat `--inventory` for each command of the job. They must name the same `identity.job`; the plan runs each test file once, whichever commands collected it.
+- The test level is the one the inventories record for the job's workers, `datadog.test_level`. At `suite` level the plan uses the inventory's test files as fast discovery would list them, and at `test` level its tests as full discovery would. `--test-skipping-mode`, when given, must match it. `ddtest run` starts the workers at the level saved in the plan, so they skip as the plan expects without a `--test-skipping-mode` of their own.
+- An inventory of an earlier commit is valid. Its tests are planned with the selected commit's durations and skippable tests, so the split can be uneven, and a log line names the inventory's commit. Tests added since are not in it: in the loop above, `select` marks such an inventory stale, and the job collects it again before planning.
+- `plan --inventory` takes no test patterns, and none of the flags or settings that choose or run discovery: `--command`, `--vitest-config`, `--tests-location`, `--tests-exclude-pattern`, `--test-discovery-cache`, `--force-full-test-discovery` and `--strict-discovery`. It takes the splitting flags, such as `--min-parallelism`, `--max-parallelism`, `--ci-job-overhead` and `--target-time`.
+- Same-basename Python files are kept on different CI nodes as without `--inventory`: the plan computes it from the inventory's paths.
+
+`plan --inventory` validates the inventories as `select --inventory` does, but an inventory it can't use is an error, never a reason to discover the tests.
+It fails with `plan_inventory_invalid`, and plans nothing, when an inventory doesn't decode, has an unknown schema version, is incomplete or records collection errors, has keys, counts or a test digest that don't match its contents, or lacks its unskippable files.
+It also fails when the inventories collected another framework, name different jobs or test levels or the same command twice, are for another repository than the checkout, or list a test file the checkout doesn't have, and when it runs outside the repository root.
+Run `plan` without `--inventory` to discover the tests instead.

@@ -61,16 +61,15 @@ When opening a pull request for this repository, use exactly these sections:
 
 1. `What`: Briefly describe the user-visible behavior change.
 2. `Why`: Explain the customer problem and motivation. Link to relevant external docs when they are part of the rationale.
-3. `E2E testing`: Write the test plan that manual QA must perform to validate this PR. Include prerequisites and setup, ordered actions or commands, and the expected observable result for each scenario. Cover the main journey and relevant failure/edge cases; explain cleanup when needed.
+3. `E2E testing`: Outline what manual QA should check, from the user's side.
 
-The `E2E testing` section is an executable plan for a person, not a report of
-checks already run. Automated unit/integration test commands, CI status, lint
-results, and statements such as "tests passed" do not substitute for manual QA
-steps. Keep automated validation results in the PR checks or a separate comment.
-Use commands and features available at this PR's own branch. For component-only
-changes without a public entry point, supply a minimal runnable manual harness
-and explain what QA should inspect; do not depend on a later PR's CLI. For
-documentation-only changes, describe the manual documentation/usage review.
+Keep `E2E testing` an outline, not a script:
+
+- Start with the user-facing flow: the commands a user runs, in order, and what they should see, one line each.
+- Then list the edge cases worth checking: failure paths, unusual inputs and interactions with other features, one line each with the expected outcome.
+- Name the setup in a sentence, such as "a small pytest repository with two same-basename test files in packages". Leave out shell scripts, file contents and full command lines; QA works those out.
+- Use commands and features that exist on this PR's branch. For a change with no public entry point, name what QA should inspect and how to reach it. For a documentation-only change, say what to review.
+- Do not list automated checks (unit tests, `make test`, `make lint`, CI status). They belong in the PR checks or a separate comment.
 
 ## Architecture
 
