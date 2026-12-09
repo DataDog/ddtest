@@ -383,7 +383,7 @@ func GetReportEnabled() bool {
 	return Get().ReportEnabled
 }
 
-// GetDurationsFile is a JSON file of suite durations that planning uses
+// GetDurationsFile is a JSON file of durations that planning uses
 // instead of fetching them from Datadog, or empty to fetch them as usual.
 func GetDurationsFile() string {
 	return Get().DurationsFile

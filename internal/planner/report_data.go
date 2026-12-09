@@ -22,7 +22,7 @@ type datadogSettingsReport struct {
 	FlakyTestManagement  bool
 }
 
-func addBackendDataReports(report PlanReportData, client testOptimizationClient) PlanReportData {
+func addBackendDataReports(report PlanReportData, client testOptimizationClient, file *durationsFile) PlanReportData {
 	timings := client.BackendRequestTimings()
 
 	report.DatadogSettings = reportDatadogSettings(client.GetSettings(), timings.Settings)
@@ -36,10 +36,15 @@ func addBackendDataReports(report PlanReportData, client testOptimizationClient)
 		client.GetTestManagementTestsData(),
 		timings.TestManagementTests,
 	)
-	report.TestSuiteDurations = reportTestSuiteDurations(
-		client.GetTestSuiteDurations(),
-		timings.TestSuiteDurations,
-	)
+	if durations := file.suiteDurations(); durations != nil {
+		report.TestSuiteDurations = reportTestSuiteDurations(durations, 0)
+		report.TestSuiteDurations.FromFile = true
+	} else {
+		report.TestSuiteDurations = reportTestSuiteDurations(
+			client.GetTestSuiteDurations(),
+			timings.TestSuiteDurations,
+		)
+	}
 
 	return report
 }
@@ -171,7 +176,6 @@ func reportTestSuiteDurations(
 		Available:     true,
 		FetchDuration: fetchDuration,
 		Modules:       len(testSuiteDurations.TestSuites),
-		FromFile:      settings.GetDurationsFile() != "",
 	}
 	for _, suites := range testSuiteDurations.TestSuites {
 		report.Suites += len(suites)
@@ -279,7 +283,7 @@ func (tp *TestPlanner) newPlanReportData(split splitScore) PlanReportData {
 		SlowestTestSuitesOverall: tp.slowestTestSuitesOverallReport(slowestTestSuitesReportLimit),
 		Split:                    split,
 	}
-	return addBackendDataReports(report, tp.optimizationClient)
+	return addBackendDataReports(report, tp.optimizationClient, tp.durationsFile)
 }
 
 func (report PlanReportData) withSplitSelection(selection splitSelection) PlanReportData {

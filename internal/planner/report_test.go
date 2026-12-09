@@ -726,18 +726,6 @@ func TestReportSummaries(t *testing.T) {
 	}
 }
 
-func TestReportTestSuiteDurationsSaysWhenTheyCameFromTheFile(t *testing.T) {
-	t.Cleanup(settings.Init)
-	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_DURATIONS_FILE", "/tmp/durations.json")
-	settings.Init()
-
-	report := reportTestSuiteDurations(&api.TestSuiteDurationsResponseData{TestSuites: map[string]map[string]api.TestSuiteDurationInfo{}}, 0)
-
-	if !report.FromFile {
-		t.Fatalf("report = %+v, want it marked as coming from the durations file", report)
-	}
-}
-
 func TestFormatTIASkippablesReportsOnlyActiveCount(t *testing.T) {
 	settingsReport := datadogSettingsReport{Available: true, TestSkipping: true}
 

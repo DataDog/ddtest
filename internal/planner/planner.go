@@ -95,6 +95,8 @@ type TestPlanner struct {
 	tiaSkippingEnabled      bool
 	// collected, when set, holds the tests planning uses instead of discovering them.
 	collected *CollectedTests
+	// durationsFile, when set, holds the durations planning uses instead of fetching them.
+	durationsFile *durationsFile
 }
 
 const (
@@ -283,8 +285,9 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	if err != nil {
 		return errcode.WithCode(errcode.PlanRuntimeTagsInvalid, fmt.Errorf("failed to parse runtime tags override: %w", err))
 	}
+	tp.durationsFile = nil
 	if path := settings.GetDurationsFile(); path != "" {
-		if _, err := testoptimization.ReadTestSuiteDurationsFile(path); err != nil {
+		if tp.durationsFile, err = readDurationsFile(path); err != nil {
 			return errcode.WithCode(errcode.PlanDurationsFileInvalid, err)
 		}
 	}
@@ -686,12 +689,20 @@ func (tp *TestPlanner) fetchSkippingData(tags, controls map[string]string, testL
 	return tiaSkippingEnabled, tp.fetchSkippables(tiaSkippingEnabled), nil
 }
 
-// loadSuiteDurations reads the backend's suite durations for weighting the runnable files.
+// loadSuiteDurations reads the suite durations for weighting the runnable files.
 func (tp *TestPlanner) loadSuiteDurations() {
-	testSuiteDurations := tp.optimizationClient.GetTestSuiteDurations()
+	testSuiteDurations := tp.suiteDurations()
 	if testSuiteDurations != nil && testSuiteDurations.TestSuites != nil {
 		tp.testSuiteDurations = testSuiteDurations.TestSuites
 	}
+}
+
+// suiteDurations returns the durations file's suite durations when planning has one, and otherwise the backend's.
+func (tp *TestPlanner) suiteDurations() *api.TestSuiteDurationsResponseData {
+	if durations := tp.durationsFile.suiteDurations(); durations != nil {
+		return durations
+	}
+	return tp.optimizationClient.GetTestSuiteDurations()
 }
 
 // recordDiscoveredTests aggregates discovered tests into suites, applying the skippables, and estimates the
