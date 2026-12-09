@@ -13,11 +13,10 @@ import (
 	"time"
 
 	"github.com/DataDog/ddtest/internal/constants"
-	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/settings"
 )
 
-// checkOneGranularity refuses pytest durations in which a file lists a test
+// checkOneGranularity refuses per-test durations in which a file lists a test
 // together with a class or function it lies under, such as "test_f" and
 // "test_f[1]", or "TestC" and "TestC::test_m": the two could land in
 // different parts, and pytest would run the test in both.
@@ -37,7 +36,7 @@ func checkOneGranularity(durations map[string]map[string]int64) error {
 		for _, name := range names {
 			for _, ancestor := range testAncestors(name) {
 				if _, ok := tests[ancestor]; ok {
-					return fmt.Errorf("durations file lists %s both as %q and as %q, which lies under it; list each file's tests at one level", file, ancestor, name)
+					return fmt.Errorf("files lists %s both as %q and as %q, which lies under it; list each file's tests at one level", file, ancestor, name)
 				}
 			}
 		}
@@ -219,11 +218,12 @@ func partitionTests(tests map[string]int64, parts int) []testPart {
 }
 
 // splitLongTestFiles splits the long files of the plan by test when
-// --split-files-over is set and --durations-file has a files section.
-func (tp *TestPlanner) splitLongTestFiles() error {
+// --split-files-over is set and --durations-file has a files section, which
+// readDurationsFile has already checked.
+func (tp *TestPlanner) splitLongTestFiles() {
 	threshold, durations := settings.GetSplitFilesOver(), tp.durationsFile.testDurations()
 	if threshold <= 0 || len(durations) == 0 {
-		return nil
+		return
 	}
 	// Only pytest's runs take the parts of a split file (see the split filter
 	// plugin): other frameworks' runners would get test IDs as paths.
@@ -233,16 +233,12 @@ func (tp *TestPlanner) splitLongTestFiles() error {
 			framework = tp.framework.Name()
 		}
 		slog.Warn("Only pytest runs parts of split test files; planning whole files", "framework", framework)
-		return nil
-	}
-	if err := checkOneGranularity(durations); err != nil {
-		return errcode.WithCode(errcode.PlanDurationsFileInvalid, err)
+		return
 	}
 	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold, lastPartComplement)
 	for unit, ids := range tp.splitLines {
 		slog.Info("Split a long test file by test", "part", unit, "tests", len(ids), "estimatedRuntime", time.Duration(tp.testFileWeights[unit])*time.Millisecond)
 	}
-	return nil
 }
 
 // expandSplitUnits replaces the parts of split files in each runner's list

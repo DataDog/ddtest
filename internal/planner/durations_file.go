@@ -21,7 +21,8 @@ type durationsFile struct {
 
 // readDurationsFile reads and validates the durations file at path. It fails when the file can't be read, isn't a
 // JSON object, a known section has the wrong shape, such as a null module, suite or file, or no known section is
-// present.
+// present, or the files section lists tests at two levels (see checkOneGranularity), so that planning refuses it
+// before writing anything.
 func readDurationsFile(path string) (*durationsFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -42,6 +43,9 @@ func readDurationsFile(path string) (*durationsFile, error) {
 		if tests == nil {
 			return nil, fmt.Errorf("durations file %s: files file %q is null", path, testFile)
 		}
+	}
+	if err := checkOneGranularity(decoded.Files); err != nil {
+		return nil, fmt.Errorf("durations file %s: %w", path, err)
 	}
 	file := durationsFile{Files: decoded.Files}
 	if decoded.TestSuites == nil {

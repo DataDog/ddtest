@@ -238,9 +238,7 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 	}
 	// The artifact and the plan cache keep whole files; the split and the
 	// report see the parts of long files.
-	if err := tp.splitLongTestFiles(); err != nil {
-		return err
-	}
+	tp.splitLongTestFiles()
 
 	percentageContent := fmt.Sprintf("%.2f", tp.skippablePercentage)
 	if err := writePlanFile(constants.SkippablePercentageOutputPath, []byte(percentageContent)); err != nil {

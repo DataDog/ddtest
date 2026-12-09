@@ -64,6 +64,7 @@ func TestReadDurationsFileRejectsUnusableFiles(t *testing.T) {
 		"null files":         `{"files":null}`,
 		"wrong files shape":  `{"files":{"tests/test_a.py":["test_x"]}}`,
 		"null file":          `{"files":{"tests/test_a.py":null}}`,
+		"two granularities":  `{"files":{"tests/test_a.py":{"test_f":1,"test_f[1]":2}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := readDurationsFile(writeDurationsFile(t, content))

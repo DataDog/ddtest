@@ -411,6 +411,11 @@ func TestTestPlanner_Plan_RefusesPytestDurationsOfTwoGranularities(t *testing.T)
 	if code := errcode.CodeOf(err); code != errcode.PlanDurationsFileInvalid {
 		t.Errorf("error code = %v, want %v", code, errcode.PlanDurationsFileInvalid)
 	}
+	for _, path := range []string{constants.ManifestPath, constants.PlanMetadataPath, constants.TestFilesOutputPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("planning refused the durations file after writing %s: %v", path, err)
+		}
+	}
 }
 
 func TestSplitPartFileReadsTheFileOfAPart(t *testing.T) {
