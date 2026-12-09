@@ -582,6 +582,7 @@ func TestPrintDDTestSettingsReport_AllSupportedSettings(t *testing.T) {
 	config.StrictDiscovery = true
 	config.RuntimeTags = `{"runtime.version":"3.3.4"}`
 	config.ReportEnabled = false
+	config.DurationsFile = "/tmp/durations.json"
 
 	var output strings.Builder
 	printDDTestSettingsReport(&output, &config)
@@ -621,9 +622,23 @@ func TestPrintDDTestSettingsReport_AllSupportedSettings(t *testing.T) {
 		"Strict discovery",
 		"Runtime tags",
 		"Report enabled",
+		"Durations file",
 	}
 	if !reflect.DeepEqual(names, expectedNames) {
 		t.Fatalf("unexpected changed setting names:\ngot:  %v\nwant: %v", names, expectedNames)
+	}
+}
+
+func TestPrintPlanReport_DurationsFromFile(t *testing.T) {
+	var output strings.Builder
+
+	printPlanReportData(&output, PlanReportData{
+		DatadogSettings:    datadogSettingsReport{Available: true},
+		TestSuiteDurations: testSuiteDurationsReport{Available: true, Modules: 1, Suites: 248, FromFile: true},
+	})
+
+	if want := "  Test suite durations: 1 modules, 248 suites (from the durations file)\n"; !strings.Contains(output.String(), want) {
+		t.Fatalf("report doesn't say the durations came from the file:\n%s", output.String())
 	}
 }
 
