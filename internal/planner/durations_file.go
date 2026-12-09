@@ -17,18 +17,34 @@ type durationsFile struct {
 }
 
 // readDurationsFile reads and validates the durations file at path. It fails when the file can't be read, isn't a
-// JSON object, a known section has the wrong shape, or no known section is present.
+// JSON object, a known section has the wrong shape, such as a null module or suite, or no known section is present.
 func readDurationsFile(path string) (*durationsFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read durations file: %w", err)
 	}
-	var file durationsFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	// Suites decode as pointers so that a null suite is told apart from one without durations.
+	var decoded struct {
+		TestSuites map[string]map[string]*api.TestSuiteDurationInfo `json:"test_suites"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil, fmt.Errorf("parse durations file %s: %w", path, err)
 	}
-	if file.TestSuites == nil {
+	if decoded.TestSuites == nil {
 		return nil, fmt.Errorf("durations file %s has no known section, such as test_suites", path)
+	}
+	file := durationsFile{TestSuites: make(map[string]map[string]api.TestSuiteDurationInfo, len(decoded.TestSuites))}
+	for module, suites := range decoded.TestSuites {
+		if suites == nil {
+			return nil, fmt.Errorf("durations file %s: test_suites module %q is null", path, module)
+		}
+		file.TestSuites[module] = make(map[string]api.TestSuiteDurationInfo, len(suites))
+		for suite, info := range suites {
+			if info == nil {
+				return nil, fmt.Errorf("durations file %s: test_suites suite %q in module %q is null", path, suite, module)
+			}
+			file.TestSuites[module][suite] = *info
+		}
 	}
 	return &file, nil
 }

@@ -48,6 +48,8 @@ func TestReadDurationsFileRejectsUnusableFiles(t *testing.T) {
 		"only unknown keys":  `{"tests":{}}`,
 		"null test_suites":   `{"test_suites":null}`,
 		"wrong suites shape": `{"test_suites":{"module":["suite"]}}`,
+		"null module":        `{"test_suites":{"module":null}}`,
+		"null suite":         `{"test_suites":{"module":{"suite":null}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := readDurationsFile(writeDurationsFile(t, content))
