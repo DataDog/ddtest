@@ -135,6 +135,8 @@ type Config struct {
 	RuntimeTags            string            `mapstructure:"runtime_tags"`
 	ReportEnabled          bool              `mapstructure:"report_enabled"`
 	DurationsFile          string            `mapstructure:"durations_file"`
+	TestDurationsFile      string            `mapstructure:"test_durations_file"`
+	SplitFilesOver         time.Duration     `mapstructure:"split_files_over"`
 }
 
 var (
@@ -200,6 +202,12 @@ func Init() {
 		os.Exit(1)
 	}
 	viper.Set("parallel_runner_overhead", parallelRunnerOverhead)
+	splitFilesOver, err := ParseNonNegativeDurationSetting(viper.GetString("split_files_over"), 0, "split-files-over")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
+		os.Exit(1)
+	}
+	viper.Set("split_files_over", splitFilesOver)
 	targetTime, err := ParseNonNegativeDurationSetting(
 		viper.GetString("target_time"),
 		defaultTargetTime,
@@ -240,6 +248,8 @@ func setDefaults() {
 	viper.SetDefault("runtime_tags", "")
 	viper.SetDefault("report_enabled", true)
 	viper.SetDefault("durations_file", "")
+	viper.SetDefault("test_durations_file", "")
+	viper.SetDefault("split_files_over", "0s")
 }
 
 // NormalizeTestSkippingLevel accepts only the backend-supported TIA skipping modes.
@@ -387,6 +397,18 @@ func GetReportEnabled() bool {
 // instead of fetching them from Datadog, or empty to fetch them as usual.
 func GetDurationsFile() string {
 	return Get().DurationsFile
+}
+
+// GetTestDurationsFile is a JSON file of per-test durations that lets
+// planning split long test files by test, or empty.
+func GetTestDurationsFile() string {
+	return Get().TestDurationsFile
+}
+
+// GetSplitFilesOver is how long a test file may be expected to take before
+// planning splits it by test, with GetTestDurationsFile, or 0 to never split.
+func GetSplitFilesOver() time.Duration {
+	return Get().SplitFilesOver
 }
 
 // GetRuntimeTagsMap parses the runtime_tags setting as JSON and returns it as a map.

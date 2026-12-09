@@ -97,6 +97,9 @@ type TestPlanner struct {
 	collected *CollectedTests
 	// durationsFile, when set, holds the durations planning uses instead of fetching them.
 	durationsFile *durationsFile
+	// splitLines maps the parts of long files split by test
+	// (--split-files-over) to the test IDs their runner gets.
+	splitLines map[string][]string
 }
 
 const (
@@ -230,6 +233,11 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 	if err := writeTestFilesArtifact(tp.testFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanTestFilesWriteFailed, err)
 	}
+	// The artifact and the plan cache keep whole files; the split and the
+	// report see the parts of long files.
+	if err := tp.splitLongTestFiles(); err != nil {
+		return err
+	}
 
 	percentageContent := fmt.Sprintf("%.2f", tp.skippablePercentage)
 	if err := writePlanFile(constants.SkippablePercentageOutputPath, []byte(percentageContent)); err != nil {
@@ -289,6 +297,11 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	if path := settings.GetDurationsFile(); path != "" {
 		if tp.durationsFile, err = readDurationsFile(path); err != nil {
 			return errcode.WithCode(errcode.PlanDurationsFileInvalid, err)
+		}
+	}
+	if path := settings.GetTestDurationsFile(); path != "" {
+		if _, err := readTestDurationsFile(path); err != nil {
+			return errcode.WithCode(errcode.PlanTestDurationsFileInvalid, err)
 		}
 	}
 

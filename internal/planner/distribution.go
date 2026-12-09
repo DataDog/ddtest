@@ -149,7 +149,7 @@ func (tp *TestPlanner) CreateTestSplits(testFiles map[string]int, parallelRunner
 	}
 	if parallelRunners > 1 {
 		// Distribute test files across parallel runners using weighted list scheduling.
-		distribution := tp.DistributeWeightedTestFiles(testFiles, parallelRunners)
+		distribution := expandSplitUnits(tp.DistributeWeightedTestFiles(testFiles, parallelRunners), tp.splitLines)
 		if err := writeDistributedTestSplits(distribution, constants.TestsSplitDir); err != nil {
 			return err
 		}
