@@ -829,3 +829,59 @@ func TestPythonDistributionPreservesFilesWithInsufficientRunners(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitPartsTakeTheirFilesBasename(t *testing.T) {
+	for unit, want := range map[string]string{
+		"tests/a/test_init.py[1/2]": "test_init.py",
+		"flat/test_util.py[3/3]":    "test_util.py",
+		"flat/test_util.py":         "test_util.py",
+	} {
+		if got := testFileBasename(unit); got != want {
+			t.Errorf("testFileBasename(%q) = %q, want %q", unit, got, want)
+		}
+	}
+}
+
+func TestSplitPartsOfDifferentFilesDontCollide(t *testing.T) {
+	// Two files split in as many parts: the parts of a file are that file,
+	// which pytest imports once, and the two files' basenames differ.
+	parts := map[string]int{"a/test_x.py[1/2]": 10, "a/test_x.py[2/2]": 9, "b/test_y.py[1/2]": 8, "b/test_y.py[2/2]": 7}
+	if hasDuplicateBasenames(parts) {
+		t.Error("parts of files with distinct basenames reported as colliding")
+	}
+	if groups := basenameCollisionGroups(parts); len(groups) != 0 {
+		t.Errorf("collision groups for parts of different files: %v", groups)
+	}
+}
+
+func TestSplitPartsCollideWithSameBasenameFiles(t *testing.T) {
+	units := map[string]int{"x/test_util.py[1/2]": 10, "x/test_util.py[2/2]": 10, "y/test_util.py": 5, "z/test_other.py": 12}
+	if !hasDuplicateBasenames(units) {
+		t.Error("x's parts and y's file, both test_util.py, not reported as colliding")
+	}
+	groups := basenameCollisionGroups(units)
+	if len(groups) != 1 || len(groups[0]) != 3 {
+		t.Errorf("collision groups = %v, want x's parts and y's file in one", groups)
+	}
+	// x's parts and y's file share the basename test_util.py: pytest would
+	// fail to import the second on one runner.
+	builder := newTestSplitBuilder(3)
+	for _, runner := range builder.distributeFiles(units, true) {
+		var x, y bool
+		for _, unit := range runner {
+			x = x || strings.HasPrefix(unit, "x/test_util.py")
+			y = y || unit == "y/test_util.py"
+		}
+		if x && y {
+			t.Errorf("runner %v holds two files pytest imports as test_util", runner)
+		}
+	}
+}
+
+func TestSplitPartsLeaveARunnerForTheirGroupsOtherFiles(t *testing.T) {
+	// Two runners: x's parts on one, so that y, also test_util.py, gets the
+	// other.
+	units := map[string]int{"x/test_util.py[1/2]": 10, "x/test_util.py[2/2]": 10, "y/test_util.py": 5}
+	builder := newTestSplitBuilder(2)
+	assertDistribution(t, builder.distributeFiles(units, true), [][]string{{"x/test_util.py[1/2]", "x/test_util.py[2/2]"}, {"y/test_util.py"}})
+}

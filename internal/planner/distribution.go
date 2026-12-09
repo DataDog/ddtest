@@ -34,6 +34,7 @@ func (tp *TestPlanner) DistributeTestFiles(testFiles []string, parallelRunners i
 // For Python projects, files sharing a basename are kept on distinct runners when possible:
 // pytest's default import mode derives module names from basenames, so two
 // same-basename files collected in one worker fail with an import file mismatch.
+// A part of a split file is its file (see testFileBasename).
 func (tp *TestPlanner) DistributeWeightedTestFiles(testFiles map[string]int, parallelRunners int) [][]string {
 	builder := newTestSplitBuilder(parallelRunners)
 	return builder.distributeFiles(testFiles, tp.basenameAffinityEnabled())
@@ -46,31 +47,45 @@ func (tp *TestPlanner) basenameAffinityEnabled() bool {
 	return tp.planMetadata.Platform == "python"
 }
 
-// hasDuplicateBasenames reports whether any two files share a basename.
+// testFileBasename is the basename of the test file a unit of the
+// distribution runs. A part of a split file, such as "tests/test_a.py[2/3]",
+// is its file and takes the file's basename: filepath.Base alone would cut
+// inside the brackets and name every part of every three-part file "3]".
+func testFileBasename(unit string) string {
+	return filepath.Base(splitPartFile(unit))
+}
+
+// hasDuplicateBasenames reports whether any two files share a basename (see
+// testFileBasename). The parts of one split file are that file, which pytest
+// imports once, so they don't collide with each other.
 func hasDuplicateBasenames(testFiles map[string]int) bool {
-	basenames := make(map[string]int, len(testFiles))
+	fileOf := make(map[string]string, len(testFiles)) // basename → a file of that basename
 	for path := range testFiles {
-		basenames[filepath.Base(path)]++
-	}
-	for _, count := range basenames {
-		if count > 1 {
+		file := splitPartFile(path)
+		basename := filepath.Base(file)
+		if other, ok := fileOf[basename]; ok && other != file {
 			return true
 		}
+		fileOf[basename] = file
 	}
 	return false
 }
 
-// basenameCollisionGroups groups files that share a basename with at least
-// one other file. Groups are ordered by total weight (desc) and each group's
-// members by weight (desc) for deterministic, reasonably balanced placement.
+// basenameCollisionGroups groups files that share a basename (see
+// testFileBasename) with at least one other file, a split file with all its
+// parts; a split file's parts alone aren't a group. Groups are ordered by
+// total weight (desc) and each group's members by weight (desc) for
+// deterministic, reasonably balanced placement.
 func basenameCollisionGroups(testFiles map[string]int) [][]weightedTestFile {
 	byBasename := make(map[string][]weightedTestFile, len(testFiles))
 	for path, weight := range testFiles {
-		byBasename[filepath.Base(path)] = append(byBasename[filepath.Base(path)], weightedTestFile{path: path, weight: weight})
+		basename := testFileBasename(path)
+		byBasename[basename] = append(byBasename[basename], weightedTestFile{path: path, weight: weight})
 	}
 	groups := make([][]weightedTestFile, 0)
 	for _, files := range byBasename {
-		if len(files) > 1 {
+		first := splitPartFile(files[0].path)
+		if slices.ContainsFunc(files, func(f weightedTestFile) bool { return splitPartFile(f.path) != first }) {
 			sortWeightedFilesDesc(files)
 			groups = append(groups, files)
 		}
@@ -143,7 +158,7 @@ func (tp *TestPlanner) CreateTestSplits(testFiles map[string]int, parallelRunner
 				files = append(files, file.path)
 			}
 			slog.Warn("Same-basename test files share a single runner; pytest import collisions cannot be avoided",
-				"basename", filepath.Base(files[0]), "files", files,
+				"basename", testFileBasename(files[0]), "files", files,
 				"hint", "use more parallel runners, add __init__.py packages, or rename files")
 		}
 	}
@@ -347,23 +362,37 @@ func (b *testSplitBuilder) placePrepared(prepared preparedSplitFiles) ([][]strin
 func (b *testSplitBuilder) placePreparedFiles(prepared preparedSplitFiles, assignments []int) map[string][]string {
 	var collisions map[string][]string
 	for _, group := range prepared.collisionGroups {
-		usedRunners := make(map[int]bool, len(group))
+		// The group's files on each runner: a unit goes where no other file
+		// of the group is, and a split file's next part goes beside its other
+		// parts when a runner free of the group's files must stay free for
+		// each of the group's files not placed yet.
+		held := make(map[int][]string, len(group))
+		waiting := make(map[string]bool, len(group))
 		for _, fileIndex := range group {
-			weight := prepared.sortedFiles[fileIndex].weight
-			runnerIndex, ok := b.lightestUnusedRunner(usedRunners)
+			waiting[splitPartFile(prepared.sortedFiles[fileIndex].path)] = true
+		}
+		for _, fileIndex := range group {
+			unit := prepared.sortedFiles[fileIndex]
+			file := splitPartFile(unit.path)
+			first := waiting[file]
+			delete(waiting, file)
+			free := b.parallelRunners - len(held)
+			runnerIndex, ok := b.lightestRunnerFor(held, file, first || free > len(waiting))
 			if !ok {
 				// More same-basename files than runners: the collision cannot
 				// be avoided; place the rest for balance and report it.
 				if collisions == nil {
 					collisions = make(map[string][]string)
 				}
-				basename := filepath.Base(prepared.sortedFiles[fileIndex].path)
-				collisions[basename] = append(collisions[basename], prepared.sortedFiles[fileIndex].path)
-				runnerIndex = b.addFile(weight)
+				basename := filepath.Base(file)
+				collisions[basename] = append(collisions[basename], unit.path)
+				runnerIndex = b.addFile(unit.weight)
 			} else {
-				b.addLoadToRunner(runnerIndex, weight)
+				b.addLoadToRunner(runnerIndex, unit.weight)
 			}
-			usedRunners[runnerIndex] = true
+			if !slices.Contains(held[runnerIndex], file) {
+				held[runnerIndex] = append(held[runnerIndex], file)
+			}
 			if assignments != nil {
 				assignments[fileIndex] = runnerIndex
 			}
@@ -381,13 +410,16 @@ func (b *testSplitBuilder) placePreparedFiles(prepared preparedSplitFiles, assig
 	return collisions
 }
 
-// lightestUnusedRunner returns the least-loaded runner whose index is not in
-// used, preferring lower runner indexes on ties.
-func (b *testSplitBuilder) lightestUnusedRunner(used map[int]bool) (int, bool) {
+// lightestRunnerFor returns the least-loaded runner for a unit of file, one
+// of a collision group whose files each runner holds in held: one that holds
+// only file's other parts, or, with takeFree, one that holds none of the
+// group's files. It prefers lower runner indexes on ties.
+func (b *testSplitBuilder) lightestRunnerFor(held map[int][]string, file string, takeFree bool) (int, bool) {
 	best := -1
 	bestLoad := 0
 	for _, load := range b.loads {
-		if used[load.index] {
+		files := held[load.index]
+		if !slices.Equal(files, []string{file}) && (!takeFree || len(files) > 0) {
 			continue
 		}
 		if best == -1 || load.load < bestLoad || (load.load == bestLoad && load.index < best) {

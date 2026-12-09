@@ -109,12 +109,15 @@ force collection. To opt out, unset the environment variable or select
 `--test-skipping-mode test` and regenerate the plan.
 
 Python test files sharing a basename are assigned to separate runners when
-there are enough runners. If a group has more files than runners, DDTest keeps
-all files in the plan and warns that pytest import collisions remain possible.
-This also applies to a single runner. Splitting does not resolve collisions
-during full test collection, which runs before distribution. Add `__init__.py`
-packages, rename the files, or configure pytest's `--import-mode=importlib` to
-resolve collisions that runner distribution cannot avoid.
+there are enough runners. A part of a split file (`--split-files-over`) is its
+file: it takes the file's basename, so it stays apart from the other files of
+that basename, and a file's own parts don't constrain each other. If a group
+has more files than runners, DDTest keeps all files in the plan and warns that
+pytest import collisions remain possible. This also applies to a single runner.
+Splitting does not resolve collisions during full test collection, which runs
+before distribution. Add `__init__.py` packages, rename the files, or configure
+pytest's `--import-mode=importlib` to resolve collisions that runner
+distribution cannot avoid.
 
 ## Testdrive-only configuration check
 
