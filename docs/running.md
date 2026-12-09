@@ -234,9 +234,8 @@ Optimization payloads as files instead of sending them:
 ddtest run --ci-node 3 --record-payloads /tmp/payloads
 ```
 
-DDTest serves the local stand-in for the Datadog Agent that
-[`ddtest record`](../README.md#ddtest-record) runs, on a free `127.0.0.1` port
-or a Unix domain socket (below), and sets `DD_TRACE_AGENT_URL` to it and
+DDTest serves a local stand-in for the Datadog Agent, on a free `127.0.0.1`
+port or a Unix domain socket (below), and sets `DD_TRACE_AGENT_URL` to it and
 `DD_CIVISIBILITY_AGENTLESS_ENABLED` to `false` for every worker, overriding
 `--worker-env` and the environment.
 Configuration requests are answered from the plan's HTTP cache. After the

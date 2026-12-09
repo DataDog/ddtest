@@ -20,7 +20,7 @@ type Server struct {
 }
 
 // Serve starts serving the agent on listener, and on each of more, such as
-// the same port on another loopback address; URL and Done are listener's.
+// the same port on another loopback address; URL is listener's.
 func Serve(listener net.Listener, config Config, more ...net.Listener) *Server {
 	agent := buildAgent(config)
 	s := &Server{
@@ -48,17 +48,6 @@ func (s *Server) URL() string {
 		return "unix://" + s.address
 	}
 	return "http://" + s.address
-}
-
-// Done is closed when the server stops, either because of Stop or because
-// serving failed; Err then reports why.
-func (s *Server) Done() <-chan struct{} {
-	return s.done
-}
-
-// Err is the reason the server stopped, once Done is closed.
-func (s *Server) Err() error {
-	return s.err
 }
 
 // Stop stops accepting requests and waits, until ctx is done, for the
