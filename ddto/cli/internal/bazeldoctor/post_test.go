@@ -200,15 +200,37 @@ func TestPostProcessFailsWhenDoctorChecksCannotRun(t *testing.T) {
 }
 
 // The doctor checks every selected output, including one with nothing to
-// upload.
+// upload. A test process that dies or never runs a test writes no test
+// payloads, which is that test's outcome: it warns, and an output with only
+// coverage payloads alike.
 func TestPostProcessValidatesOutputsWithoutPayloads(t *testing.T) {
 	f := newPostFixture(t)
 	f.validate("module")
 	empty := filepath.Join(f.testlogs, "pkg", "empty", "test.outputs")
 	writeFile(t, filepath.Join(empty, "bazel_target_metadata.json"),
 		`{"bazel.target": "//pkg:empty", "bazel.go.payload_selection": "module"}`)
+	coverage := filepath.Join(f.testlogs, "pkg", "coverage", "test.outputs")
+	writeFile(t, filepath.Join(coverage, "bazel_target_metadata.json"),
+		`{"bazel.target": "//pkg:coverage", "bazel.go.payload_selection": "module"}`)
+	writeFile(t, filepath.Join(coverage, "payloads", "coverage", "coverage_1.json"), `{"version": 2, "coverages": []}`)
 	status, stdout, stderr, _ := f.run(t)
-	if status != 1 || !strings.Contains(stderr, prefix+"missing JSON payloads under "+empty+"\n") {
+	for _, dir := range []string{empty, coverage} {
+		warning := prefix + "warning: missing test payloads under " + dir + "; its test process wrote no Test Optimization results\n"
+		if status != 0 || !strings.Contains(stderr, warning) {
+			t.Fatalf("status %d, want the warning for %s\nstdout %s\nstderr %s", status, dir, stdout, stderr)
+		}
+	}
+}
+
+// An invocation without any JSON payload still fails.
+func TestPostProcessFailsWithoutAnyPayloads(t *testing.T) {
+	f := newPostFixture(t)
+	f.validate("module")
+	if err := os.RemoveAll(filepath.Join(f.output, "payloads")); err != nil {
+		t.Fatal(err)
+	}
+	status, stdout, stderr, _ := f.run(t)
+	if status != 1 || !strings.Contains(stderr, prefix+"missing JSON payloads under "+f.output+"\n") {
 		t.Fatalf("status %d\nstdout %s\nstderr %s", status, stdout, stderr)
 	}
 }

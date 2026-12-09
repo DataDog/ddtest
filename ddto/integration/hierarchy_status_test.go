@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -12,7 +13,8 @@ import (
 // A test counts with all its final statuses, one per run that -count or -cpu
 // repeats, which replace the statuses of its executions without one, as a
 // retried run's earlier ones; a test that never has one, as a benchmark, counts
-// with the statuses of all its executions.
+// with the statuses of all its executions, except a subtest's failure, which
+// its parent counts.
 // A status that the SDK set stays. Comparisons apply this to the SDK's side
 // only, so Mini's derived status is checked against this independent one
 // instead of being hidden. Events that change are copied; others are shared.
@@ -35,7 +37,11 @@ func withSpecHierarchyStatus(events []map[string]any) []map[string]any {
 		if final, ok := meta["test.final_status"]; ok {
 			tests[suite][name].finals = append(tests[suite][name].finals, final)
 		} else {
-			tests[suite][name].others = append(tests[suite][name].others, meta["test.status"])
+			status := meta["test.status"]
+			if status == "fail" && strings.Contains(name, "/") {
+				status = "skip" // a subtest's failure fails its parent, which counts it
+			}
+			tests[suite][name].others = append(tests[suite][name].others, status)
 		}
 	}
 	derive := func(statuses []any) string {
@@ -128,9 +134,13 @@ func TestWithSpecHierarchyStatus(t *testing.T) {
 		event("test", map[string]any{"test_suite_id": 7}, map[string]any{"test.name": "TestRepeated", "test.status": "pass", "test.final_status": "pass"}),
 		event("test_suite_end", map[string]any{"test_suite_id": 7, "test_module_id": 8}, map[string]any{}),
 		event("test_module_end", map[string]any{"test_module_id": 8}, map[string]any{}),
+		// A subtest's failure before its parent's retry passes is the parent's.
+		event("test", map[string]any{"test_suite_id": 9}, map[string]any{"test.name": "TestParent/sub", "test.status": "fail"}),
+		event("test", map[string]any{"test_suite_id": 9}, map[string]any{"test.name": "TestParent", "test.status": "pass", "test.final_status": "pass"}),
+		event("test_suite_end", map[string]any{"test_suite_id": 9, "test_module_id": 10}, map[string]any{}),
 	}
 	got := withSpecHierarchyStatus(sdk)
-	for i, want := range []any{nil, nil, nil, "pass", "fail", "skip", "pass", "fail", nil, nil, "fail", "fail"} {
+	for i, want := range []any{nil, nil, nil, "pass", "fail", "skip", "pass", "fail", nil, nil, "fail", "fail", nil, nil, "pass"} {
 		status := got[i]["content"].(map[string]any)["meta"].(map[string]any)["test.status"]
 		if sdk[i]["type"] != "test" && status != want {
 			t.Fatalf("event %d %s: test.status=%v, want %v", i, sdk[i]["type"], status, want)

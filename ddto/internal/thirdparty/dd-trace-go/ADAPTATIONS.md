@@ -3213,7 +3213,9 @@ statuses replace the statuses of executions without one, which a retried run
 closes before its last, so a flaky test whose retries pass, or a quarantined
 failure whose final status is skip, does not fail its suite. A test that never
 has a final status, such as a benchmark, counts with the statuses of all its
-executions. A test
+executions. A subtest's failure without a final status counts as a skip: it
+fails its parent, whose final status counts it, and a retry of the parent may
+still turn that to pass. A test
 reports when `closeLocked` closes it, not when its span finishes: a delayed
 test's span finishes only when the session closes, after its suite, and a
 crash's final status arrives in the tags that the span sets as it finishes, so
@@ -3228,3 +3230,38 @@ and `TestLateFinishingTestsCountForTheirSuite`, which fail without the
 derivation. Its benchmark case and `TestLateFinishingTestsCountForTheirSuite`
 also fail when only final statuses count as a test's span finishes, and its
 repeated cases fail when a test's last run replaces its earlier ones.
+
+## Module names of label-derived test packages
+
+rules_go derives a test's import path from its label when the test embeds no
+library and sets no `importpath`, so the SDK reports that package, which no
+backend catalog knows, as its tests' module. `utils.AliasModule` reports it as
+the module that `DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS` names, written
+`<from>=<to>` in the linker's symbol form, which rules_test_optimization sets
+for such a test; `<from>_test` becomes `<to>_test`. The value is read once, and
+one without both sides sets no alias. `GetModuleAndSuiteName` applies it to
+top-level tests.
+
+The SDK takes a Testify suite's module from `reflect.Type.PkgPath`, while top-
+level tests take theirs from symbol names, where the linker escapes the last
+path element's dots and some bytes. A suite in such a package reported another
+module than its package's tests. `testifyModule` escapes the path as
+`cmd/internal/objabi.PathToPrefix` does and applies the alias. Checks:
+`TestAliasModule`, `TestSymbolPackagePath`,
+`TestTestifyModuleMatchesTopLevelTests` and `TestMiniGoModuleAlias`, whose
+aliased case fails without the alias.
+
+## Bazel session name and working directory
+
+Under Bazel, a session's command is the generated test binary with the
+arguments of its BUILD file, and its working directory is a sandbox path that
+differs on every machine, so neither identifies the test. The `bazel` package
+captures `TEST_TARGET`, `TEST_SHARD_INDEX` and `TEST_TOTAL_SHARDS`, and the
+starting directory relative to `TEST_WORKSPACE` under `RUNFILES_DIR` or
+`TEST_SRCDIR`, as it initializes, before `TestMain` can change them.
+`createCITagsMap` names the session after the target, with ` (shard i/n)` for
+a sharded test, unless `DD_TEST_SESSION_NAME` names it, and a sharded test also
+gets `bazel.shard.index` and `bazel.shard.total`. `CreateTestSession` reports
+the runfiles-relative directory and keeps the source-root-relative one outside
+Bazel. Checks: `TestParseTestShard`, `TestRunfilesRelative` and
+`TestMiniBazelSessionIdentity`, which fails without the change.

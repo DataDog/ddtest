@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"unsafe"
+
+	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils"
 )
 
 // TestifyTest is a struct that stores the information about a test method from a Testify suite.
@@ -144,6 +146,31 @@ func getTestifyTestFromReflectValue(tValue reflect.Value) *TestifyTest {
 	return nil
 }
 
+// testifyModule returns the module of a suite in the package with the given
+// import path. Top-level tests take theirs from symbol names, where the linker
+// escapes the package path, so a suite's methods report the same module as
+// the tests of their package, aliased alike.
+func testifyModule(pkgPath string) string {
+	return utils.AliasModule(symbolPackagePath(pkgPath))
+}
+
+// symbolPackagePath escapes a package path as the linker does in symbol names
+// (cmd/internal/objabi.PathToPrefix): bytes up to a space, '%', '"', bytes
+// from 0x7F and the dots of the last element become %xx.
+func symbolPackagePath(path string) string {
+	slash := strings.LastIndexByte(path, '/')
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c <= ' ' || c == '%' || c == '"' || c >= 0x7F || (c == '.' && i > slash) {
+			fmt.Fprintf(&b, "%%%02x", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 // registerTestifySuite registers the Testify suite with the given *testing.T.
 func registerTestifySuite(t *testing.T, suite any) {
 	// check if the *testing.T and the suite are valid
@@ -157,7 +184,7 @@ func registerTestifySuite(t *testing.T, suite any) {
 
 	// get the suite name and module name
 	suiteName := suiteReflect.Name()
-	moduleName := suiteReflect.PkgPath()
+	moduleName := testifyModule(suiteReflect.PkgPath())
 
 	// get the parent T pointer
 	tPtr := reflect.ValueOf(t).UnsafePointer()
@@ -222,7 +249,7 @@ func registerTestifySuiteScope(t *testing.T, suite any) func() {
 		return func() {}
 	}
 	typ := reflect.TypeOf(suite)
-	tests := testifySuiteMethods(typ, typ.Elem().Name(), typ.Elem().PkgPath())
+	tests := testifySuiteMethods(typ, typ.Elem().Name(), testifyModule(typ.Elem().PkgPath()))
 	ptr := unsafe.Pointer(t)
 	testifyTestsByParentTMutex.Lock()
 	previous, hadPrevious := testifyTestsByParentT[ptr]

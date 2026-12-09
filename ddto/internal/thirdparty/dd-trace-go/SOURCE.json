@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "e844c2fdb5b6610827ebf1d97a5ecaf4a2e56bd1cf412b411369dc19f7ad1e7a",
+      "sha256": "55cb1bba0475be64248a311282a622d56373cc4badfc7c518c0bcad51b6199f3",
       "role": "local"
     },
     {
@@ -61,12 +61,12 @@
     },
     {
       "path": "bazel/runfiles.go",
-      "sha256": "c18302f90193c3ddd73b311b49bbd46a94a6910dc8dbbf31b66d75591884e0cd",
+      "sha256": "6b7702b46c7dd58d030080bbf4a201ec874dbec4091cc2e99e4661b9288ff48c",
       "role": "local"
     },
     {
       "path": "bazel/runfiles_test.go",
-      "sha256": "c52c3f37bc6ca5ec0efa18cbc2880d05588569053a2df0df223e2bca6ff7494c",
+      "sha256": "2309fadf6a73903a742636f6b2636243eabba27d4d2cce2dff9c4594ca06ba1a",
       "role": "local"
     },
     {
@@ -814,7 +814,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/testify.go",
-      "sha256": "51edc0cf0a37d55c9e69d26fff77c7a5e8d51db628b424d0775a385c9eca5fc8",
+      "sha256": "0d34f2ca77c20de4c0306a54b3c18c786fc43d27e65c38f987984a2dbbca82cb",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/testify.go",
       "source_sha256": "25105ea7f1a1d46c78c639de90bf61a925c3942adb45dc73dbbdc6fe7e0248c1"
@@ -822,6 +822,11 @@
     {
       "path": "civisibility/integrations/gotesting/testify_lookup_test.go",
       "sha256": "e4fe0e6f735329dc8309f7bbb3ccb70b0b962f7a94347dc932427caaa6cceb12",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/gotesting/testify_module_test.go",
+      "sha256": "d664d786d9513b8430a1dfcf662e7d7d12a7730f6f04cc8430a53d88f070791e",
       "role": "local"
     },
     {
@@ -975,7 +980,7 @@
     },
     {
       "path": "civisibility/integrations/manual_api_status_test.go",
-      "sha256": "11aba2e688107ee71c06d1c848500834f7b1a8f92598eda4809b049d31524d14",
+      "sha256": "ab343d02ffee7abd3763e57071f23452c7750b160f0017da6d79a9c3b172a92f",
       "role": "local"
     },
     {
@@ -1001,14 +1006,14 @@
     },
     {
       "path": "civisibility/integrations/manual_api_ddtestsession.go",
-      "sha256": "81bb170863380e8334d11992e7a2c8f3377f3d6f3aa231f3c67fcfdab1118d2d",
+      "sha256": "d2c0006a641e3182de483fb68fe7a16e15b0f1a818eae776153dccc5a1147b1a",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtestsession.go",
       "source_sha256": "9d230b9b5d673f14e71939bd3b58aeb8aa978e87b2668fc43cb183c57c0c527b"
     },
     {
       "path": "civisibility/integrations/manual_api_ddtestsuite.go",
-      "sha256": "334e5ed9ad3ccebcaa9470c60436da1ec29b7e894219fad901c1b1dfa5876d1a",
+      "sha256": "d2caa10cd864003918aa3b6d98150e0779ba888490a17f99cee705a7a05c6e4c",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtestsuite.go",
       "source_sha256": "e9d5e02d4d3e13c7b865bd041e9581af760f0ee5da993f324a0a728bf8aae7e6"
@@ -1290,7 +1295,7 @@
     },
     {
       "path": "civisibility/utils/environmentTags.go",
-      "sha256": "bb8f44f46342941508f42b6def7bf8c34a86144136b8e12a19f376f8186dabec",
+      "sha256": "bfc0d8caea99bf0539bf5c27830499ea74ee75fedc311466fb929a03ef112e70",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/environmentTags.go",
       "source_sha256": "b9edfc59d95da35311eef551751a52a3e74a607d0cc9dd3229bfbd175519f428"
@@ -1481,7 +1486,7 @@
     },
     {
       "path": "civisibility/utils/names.go",
-      "sha256": "31892e795723e231e8316d004b2ca4491d65f079e05ba5ce2adbe7972acb516c",
+      "sha256": "1a22a403002aa544d4e5679bf33d7a7d66d9bdeaf6fb0ae0a744f79bdca3805e",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/names.go",
       "source_sha256": "9da426cda84079f3853a99fae67b3fdb31aba168fc1610032c4397ddc57a96e7"
@@ -1492,6 +1497,11 @@
       "role": "adapted",
       "source_path": "internal/civisibility/utils/names_test.go",
       "source_sha256": "019176c02cd84f920c0fa74ffab9165bd884a4f21f9bcb5d3539eb3ecd130451"
+    },
+    {
+      "path": "civisibility/utils/module_alias_test.go",
+      "sha256": "6ef10df3e71f59a13aae5409956a817769b29602a92212607a376d6645431349",
+      "role": "local"
     },
     {
       "path": "civisibility/utils/net/checkout_test.go",

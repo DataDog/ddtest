@@ -15,6 +15,7 @@ import (
 	"time"
 
 	tracer "github.com/DataDog/ddtest/ddto/internal/minitracer"
+	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/bazel"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/constants"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils/telemetry"
@@ -70,11 +71,11 @@ func CreateTestSession(options ...TestSessionStartOption) TestSession {
 		defaults.command = utils.GetCITagsReadOnly()[constants.TestCommand]
 	}
 	if defaults.workingDirectory == "" {
-		wd, err := os.Getwd()
-		if err == nil {
-			wd = utils.GetRelativePathFromCITagsSourceRoot(wd)
+		if wd, ok := bazel.WorkingDirectory(); ok {
+			defaults.workingDirectory = wd
+		} else if wd, err := os.Getwd(); err == nil {
+			defaults.workingDirectory = utils.GetRelativePathFromCITagsSourceRoot(wd)
 		}
-		defaults.workingDirectory = wd
 	}
 	if defaults.startTime.IsZero() {
 		defaults.startTime = time.Now()

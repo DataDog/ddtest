@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -289,6 +290,13 @@ func createCITagsMap() map[string]string {
 	if testSessionName, ok := env.Lookup(constants.CIVisibilityTestSessionNameEnvironmentVariable); ok {
 		localTags[constants.TestSessionName] = testSessionName
 		sessionNameSource = constants.CIVisibilityTestSessionNameEnvironmentVariable
+	} else if target := bazel.TestTarget(); target != "" {
+		// A Bazel test's command is its generated binary and BUILD-file args; its label is what ran.
+		localTags[constants.TestSessionName] = target
+		if index, total, ok := bazel.TestShard(); ok {
+			localTags[constants.TestSessionName] = fmt.Sprintf("%s (shard %d/%d)", target, index, total)
+		}
+		sessionNameSource = "the Bazel test target"
 	} else if jobName, ok := localTags[constants.CIJobName]; ok {
 		localTags[constants.TestSessionName] = fmt.Sprintf("%s-%s", jobName, cmd)
 		sessionNameSource = "the CI job name and the test command"
@@ -296,6 +304,10 @@ func createCITagsMap() map[string]string {
 		localTags[constants.TestSessionName] = cmd
 	}
 	log.Debug("civisibility: test session name from %s", sessionNameSource)
+	if index, total, ok := bazel.TestShard(); ok {
+		localTags["bazel.shard.index"] = strconv.Itoa(index)
+		localTags["bazel.shard.total"] = strconv.Itoa(total)
+	}
 
 	// Check if the user provided the test service
 	if ddService := env.Get("DD_SERVICE"); ddService != "" {
