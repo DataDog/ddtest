@@ -582,6 +582,8 @@ func TestPrintDDTestSettingsReport_AllSupportedSettings(t *testing.T) {
 	config.StrictDiscovery = true
 	config.RuntimeTags = `{"runtime.version":"3.3.4"}`
 	config.ReportEnabled = false
+	config.RecordPayloads = "/tmp/payloads"
+	config.RecordPayloadsUpstream = "http://localhost:8126"
 
 	var output strings.Builder
 	printDDTestSettingsReport(&output, &config)
@@ -621,6 +623,8 @@ func TestPrintDDTestSettingsReport_AllSupportedSettings(t *testing.T) {
 		"Strict discovery",
 		"Runtime tags",
 		"Report enabled",
+		"Record payloads",
+		"Record payloads upstream",
 	}
 	if !reflect.DeepEqual(names, expectedNames) {
 		t.Fatalf("unexpected changed setting names:\ngot:  %v\nwant: %v", names, expectedNames)
