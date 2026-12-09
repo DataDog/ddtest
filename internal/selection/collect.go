@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/git"
+	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
@@ -99,7 +100,7 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	if err != nil || target == nil {
 		return sealInventory(ctx, inventory, err)
 	}
-	collected, collectErr := target.collector.DiscoverCommand(ctx, command.Argv, framework.RuntimeOptions{})
+	collected, marked, collectErr := discoverCommandTests(ctx, target.collector, command.Argv)
 	// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 	target.recordPackages(ctx, &inventory)
 	if collectErr != nil {
@@ -114,7 +115,12 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	if len(collected) == 0 {
 		inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
 	}
-	inventory.UnskippableFiles = unskippableFiles(s.framework, candidateTestFiles(collected))
+	markers := s.framework
+	if marked != nil {
+		// The collected tests' own markers decide, as they do for ddtrace, instead of the source checks.
+		markers = planner.WithUnskippableFiles(markers, marked)
+	}
+	inventory.UnskippableFiles = unskippableFiles(markers, candidateTestFiles(collected))
 	if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
 		return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
 	}
@@ -466,7 +472,17 @@ func majorMinor(version string) string {
 	return version
 }
 
-// unskippableFiles runs the source checks for unskippable markers where the sources are, at collection.
+// discoverCommandTests collects command's tests and, when the framework reads unskippable markers from the tests it
+// collects, the files of the marked ones. marked is nil when the source checks decide.
+func discoverCommandTests(ctx context.Context, collector CommandFramework, argv []string) (tests []testoptimization.Test, marked []string, err error) {
+	if markedCollector, ok := collector.(framework.MarkedCommandDiscoverer); ok {
+		return markedCollector.DiscoverMarkedCommand(ctx, argv, framework.RuntimeOptions{})
+	}
+	tests, err = collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
+	return tests, nil, err
+}
+
+// unskippableFiles runs the checks for unskippable markers where the sources are, at collection.
 func unskippableFiles(fw framework.Framework, files []string) []string {
 	marked := []string{}
 	for _, file := range files {

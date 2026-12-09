@@ -959,8 +959,11 @@ Runtime configuration uses the selected Python interpreter or explicit `--runtim
 Runtime tags come from the Python the command runs: the interpreter itself, `uv run` with its environment options or `poetry run`, or the environment of a pytest entry point such as `.venv/bin/pytest` or the `pytest` found on `PATH`.
 For other launchers, and for `uv run` options that can select another environment, such as `--with`, provide complete runtime tags.
 With `--runtime-tags`, a command whose Python is known is still probed; a different major or minor version keeps the command runnable.
-Collection runs the existing source checks for unskippable markers and records the marked files as `unskippable_files`.
-The decision reads that list instead of reading the files again.
+Collection records the files that hold an unskippable test as `unskippable_files`, and the decision reads that list instead of reading the files again.
+For pytest, a test is unskippable when, after every collection hook ran, it carries `skipif(..., reason="datadog_itr_unskippable")`, the marker ddtrace keeps runnable; markers that a `conftest.py` hook adds count, and a `conftest.py` that only names the reason doesn't make the files under it unskippable.
+ddtest learns this from a small pytest plugin it loads into the collection run with `-p ddtest_unskippable_markers`, from a temporary directory added at the end of `PYTHONPATH`.
+When the command can't load the plugin, for example because its Python ignores `PYTHONPATH`, ddtest collects again without it.
+Without a report, or with one that doesn't name every collected test file, the source checks decide instead: a file is unskippable when it, or a `conftest.py` above it, contains `datadog_itr_unskippable`, even in a comment.
 
 The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
 It records a decision and reason for each command and job.
@@ -1104,7 +1107,7 @@ Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metad
 | `keys` | `environment` and `exact`, described below. |
 | `complete`, `errors` | Whether collection succeeded, and why not. |
 | `tests` | The collected tests, as ddtrace's test discovery reports them. |
-| `unskippable_files` | The test files that carry an unskippable marker, or whose `conftest.py` files do. |
+| `unskippable_files` | The test files that hold an unskippable test, as collection found them. |
 | `counts`, `cases_sha256` | The number of test files and tests, and the sha256 of the canonical JSON of `tests` and `unskippable_files`. |
 
 `env` leaves out two kinds of variables:
