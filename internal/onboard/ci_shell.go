@@ -266,6 +266,8 @@ func knownCISetup(file *syntax.File) bool {
 			}
 		case *syntax.ForClause, *syntax.WhileClause, *syntax.FuncDecl, *syntax.CaseClause, *syntax.ArithmCmd, *syntax.ProcSubst:
 			valid = false
+		case *syntax.DeclClause:
+			valid = len(part.Assigns) == 0
 		case *syntax.CallExpr:
 			calls++
 			valid = calls <= 64 && len(part.Assigns) == 0 && setupCall(part)

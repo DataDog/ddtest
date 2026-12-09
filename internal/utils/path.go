@@ -74,6 +74,12 @@ func computeCwdSubdirPrefix() string {
 	return filepath.ToSlash(rel)
 }
 
+// IgnoreCwdSubdirPrefix makes paths independent of the working directory, for a process whose paths come from
+// another checkout and are already relative to its repository root.
+func IgnoreCwdSubdirPrefix() {
+	cwdSubdirPrefix = func() string { return "" }
+}
+
 // ResetCwdSubdirPrefixForTesting resets the process-level cwd subdirectory cache.
 func ResetCwdSubdirPrefixForTesting() {
 	cwdSubdirPrefix = sync.OnceValue(computeCwdSubdirPrefix)

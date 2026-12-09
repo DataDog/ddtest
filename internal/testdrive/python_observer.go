@@ -3,7 +3,6 @@ package testdrive
 import (
 	"slices"
 
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/platform"
 )
 
@@ -25,8 +24,8 @@ func pytestObserverArguments(command string, args []string, observer, tracer str
 		if !platform.IsPythonExecutable(word) {
 			continue
 		}
-		_, module := onboard.PythonModule(words[i+1:])
-		options, ok := onboard.PythonInterpreterOptions(words[i+1:])
+		_, module := platform.PythonModule(words[i+1:])
+		options, ok := platform.PythonInterpreterOptions(words[i+1:])
 		if !ok || module[0] != "pytest" {
 			continue
 		}

@@ -116,6 +116,12 @@ func (p *Python) baseEnv() map[string]string {
 }
 
 func (p *Python) CreateTagsMap(ctx context.Context) (map[string]string, error) {
+	return p.CreateTagsMapForInterpreter(ctx, "python", nil)
+}
+
+// CreateTagsMapForInterpreter probes the supplied Python interpreter. prefix holds the arguments that
+// select Python through a launcher, such as "run python" for uv or poetry.
+func (p *Python) CreateTagsMapForInterpreter(ctx context.Context, interpreter string, prefix []string) (map[string]string, error) {
 	tags := make(map[string]string)
 	tags["language"] = p.Name()
 
@@ -129,8 +135,8 @@ func (p *Python) CreateTagsMap(ctx context.Context) (map[string]string, error) {
 	defer func() { _ = os.Remove(tempFile) }()
 
 	// Execute the embedded Python script to get runtime tags
-	args := []string{"-c", pythonEnvScript, tempFile}
-	if output, err := p.executor.CombinedOutput(ctx, "python", args, nil); err != nil {
+	args := append(slices.Clone(prefix), "-c", pythonEnvScript, tempFile)
+	if output, err := p.executor.CombinedOutput(ctx, interpreter, args, nil); err != nil {
 		return nil, runtimeTagProbeError("failed to execute Python script", output, err)
 	}
 
@@ -189,10 +195,12 @@ func (p *Python) DetectTracer(ctx context.Context, options TracerOptions) (strin
 const detectPythonTracer = "import importlib.metadata, pathlib, sys; pathlib.Path(sys.argv[2]).write_text(importlib.metadata.version(sys.argv[1]))"
 
 func pythonInterpreter(command string, args []string) (string, []string) {
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
-	if IsPythonExecutable(base) {
-		return command, nil
+	if interpreter, prefix, err := PythonProbeCommand(command, args); err == nil {
+		return interpreter, prefix
 	}
+	// Best effort for tracer detection and environment setup: a launcher whose options cannot be followed still
+	// runs its default Python, and anything else falls back to the Python on PATH.
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
 	if (base == "uv" || base == "poetry") && len(args) > 0 && args[0] == "run" {
 		prefix := []string{"run"}
 		if base == "uv" {

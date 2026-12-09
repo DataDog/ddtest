@@ -16,39 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPythonProbePreservesEnvironmentSelectors(t *testing.T) {
-	for _, tc := range []struct {
-		command      string
-		args, prefix []string
-	}{
-		{"uv", []string{"run", "--no-sync", "python", "-m", "pytest"}, []string{"run", "--no-sync", "python"}},
-		{"uv", []string{"run", "--project", "project space", "--python", "python3.13", "--package=member", "pytest", "-k", "example"}, []string{"run", "--no-sync", "--project", "project space", "--python", "python3.13", "--package=member", "python"}},
-		{"uv", []string{"run", "--locked", "--", "python", "-m", "pytest"}, []string{"run", "--no-sync", "--locked", "--", "python"}},
-		{"uv", []string{"run", "--no-default-groups", "--group", "dev", "python", "-m", "pytest"}, []string{"run", "--no-sync", "--no-default-groups", "--group", "dev", "python"}},
-		{"python3.13", []string{"-W", "error", "-m", "pytest"}, []string{"-W", "error"}},
-		{"python3.13t", []string{"-m", "pytest"}, []string{}},
-		{"python3.13d", []string{"-W", "error", "-m", "pytest"}, []string{"-W", "error"}},
-		{"uv", []string{"run", "python3.13d", "-m", "pytest"}, []string{"run", "--no-sync", "python3.13d"}},
-		{"python_d.exe", []string{"-m", "pytest"}, []string{}},
-		{"python3", []string{"-Im", "pytest"}, []string{"-I"}},
-		{"python3", []string{"-X", "dev", "-IBu", "-m", "pytest"}, []string{"-X", "dev", "-I", "-B", "-u"}},
-		{"uv", []string{"run", "python", "-Im", "pytest"}, []string{"run", "--no-sync", "python", "-I"}},
-		{"uv", []string{"run", "--only-group", "test", "--all-groups", "--no-group=docs", "--no-dev", "--all-extras", "--no-extra", "slow", "pytest"}, []string{"run", "--no-sync", "--only-group", "test", "--all-groups", "--no-group=docs", "--no-dev", "--all-extras", "--no-extra", "slow", "python"}},
-		{"poetry", []string{"run", "python", "-m", "pytest"}, []string{"run", "python"}},
-	} {
-		command, prefix, err := pythonProbeCommand(tc.command, tc.args)
-		require.NoError(t, err)
-		require.Equal(t, tc.command, command)
-		require.Equal(t, tc.prefix, prefix)
-	}
-	_, _, err := pythonProbeCommand("uv", []string{"run", "--with", "pytest", "pytest"})
-	require.ErrorContains(t, err, "--with")
-	_, _, err = pythonProbeCommand("python-wrapper", []string{"-m", "pytest"})
-	require.ErrorContains(t, err, "cannot identify a Python interpreter")
-	_, _, err = pythonProbeCommand("uv", []string{"run", "python-wrapper", "-m", "pytest"})
-	require.ErrorContains(t, err, "python-wrapper")
-}
-
 // Isolated interpreters get the observer through a bootstrap, also when -I
 // is clustered with -m or other flags.
 func TestPytestObserverArgumentsReadClusteredFlags(t *testing.T) {

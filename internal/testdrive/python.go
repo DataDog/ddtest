@@ -2,21 +2,18 @@ package testdrive
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/DataDog/ddtest/internal/onboard"
 	"github.com/DataDog/ddtest/internal/platform"
 )
 
 func pythonEnvironmentInfo(ctx context.Context, command string, args []string, source string, env map[string]string, timeout time.Duration) (environmentInfo, *reportCard) {
 	info := environmentInfo{Source: source, Runtime: "Python"}
-	probeCommand, prefix, err := pythonProbeCommand(command, args)
+	probeCommand, prefix, err := platform.PythonProbeCommand(command, args)
 	advice := "Activate the environment used to run your tests, or pass --command with its Python interpreter and pytest arguments. Install the project's test dependencies in that environment, then rerun testdrive."
 	if err != nil {
 		return info, environmentFinding("python-environment-unresolved", "Cannot inspect the selected Python environment", err.Error(), advice+" For wrappers, run ddtest inside the wrapper, for example: uv run --no-sync ddtest testdrive.")
@@ -75,61 +72,6 @@ except Exception as error:
     result["error"] = str(error)
 pathlib.Path(sys.argv[1]).write_text(json.dumps(result))
 `
-
-// Recognize the supported runner forms without guessing through shell commands
-// or arbitrary wrappers. Keep uv's environment selectors on every probe.
-func pythonProbeCommand(command string, args []string) (string, []string, error) {
-	base := strings.TrimSuffix(filepath.Base(command), ".exe")
-	if platform.IsPythonExecutable(command) {
-		if options, ok := onboard.PythonInterpreterOptions(args); ok {
-			return command, options, nil
-		}
-		return command, nil, nil
-	}
-	if base == "pytest" {
-		if path, err := exec.LookPath(command); err == nil {
-			command = path
-		}
-		return filepath.Join(filepath.Dir(command), "python"+filepath.Ext(command)), nil, nil
-	}
-	if (base == "uv" || base == "poetry") && len(args) >= 2 && args[0] == "run" {
-		prefix := []string{"run"}
-		for i := 1; i < len(args); i++ {
-			arg := args[i]
-			if arg == "--" {
-				prefix = append(prefix, arg)
-				continue
-			}
-			if platform.IsPythonExecutable(arg) || strings.TrimSuffix(filepath.Base(arg), ".exe") == "pytest" {
-				interpreter, interpreterArgs, err := pythonProbeCommand(arg, args[i+1:])
-				if strings.TrimSuffix(arg, ".exe") == "pytest" {
-					interpreter = "python" + filepath.Ext(arg)
-				}
-				if base == "uv" && !slices.Contains(prefix, "--no-sync") {
-					prefix = append([]string{"run", "--no-sync"}, prefix[1:]...)
-				}
-				return command, append(append(prefix, interpreter), interpreterArgs...), err
-			}
-			if base != "uv" {
-				break
-			}
-			option, _, hasValue := strings.Cut(arg, "=")
-			switch option {
-			case "--no-sync", "--locked", "--frozen", "--offline", "--active", "--no-python-downloads", "--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras":
-				prefix = append(prefix, arg)
-			case "--project", "--directory", "--package", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra":
-				prefix = append(prefix, arg)
-				if !hasValue && i+1 < len(args) {
-					i++
-					prefix = append(prefix, args[i])
-				}
-			default:
-				return "", nil, fmt.Errorf("cannot inspect uv option %q; run ddtest inside the selected uv environment", arg)
-			}
-		}
-	}
-	return "", nil, fmt.Errorf("cannot identify a Python interpreter in %q", command)
-}
 
 func pythonEnvironment(path string) map[string]string {
 	env := map[string]string{}

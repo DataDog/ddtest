@@ -1,9 +1,9 @@
 # DDTest error codes
 
-Fatal `ddtest plan` and `ddtest run` errors include a stable error code in the
-form `[error_code] error message`. The same value is reported by the
+Fatal `ddtest plan`, `ddtest run`, `ddtest select`, and `ddtest collect` errors include a stable error code in the
+form `[error_code] error message`. For `plan`, `run`, and `select`, the same value is reported by the
 `error_code` tag on the `ddtest.cli.command` and `ddtest.cli.command_ms`
-telemetry metrics.
+telemetry metrics; `collect` sends no telemetry.
 
 Error codes identify the actionable failure point while the rest of the error
 message and its wrapped Go error retain the specific OS, platform, framework,
@@ -60,3 +60,25 @@ or API cause. Existing codes must not be reused for a different condition.
 | `run_ci_node_test_files_missing` | The requested CI-node split file does not exist. |
 | `run_ci_node_test_files_read_failed` | The requested CI-node split file could not be read. |
 | `run_ci_node_tests_failed` | The test framework failed in a CI-node worker. |
+
+## Select errors
+
+| Code | Condition |
+| --- | --- |
+| `select_git_unavailable` | Git was not installed or could not be found before selection. |
+| `select_platform_detection_failed` | The configured platform could not be selected. |
+| `select_framework_detection_failed` | The configured test framework is not supported or could not be initialized for the selected platform. |
+
+## Collect errors
+
+| Code | Condition |
+| --- | --- |
+| `collect_platform_detection_failed` | The configured platform could not be selected. |
+| `collect_framework_detection_failed` | The configured test framework is not supported or could not be initialized for the selected platform. |
+
+## Fingerprint errors
+
+| Code | Condition |
+| --- | --- |
+| `fingerprint_platform_detection_failed` | The configured platform could not be selected. |
+| `fingerprint_framework_detection_failed` | The configured test framework is not supported or could not be initialized for the selected platform. |

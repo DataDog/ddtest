@@ -12,7 +12,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/DataDog/ddtest/internal/constants"
@@ -21,10 +20,6 @@ import (
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
-)
-
-const (
-	ddTagsDelimiter = ":"
 )
 
 type (
@@ -115,30 +110,14 @@ func newTransportWithServiceNameAndSubdomain(serviceName, subdomain string, test
 	ciTags := environment.GetGitCheckoutTags()
 
 	// get the environment
-	environment := os.Getenv("DD_ENV")
-	if environment == "" {
-		environment = "none"
-	}
+	environment := runmetadata.EnvironmentName(os.Getenv("DD_ENV"))
 
 	// get the service name
 	if serviceName == "" {
 		serviceName = runmetadata.ResolveServiceName(ciTags[constants.GitRepositoryURL])
 	}
 
-	// get all custom configuration (test.configuration.*)
-	var customConfiguration map[string]string
-	if v := os.Getenv("DD_TAGS"); v != "" {
-		prefix := "test.configuration."
-		for k, v := range parseTagString(v) {
-			if strings.HasPrefix(k, prefix) {
-				if customConfiguration == nil {
-					customConfiguration = map[string]string{}
-				}
-
-				customConfiguration[strings.TrimPrefix(k, prefix)] = v
-			}
-		}
-	}
+	customConfiguration := runmetadata.CustomConfigurations(os.Getenv("DD_TAGS"))
 
 	// create default http headers and get base url
 	defaultHeaders := map[string]string{}
@@ -238,37 +217,6 @@ func newTransportWithServiceNameAndSubdomain(serviceName, subdomain string, test
 // NewTransportWithServiceName creates a new transport with the given service name.
 func NewTransportWithServiceName(serviceName string) Transport {
 	return NewTransportWithServiceNameAndSubdomain(serviceName, "api")
-}
-
-func parseTagString(str string) map[string]string {
-	res := make(map[string]string)
-	forEachStringTag(str, ddTagsDelimiter, func(key string, val string) {
-		res[key] = val
-	})
-	return res
-}
-
-func forEachStringTag(str string, delimiter string, fn func(key string, val string)) {
-	sep := " "
-	if strings.Contains(str, ",") {
-		sep = ","
-	}
-	for _, tag := range strings.Split(str, sep) {
-		tag = strings.TrimSpace(tag)
-		if tag == "" {
-			continue
-		}
-		kv := strings.SplitN(tag, delimiter, 2)
-		key := strings.TrimSpace(kv[0])
-		if key == "" {
-			continue
-		}
-		var val string
-		if len(kv) == 2 {
-			val = strings.TrimSpace(kv[1])
-		}
-		fn(key, val)
-	}
 }
 
 func cloneRawMessage(data []byte) json.RawMessage {

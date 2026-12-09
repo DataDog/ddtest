@@ -134,14 +134,14 @@ func pythonStepCandidate(root string, workflow ciWorkflow, job runtimeJob, step 
 	}
 	commands, _ := pythonStepCommands(step.Run)
 	for _, words := range commands {
-		if _, ok := pythonRunnerArguments(words, "tox"); ok {
+		if _, ok := platform.PythonRunnerArguments(words, "tox"); ok {
 			return true // Unknown tox configuration is not an unrelated typing/lint job.
 		}
 		for i, word := range words {
 			if i != 0 && (len(words) < 2 || words[1] != "run" || !slices.Contains([]string{"uv", "poetry"}, filepath.Base(words[0]))) {
 				break
 			}
-			if index, module := PythonModule(words[i+1:]); strings.HasPrefix(filepath.Base(word), "python") && index >= 0 && slices.Contains([]string{"pytest", "tox"}, module[0]) {
+			if index, module := platform.PythonModule(words[i+1:]); strings.HasPrefix(filepath.Base(word), "python") && index >= 0 && slices.Contains([]string{"pytest", "tox"}, module[0]) {
 				return true // Retain interpreter-like wrappers as unresolved, never native commands.
 			}
 		}
@@ -245,14 +245,14 @@ func pythonCommandEnvironment(words []string) ([]string, map[string]string, erro
 }
 
 func pythonInvocation(words []string) bool {
-	args, ok := pythonRunnerArguments(words, "pytest")
+	args, ok := platform.PythonRunnerArguments(words, "pytest")
 	return ok && !pythonMetadataQuery(args)
 }
 
 // PytestArguments returns only pytest's arguments, preserving the supported
 // wrapper and interpreter boundaries for controlled local execution.
 func PytestArguments(words []string) ([]string, bool) {
-	return pythonRunnerArguments(words, "pytest")
+	return platform.PythonRunnerArguments(words, "pytest")
 }
 
 func pythonMetadataQuery(args []string) bool {
@@ -310,107 +310,6 @@ func pythonApplicationPath(workflow ciWorkflow, job runtimeJob, step runtimeStep
 	return result
 }
 
-// PythonModule identifies -m among interpreter options, returning the index
-// of the argument holding it and the module followed by its arguments.
-// Attached -mmodule and clustered flags (-Im, -IBum) are normalized. Parsing
-// stops at a script, -c, stdin or --; later -m belongs to that target.
-// Unknown interpreter options remain unresolved rather than being skipped.
-func PythonModule(args []string) (int, []string) {
-	index, _, module := pythonModuleOptions(args)
-	return index, module
-}
-
-// PythonInterpreterOptions are the interpreter options before -m, one flag
-// per word as Python reads them: -IBu becomes -I -B -u and -Werror becomes
-// -W error. ok is false without a module.
-func PythonInterpreterOptions(args []string) (options []string, ok bool) {
-	index, options, _ := pythonModuleOptions(args)
-	return options, index >= 0
-}
-
-// pythonFlags are the interpreter's options without a value.
-const pythonFlags = "bBdEiIOPqRsSuvx"
-
-func pythonModuleOptions(args []string) (int, []string, []string) {
-	options := []string{}
-	for i := 0; i < len(args); i++ {
-		at, arg := i, args[i]
-		if arg == "--check-hash-based-pycs" {
-			if i+1 >= len(args) {
-				return -1, nil, nil
-			}
-			options = append(options, arg, args[i+1])
-			i++
-			continue
-		}
-		if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
-			return -1, nil, nil
-		}
-		// A cluster of flags ends at the first option that takes a value,
-		// which is the rest of the word or the next argument.
-		for j := 1; j < len(arg); j++ {
-			flag := arg[j]
-			if strings.IndexByte(pythonFlags, flag) >= 0 {
-				options = append(options, "-"+string(flag))
-				continue
-			}
-			if flag != 'm' && flag != 'W' && flag != 'X' {
-				return -1, nil, nil
-			}
-			value, rest := arg[j+1:], args[i+1:]
-			if value == "" {
-				if len(rest) == 0 {
-					return -1, nil, nil
-				}
-				value, rest = rest[0], rest[1:]
-				i++
-			}
-			if flag == 'm' {
-				return at, options, append([]string{value}, rest...)
-			}
-			options = append(options, "-"+string(flag), value)
-			break
-		}
-	}
-	return -1, nil, nil
-}
-
-func pythonRunnerArguments(words []string, runner string) ([]string, bool) {
-	if len(words) == 0 {
-		return nil, false
-	}
-	base := strings.TrimSuffix(filepath.Base(words[0]), ".exe")
-	if base == runner {
-		return words[1:], true
-	}
-	if platform.IsPythonExecutable(words[0]) {
-		index, module := PythonModule(words[1:])
-		if index >= 0 && module[0] == runner {
-			return module[1:], true
-		}
-		return nil, false
-	}
-	if (base == "uv" || base == "poetry") && len(words) > 2 && words[1] == "run" {
-		for i := 2; i < len(words); i++ {
-			arg := words[i]
-			if args, ok := pythonRunnerArguments(words[i:], runner); ok {
-				return args, true
-			}
-			option, _, assigned := strings.Cut(arg, "=")
-			switch option {
-			case "--no-sync", "--locked", "--frozen", "--offline", "--active", "--no-python-downloads", "--no-default-groups", "--all-groups", "--no-dev", "--only-dev", "--all-extras", "--":
-			case "--project", "--directory", "--package", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra":
-				if !assigned {
-					i++
-				}
-			default:
-				return nil, false
-			}
-		}
-	}
-	return nil, false
-}
-
 // ErrPytestRuntimeValidation marks options the static checker cannot certify.
 // A local paired run can resolve them through pytest itself.
 var ErrPytestRuntimeValidation = errors.New("pytest options require runtime validation")
@@ -422,7 +321,7 @@ var ErrPytestRuntimeValidation = errors.New("pytest options require runtime vali
 // returned separately so controlled local runs can reject nested disable flags
 // while still replacing direct tracer flags in their paired executions.
 func PytestCommandOptions(addopts string, words, defaults []string) (options, iniAddopts []string, err error) {
-	args, ok := pythonRunnerArguments(words, "pytest")
+	args, ok := platform.PythonRunnerArguments(words, "pytest")
 	if !ok {
 		return nil, nil, fmt.Errorf("cannot identify pytest arguments in %q", words)
 	}
@@ -503,7 +402,7 @@ func pythonRuntimeOverride(words []string, python string, environment map[string
 			if pythonInvocation(words[i:]) {
 				return true
 			}
-			if _, ok := pythonRunnerArguments(words[i:], "tox"); ok {
+			if _, ok := platform.PythonRunnerArguments(words[i:], "tox"); ok {
 				return false
 			}
 			option, _, assigned := strings.Cut(words[i], "=")
@@ -525,7 +424,7 @@ func pythonWrapperChangesDirectory(words []string) bool {
 		return false
 	}
 	for i := 2; i < len(words); i++ {
-		if _, ok := pythonRunnerArguments(words[i:], "tox"); ok {
+		if _, ok := platform.PythonRunnerArguments(words[i:], "tox"); ok {
 			return false
 		}
 		option, _, assigned := strings.Cut(words[i], "=")
@@ -543,7 +442,7 @@ func pythonIgnoresEnvironment(words []string) bool {
 	if len(words) == 0 || !platform.IsPythonExecutable(words[0]) {
 		return false
 	}
-	options, _ := PythonInterpreterOptions(words[1:])
+	options, _ := platform.PythonInterpreterOptions(words[1:])
 	return slices.Contains(options, "-E") || slices.Contains(options, "-I")
 }
 
@@ -564,7 +463,7 @@ func pythonNonTestTool(words []string) bool {
 
 	name := filepath.Base(words[0])
 	if platform.IsPythonExecutable(words[0]) {
-		index, module := PythonModule(words[1:])
+		index, module := platform.PythonModule(words[1:])
 		if index < 0 || len(module) == 0 {
 			return false
 		}
@@ -656,7 +555,7 @@ func pythonInstallation(words []string) bool {
 	case base == "uv":
 		return len(words) > 2 && words[1] == "pip" && words[2] == "install"
 	case platform.IsPythonExecutable(words[0]):
-		index, module := PythonModule(words[1:])
+		index, module := platform.PythonModule(words[1:])
 		return index >= 0 && len(module) > 1 && module[0] == "pip" && module[1] == "install"
 	}
 	return false
@@ -715,7 +614,7 @@ func resolvePythonStep(root string, workflow ciWorkflow, job runtimeJob, step ru
 		if literalPowerShell && len(assignments) > 0 {
 			return unresolvedCommand("POSIX environment assignments are not supported in PowerShell.")
 		}
-		if args, ok := pythonRunnerArguments(words, "pytest"); ok && pythonMetadataQuery(args) {
+		if args, ok := platform.PythonRunnerArguments(words, "pytest"); ok && pythonMetadataQuery(args) {
 			result.ReviewReason = joinDiagnostic(result.ReviewReason, "pytest metadata query does not run tests.")
 			continue
 		}
@@ -728,7 +627,7 @@ func resolvePythonStep(root string, workflow ciWorkflow, job runtimeJob, step ru
 			result.Tests = append(result.Tests, test)
 			continue
 		}
-		if args, ok := pythonRunnerArguments(words, "tox"); ok {
+		if args, ok := platform.PythonRunnerArguments(words, "tox"); ok {
 			if pythonWrapperChangesDirectory(words) {
 				return unresolvedCommand("The wrapper selects a different tox project directory; inspect that environment separately.")
 			}
@@ -754,7 +653,7 @@ func resolvePythonStep(root string, workflow ciWorkflow, job runtimeJob, step ru
 		}
 		setup := base == "pip" || base == "pip3" || base == "virtualenv" || (base == "uv" && len(words) > 1 && slices.Contains([]string{"sync", "pip", "venv"}, words[1]))
 		if platform.IsPythonExecutable(words[0]) {
-			if index, module := PythonModule(words[1:]); index >= 0 && slices.Contains([]string{"pip", "venv"}, module[0]) {
+			if index, module := platform.PythonModule(words[1:]); index >= 0 && slices.Contains([]string{"pip", "venv"}, module[0]) {
 				setup = true
 			}
 		}
@@ -1261,7 +1160,7 @@ func pythonInstrumentationOptions(root string, workflow ciWorkflow, job runtimeJ
 			}
 			invocations = append(invocations, invocation{commandOptions, commandEnv})
 		}
-		if args, ok := pythonRunnerArguments(words, "tox"); ok {
+		if args, ok := platform.PythonRunnerArguments(words, "tox"); ok {
 			if pythonWrapperChangesDirectory(words) {
 				return "inconclusive", "The wrapper selects a different tox project directory; inspect that environment separately."
 			}
