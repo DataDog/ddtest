@@ -11,8 +11,8 @@ import (
 // durationsFile is the --durations-file: a JSON object whose keys are optional sections of durations that planning
 // uses instead of fetching them from Datadog. Unknown keys are ignored; a file needs at least one known section.
 type durationsFile struct {
-	// TestSuites has the shape of the durations endpoint's test_suites: module, then suite, then the suite's source
-	// file and p50/p90 durations in nanoseconds, as strings.
+	// TestSuites maps module, then suite, to the suite's source file and p50/p90 durations in nanoseconds, as
+	// strings: every suite in one map, not the durations endpoint's paged response.
 	TestSuites map[string]map[string]api.TestSuiteDurationInfo `json:"test_suites"`
 }
 
