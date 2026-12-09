@@ -99,7 +99,7 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	if err != nil || target == nil {
 		return sealInventory(ctx, inventory, err)
 	}
-	collected, collectErr := target.collector.DiscoverCommand(ctx, command.Argv, framework.RuntimeOptions{})
+	collected, failedFiles, collectErr := target.collect(ctx, command.Argv)
 	// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 	target.recordPackages(ctx, &inventory)
 	if collectErr != nil {
@@ -107,10 +107,18 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 			return Inventory{}, fmt.Errorf("full discovery failed: %w", collectErr)
 		}
 		inventory.Errors = append(inventory.Errors, "full discovery failed: "+collectErr.Error())
-		return sealInventory(ctx, inventory, nil)
+		if len(failedFiles) == 0 || collected == nil {
+			return sealInventory(ctx, inventory, nil)
+		}
 	}
 	target.recordConfigurations(ctx, &inventory)
 	inventory.Tests = collected
+	if len(failedFiles) > 0 {
+		// The tests of the files that collected stay, and the files that failed are named, so a planner can still
+		// use the inventory; the errors keep it incomplete, so select runs the command.
+		inventory.CollectionErrors = failedFiles
+		inventory.Errors = append(inventory.Errors, collectionErrorsSummary(failedFiles))
+	}
 	if len(collected) == 0 {
 		inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
 	}
@@ -223,6 +231,43 @@ func (s *Selector) newCommandInventory(ctx context.Context, options Options, com
 		probed = []string{command.Interpreter}
 	}
 	return inventory, &commandTarget{platform: commandPlatform, collector: collector, framework: fw.Name(), probed: probed}, nil
+}
+
+// collect collects argv's tests, and the files that failed to collect when the framework names them. A command that
+// failed keeps its tests only with the files that failed named.
+func (t *commandTarget) collect(ctx context.Context, argv []string) ([]testoptimization.Test, []InventoryCollectionError, error) {
+	collector, ok := t.collector.(framework.CommandCollector)
+	if !ok {
+		tests, err := t.collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
+		return tests, nil, err
+	}
+	tests, report, err := collector.CollectCommand(ctx, argv, framework.RuntimeOptions{})
+	if report == nil {
+		return tests, nil, err
+	}
+	failed := make([]InventoryCollectionError, 0, len(report.Errors))
+	for _, collectionError := range report.Errors {
+		failed = append(failed, InventoryCollectionError{File: collectionError.File, Message: collectionError.Message})
+	}
+	return tests, failed, err
+}
+
+// collectionErrorsSummary names the files that failed to collect for the inventory's errors, the first few in full.
+func collectionErrorsSummary(failed []InventoryCollectionError) string {
+	const named = 5
+	files := make([]string, 0, min(len(failed), named))
+	for _, collectionError := range failed[:min(len(failed), named)] {
+		files = append(files, collectionError.File)
+	}
+	noun := "files"
+	if len(failed) == 1 {
+		noun = "file"
+	}
+	summary := fmt.Sprintf("%d %s failed to collect: %s", len(failed), noun, strings.Join(files, ", "))
+	if len(failed) > named {
+		summary += fmt.Sprintf(" and %d more", len(failed)-named)
+	}
+	return summary
 }
 
 // recordPackages records the packages installed for the probed interpreter in the inventory's inputs.
@@ -343,7 +388,9 @@ func isSecretVariable(name string) bool {
 	return false
 }
 
-// producerVariables are the variables collection sets for the command it runs.
+// producerVariables are the variables collection sets for the command it runs, except those that load ddtest's
+// collection report plugin (see framework.CommandCollector): the plugin only observes collection, and listing its
+// variables would move every environment key, so inventories collected before it would no longer match.
 func producerVariables(ctx context.Context, commandPlatform CommandPlatform) []string {
 	names := []string{"DD_INSTRUMENTATION_TELEMETRY_ENABLED"}
 	names = append(names, slices.Collect(maps.Keys(discovery.BaseEnv()))...)

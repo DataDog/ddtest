@@ -118,3 +118,41 @@ func TestDiscoverCommandCancellationBeforeStartup(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoDirExists(t, ".testoptimization")
 }
+
+func TestDiscoverCommandPartiallyKeepsTheReportOfAFailedCommand(t *testing.T) {
+	failure := errors.New("collection failed")
+	for _, scenario := range []struct {
+		name, report string
+		cancel       bool
+		tests        int
+	}{
+		{name: "command failed after its report", report: `{"module":"checks","suite":"check_case.py","name":"test_case","suiteSourceFile":"checks/check_case.py"}`, tests: 1},
+		{name: "command failed after an empty report", report: "\n", tests: 0},
+		{name: "report missing", tests: -1},
+		{name: "invalid report", report: `{invalid`, tests: -1},
+		{name: "cancellation after report", report: `{}`, cancel: true, tests: -1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			executor := commandDiscoveryExecutor{collect: func(_ context.Context, _ string, _ []string, env map[string]string) ([]byte, error) {
+				if scenario.report != "" {
+					require.NoError(t, os.WriteFile(env["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"], []byte(scenario.report), 0644))
+				}
+				if scenario.cancel {
+					cancel()
+				}
+				return nil, failure
+			}}
+			tests, err := DiscoverCommandPartially(ctx, executor, "python", []string{"-m", "pytest"}, nil)
+			require.ErrorIs(t, err, failure)
+			if scenario.tests < 0 {
+				require.Nil(t, tests)
+				return
+			}
+			require.NotNil(t, tests)
+			require.Len(t, tests, scenario.tests)
+		})
+	}
+}

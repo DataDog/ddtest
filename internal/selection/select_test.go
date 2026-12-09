@@ -64,7 +64,9 @@ func installCommandCollector(t *testing.T, status string) {
 	planTestFile(t, "identities.json", `{"module":"actual.module","suite":"actual-suite","name":"actual-test","suiteSourceFile":"tests/test_actual.py"}`+"\n")
 	planTestFile(t, "runtime.json", planRuntimeTags)
 	planTestFile(t, "packages.json", fixturePackages)
-	planTestFile(t, "collector/python", "#!/bin/sh\nif [ \"$1\" = -c ]; then case \"$2\" in *distributions*) cat packages.json > \"$3\";; *) cat runtime.json > \"$3\";; esac; exit 0; fi\nprintf '%s\\n' \"$@\" > arguments.txt\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\nexit "+status+"\n")
+	// Like ddtest's collection report plugin, the collector writes collection-report.json, when a test provides
+	// one, to DDTEST_COLLECTION_REPORT, and records the plugins pytest would load.
+	planTestFile(t, "collector/python", "#!/bin/sh\nif [ \"$1\" = -c ]; then case \"$2\" in *distributions*) cat packages.json > \"$3\";; *) cat runtime.json > \"$3\";; esac; exit 0; fi\nprintf '%s\\n' \"$@\" > arguments.txt\nprintf '%s\\n' \"$PYTEST_PLUGINS\" > plugins.txt\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\nif [ -n \"$DDTEST_COLLECTION_REPORT\" ] && [ -f collection-report.json ]; then cat collection-report.json > \"$DDTEST_COLLECTION_REPORT\"; fi\nexit "+status+"\n")
 	require.NoError(t, os.Chmod("collector/python", 0755))
 	viper.Set("command", "./collector/python -m pytest --maxfail=1 -c alternate.ini tests/test_actual.py::actual-test")
 	settings.Init()

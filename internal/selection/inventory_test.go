@@ -912,3 +912,94 @@ func TestSelectCombinesInventoriesOfJobs(t *testing.T) {
 	require.NotEqual(t, selection.Jobs[1].Commands[0], selection.Jobs[1].Commands[1])
 	require.Equal(t, "skip", selection.Jobs[1].Decision)
 }
+
+// collectionReportWithAFailedFile is what ddtest's collection report plugin writes when one file fails to collect.
+const collectionReportWithAFailedFile = `{"finished":true,"errors":[{"file":"tests/test_broken.py","message":"ModuleNotFoundError: No module named 'missing'"}]}`
+
+func TestCollectKeepsTheTestsOfTheFilesThatCollected(t *testing.T) {
+	// ddtrace 4.17 and later exit 2 after writing the tests that collected; older ddtrace, and
+	// --continue-on-collection-errors, exit 0.
+	for _, status := range []string{"2", "0"} {
+		t.Run("exit "+status, func(t *testing.T) {
+			newSkippableBackend(t)
+			planRepositoryFixture(t)
+			planTestSettings(t)
+			// The job's own PYTHONPATH and plugins, which ddtest's plugin joins while collection runs.
+			t.Setenv("PYTHONPATH", "project-path")
+			t.Setenv("PYTEST_PLUGINS", "project_plugin")
+			options := Options{Job: "unit", EnvHash: "py312", Image: "sha256:image"}
+			installCommandCollector(t, "0")
+			clean := options
+			clean.Output = "clean.json.gz"
+			require.NoError(t, newFixtureSelector(t).Collect(t.Context(), clean, io.Discard))
+
+			installCommandCollector(t, status)
+			planTestFile(t, "collection-report.json", collectionReportWithAFailedFile)
+			failed := options
+			failed.Output = "failed.json.gz"
+			require.NoError(t, newFixtureSelector(t).Collect(t.Context(), failed, io.Discard))
+			plugins, err := os.ReadFile("plugins.txt")
+			require.NoError(t, err)
+			require.Equal(t, "ddtest_collection_report,project_plugin\n", string(plugins), "pytest loads ddtest's plugin and the job's")
+
+			cleanInventory, failedInventory := readFixtureInventory(t, "clean.json.gz"), readFixtureInventory(t, "failed.json.gz")
+			require.True(t, cleanInventory.Complete)
+			require.Nil(t, cleanInventory.CollectionErrors)
+			require.False(t, failedInventory.Complete)
+			require.NotEmpty(t, failedInventory.Tests)
+			require.Equal(t, cleanInventory.Tests, failedInventory.Tests, "the files that collected keep their tests")
+			require.Equal(t, []InventoryCollectionError{{File: "tests/test_broken.py", Message: "ModuleNotFoundError: No module named 'missing'"}}, failedInventory.CollectionErrors)
+			require.Contains(t, failedInventory.Errors, "1 file failed to collect: tests/test_broken.py")
+
+			// The environment key is the environment's, whatever the collection found, and the plugin's
+			// variables stay out of it: the job's PYTHONPATH and PYTEST_PLUGINS are hashed as the job sets them.
+			require.Equal(t, cleanInventory.Keys, failedInventory.Keys)
+			require.Equal(t, cleanInventory.Inputs, failedInventory.Inputs)
+			require.Equal(t, fingerprintKeys(t, options), failedInventory.Keys)
+			require.Equal(t, "sha256:"+sha256Hex([]byte("project-path")), failedInventory.Inputs.Env["PYTHONPATH"])
+			require.Equal(t, "sha256:"+sha256Hex([]byte("project_plugin")), failedInventory.Inputs.Env["PYTEST_PLUGINS"])
+			require.NotContains(t, failedInventory.Inputs.EnvSetByProducer, "DDTEST_COLLECTION_REPORT")
+			require.NotContains(t, failedInventory.Inputs.EnvSetByProducer, "PYTHONPATH")
+			require.NotContains(t, failedInventory.Inputs.EnvSetByProducer, "PYTEST_PLUGINS")
+		})
+	}
+}
+
+func TestSelectRunsACommandWhoseFilesFailedToCollect(t *testing.T) {
+	for _, status := range []string{"2", "0"} {
+		t.Run("exit "+status, func(t *testing.T) {
+			newSkippableBackend(t)
+			planRepositoryFixture(t)
+			planTestSettings(t)
+			installCommandCollector(t, "0")
+			require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "clean.json.gz"}, io.Discard))
+			clean, err := selectFromInventories(t, "clean.json.gz")
+			require.NoError(t, err)
+			require.Equal(t, "skip", clean.Jobs[0].Decision, "Datadog skips every test the inventory holds")
+
+			installCommandCollector(t, status)
+			planTestFile(t, "collection-report.json", collectionReportWithAFailedFile)
+			require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "failed.json.gz"}, io.Discard))
+			require.NotEmpty(t, readFixtureInventory(t, "failed.json.gz").Tests)
+			selection, err := selectFromInventories(t, "failed.json.gz")
+			require.NoError(t, err)
+			require.Equal(t, "run", selection.Commands[0].Decision)
+			require.Contains(t, selection.Commands[0].Reason, "1 file failed to collect: tests/test_broken.py")
+			require.Equal(t, "run", selection.Jobs[0].Decision)
+		})
+	}
+}
+
+func TestCollectKeepsNoTestsWhenPytestFailedButNotOnAFile(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "3")
+	planTestFile(t, "collection-report.json", `{"finished":true,"errors":[]}`)
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
+	inventory := readFixtureInventory(t, "inventory.json.gz")
+	require.False(t, inventory.Complete)
+	require.Empty(t, inventory.Tests)
+	require.Nil(t, inventory.CollectionErrors)
+	require.Contains(t, inventory.Errors[0], "full discovery failed")
+}

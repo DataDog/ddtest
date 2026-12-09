@@ -64,6 +64,18 @@ type Inventory struct {
 	// CommandID is the caller's name for the command, from a commands file. The keys don't cover it: two commands
 	// that differ only in their names are the same command.
 	CommandID string `json:"command_id,omitempty"`
+	// CollectionErrors are the files that failed to collect, each with the framework's message, when the framework
+	// names them (pytest, through ddtest's plugin). Tests then holds the tests of the other files, and Errors makes
+	// the inventory incomplete, so select still runs the command; a planner may read the tests. The keys and the
+	// digest don't cover it.
+	CollectionErrors []InventoryCollectionError `json:"collection_errors,omitempty"`
+}
+
+// InventoryCollectionError is a file that failed to collect, relative to the repository root, and the framework's
+// message for it.
+type InventoryCollectionError struct {
+	File    string `json:"file"`
+	Message string `json:"message"`
 }
 
 // InventoryIdentity is the command as CI runs it: the repository, the commit, the CI job and its environment hash,

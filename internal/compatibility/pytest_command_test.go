@@ -120,3 +120,64 @@ def test_case(setup_case):
 		})
 	}
 }
+
+// TestPyTestCollectCommandNamesTheFilesThatFailed collects with real pytest and ddtrace a project in which a file
+// fails to import: ddtest's plugin names it with pytest's message, and the other file keeps its tests. A Python
+// that ignores PYTHONPATH can't load the plugin, and the command is collected again without it.
+func TestPyTestCollectCommandNamesTheFilesThatFailed(t *testing.T) {
+	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
+	resetSettingsAfterTest(t)
+	for _, scenario := range []struct {
+		name         string
+		argv         []string
+		broken       bool
+		continueOn   bool
+		wantReported bool
+	}{
+		{name: "a file fails to collect", argv: []string{python, "-m", "pytest", "checks"}, broken: true, wantReported: true},
+		{name: "continue on collection errors", argv: []string{python, "-m", "pytest", "--continue-on-collection-errors", "checks"}, broken: true, continueOn: true, wantReported: true},
+		{name: "every file collects", argv: []string{python, "-m", "pytest", "checks"}, wantReported: true},
+		{name: "python ignores PYTHONPATH", argv: []string{python, "-I", "-m", "pytest", "checks"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "checks/check_case.py", "def test_case():\n    raise AssertionError('test body executed')\n")
+			writeFixture(t, root, "pytest.ini", "[pytest]\npython_files=check_*.py\n")
+			if scenario.broken {
+				writeFixture(t, root, "checks/check_broken.py", "import missing_package_for_collection\n")
+			}
+			t.Chdir(root)
+			pytest := framework.NewPytest(platform.NewPython())
+			options := framework.RuntimeOptions{Env: map[string]string{
+				"PYTEST_ADDOPTS":                       "--ddtrace --import-mode=importlib",
+				"PYTEST_PLUGINS":                       "",
+				"DD_INSTRUMENTATION_TELEMETRY_ENABLED": "false",
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			tests, report, err := pytest.CollectCommand(ctx, scenario.argv, options)
+			if !scenario.wantReported {
+				require.NoError(t, err)
+				require.Nil(t, report)
+				requireTestSources(t, tests, []string{"checks/check_case.py"})
+				return
+			}
+			require.NotNil(t, report)
+			if !scenario.broken {
+				require.NoError(t, err)
+				require.Empty(t, report.Errors)
+				requireTestSources(t, tests, []string{"checks/check_case.py"})
+				return
+			}
+			if scenario.continueOn {
+				require.NoError(t, err)
+			} else {
+				requirePytestExitCode(t, err, 2)
+			}
+			require.Len(t, report.Errors, 1)
+			require.Equal(t, "checks/check_broken.py", report.Errors[0].File)
+			require.Contains(t, report.Errors[0].Message, "missing_package_for_collection")
+			requireTestSources(t, tests, []string{"checks/check_case.py"})
+		})
+	}
+}

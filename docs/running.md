@@ -1079,6 +1079,10 @@ It writes one inventory per command and environment, as gzipped JSON, and prints
 ```
 
 The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
+While pytest collects, `collect` loads a plugin of its own through `PYTEST_PLUGINS` and `PYTHONPATH` that names the files that fail to collect, with pytest's message.
+Their names go to `collection_errors`, the tests of the other files stay in the inventory, and the inventory stays incomplete, so `select` runs the command.
+The plugin only observes collection, and its variables stay out of the environment key.
+When pytest fails and the plugin didn't load, for example because the command's Python ignores `PYTHONPATH` (`python -I`), `collect` collects again without it, and a failure keeps no tests, as before.
 `collect` turns off the instrumentation telemetry of the command it collects.
 With `DD_API_KEY` set, `collect` uploads the checkout's git metadata to Datadog while it collects, as `plan` does; this is the only request it sends, and a failed upload is a warning.
 The upload reads the key before collection starts, and `collect` removes `DD_API_KEY` from the environment of every command it runs, so repository code never sees the key.
@@ -1106,6 +1110,7 @@ Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metad
 | `tests` | The collected tests, as ddtrace's test discovery reports them. |
 | `unskippable_files` | The test files that carry an unskippable marker, or whose `conftest.py` files do. |
 | `counts`, `cases_sha256` | The number of test files and tests, and the sha256 of the canonical JSON of `tests` and `unskippable_files`. |
+| `collection_errors` | Only when files failed to collect: each file, relative to the repository root, and pytest's message. `tests` then holds the tests of the files that collected, and `complete` stays `false`, so `select` runs the command. |
 
 `env` leaves out two kinds of variables:
 

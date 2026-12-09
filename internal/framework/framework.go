@@ -28,6 +28,27 @@ type CommandDiscoverer interface {
 	DiscoverCommand(context.Context, []string, RuntimeOptions) ([]testoptimization.Test, error)
 }
 
+// CommandCollector is a CommandDiscoverer that also reports which files failed to collect, through a plugin of
+// ddtest's own. When the command fails and the report names the files that failed, it returns the tests of the
+// other files with the command's error. The report is nil when the plugin didn't report, and then the tests are
+// nil too whenever the command failed.
+type CommandCollector interface {
+	CollectCommand(context.Context, []string, RuntimeOptions) ([]testoptimization.Test, *CollectionReport, error)
+}
+
+// CollectionReport is what collecting a command saw besides its tests.
+type CollectionReport struct {
+	// Errors are the files that failed to collect, each with the framework's message.
+	Errors []CollectionError
+}
+
+// CollectionError is a file that failed to collect, relative to the directory the command ran in, and the
+// framework's message for it.
+type CollectionError struct {
+	File    string `json:"file"`
+	Message string `json:"message"`
+}
+
 func discoverCommand(ctx context.Context, platform PlatformEnvironment, executor ext.CommandExecutor, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return nil, fmt.Errorf("test discovery requires a command")
