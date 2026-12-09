@@ -83,6 +83,7 @@ type PlanningMetrics struct {
 	RunnableTestFiles         int
 	FullySkippedTestFiles     int
 	BackendDurationTestFiles  int
+	FileDurationTestFiles     int
 	DefaultDurationTestFiles  int
 	MixedDurationTestFiles    int
 	EstimatedTimeSavedPercent float64
@@ -294,6 +295,7 @@ func Planning(client Client, metrics PlanningMetrics) {
 	distribution(client, "ddtest.planning.test_files", appendPlanningTags(commonTags, "state:fully_skipped"), float64(metrics.FullySkippedTestFiles))
 	distribution(client, "ddtest.planning.estimated_time_saved_pct", commonTags, metrics.EstimatedTimeSavedPercent)
 	distribution(client, "ddtest.planning.test_file_durations", appendPlanningTags(commonTags, "source:backend"), float64(metrics.BackendDurationTestFiles))
+	distribution(client, "ddtest.planning.test_file_durations", appendPlanningTags(commonTags, "source:file"), float64(metrics.FileDurationTestFiles))
 	distribution(client, "ddtest.planning.test_file_durations", appendPlanningTags(commonTags, "source:default"), float64(metrics.DefaultDurationTestFiles))
 	distribution(client, "ddtest.planning.test_file_durations", appendPlanningTags(commonTags, "source:mixed"), float64(metrics.MixedDurationTestFiles))
 	distribution(client, "ddtest.planning.parallel_runners", commonTags, float64(metrics.ParallelRunners))

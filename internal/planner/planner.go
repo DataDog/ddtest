@@ -558,12 +558,19 @@ func completeRuntimeTags(tags map[string]string) bool {
 
 func (tp *TestPlanner) recordPlanningTelemetry(selection splitSelection) {
 	backendDurationTestFiles := 0
+	fileDurationTestFiles := 0
 	defaultDurationTestFiles := 0
 	mixedDurationTestFiles := 0
+	// Known durations all come from the durations file when it has suite durations, and otherwise from Datadog.
+	durationsFromFile := tp.durationsFile.suiteDurations() != nil
 	for _, source := range tp.testFileDurationSources {
 		switch source {
 		case testFileDurationSourceKnown:
-			backendDurationTestFiles++
+			if durationsFromFile {
+				fileDurationTestFiles++
+			} else {
+				backendDurationTestFiles++
+			}
 		case testFileDurationSourceMixed:
 			mixedDurationTestFiles++
 		default:
@@ -590,6 +597,7 @@ func (tp *TestPlanner) recordPlanningTelemetry(selection splitSelection) {
 		RunnableTestFiles:         len(tp.testFileWeights),
 		FullySkippedTestFiles:     fullySkippedTestFiles,
 		BackendDurationTestFiles:  backendDurationTestFiles,
+		FileDurationTestFiles:     fileDurationTestFiles,
 		DefaultDurationTestFiles:  defaultDurationTestFiles,
 		MixedDurationTestFiles:    mixedDurationTestFiles,
 		EstimatedTimeSavedPercent: tp.skippablePercentage,

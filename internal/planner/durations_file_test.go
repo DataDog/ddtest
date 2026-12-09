@@ -95,6 +95,8 @@ func TestTestPlanner_PreparePlanningData_UsesDurationsFile(t *testing.T) {
 		}}},
 	}
 	planner := NewWithDependencies(mockPlatform, mockFramework, client, newDefaultMockCIProviderDetector())
+	telemetryClient := newPlannerTelemetryClient()
+	planner.telemetryClient = telemetryClient
 
 	require.NoError(t, planner.PreparePlanningData(t.Context()))
 
@@ -105,6 +107,10 @@ func TestTestPlanner_PreparePlanningData_UsesDurationsFile(t *testing.T) {
 	report := planner.newPlanReportData(splitScore{})
 	require.False(t, client.DurationsCalled, "the plan report fetched durations from Datadog with a durations file")
 	require.Equal(t, testSuiteDurationsReport{Available: true, Modules: 1, Suites: 1, FromFile: true}, report.TestSuiteDurations)
+	planner.recordPlanningTelemetry(splitSelection{})
+	tags := []string{"platform:ruby", "framework:rspec", "test_skipping_mode:test", "discovery_mode:full", "tia_enabled:true"}
+	require.Equal(t, float64(1), telemetryClient.value("ddtest.planning.test_file_durations", append(tags, "source:file")...))
+	require.Zero(t, telemetryClient.value("ddtest.planning.test_file_durations", append(tags, "source:backend")...))
 }
 
 func TestSuiteSelectionDoesNotReadTheDurationsFile(t *testing.T) {
