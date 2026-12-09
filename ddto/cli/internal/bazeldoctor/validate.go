@@ -1,6 +1,7 @@
 package bazeldoctor
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -67,6 +68,9 @@ func (d *doctor) validateOutputs(dirs []string, v validation) map[string]int {
 	}
 	payloadCount, metadataCount := 0, 0
 	summary := map[string]int{}
+	// A test process that dies or never runs a test writes no test payloads;
+	// that is the test's outcome, so only an invocation without any payload fails.
+	var missingTests []string
 	for _, dir := range dirs {
 		d.checkInterrupted()
 		hasTestEvents, hasEmptySession := false, false
@@ -79,10 +83,10 @@ func (d *doctor) validateOutputs(dirs []string, v validation) map[string]int {
 				strings.Join(files.msgpack, ", ") + ". Tests must write JSON payloads to TEST_UNDECLARED_OUTPUTS_DIR; " +
 				"check that Go tests are built by the ddtest instrument SDK.")
 		}
-		if v.requireJSON && len(files.json) == 0 {
-			d.out.fail("missing JSON payloads under " + dir)
-		}
 		testsDir := joinPath(dir, "payloads", "tests")
+		if v.requireJSON && !slices.ContainsFunc(files.json, func(payload string) bool { return isBelow(payload, testsDir) }) {
+			missingTests = append(missingTests, dir)
+		}
 		for _, payload := range files.json {
 			facts := d.payloadTestFacts(payload)
 			if isBelow(payload, testsDir) {
@@ -148,7 +152,13 @@ func (d *doctor) validateOutputs(dirs []string, v validation) map[string]int {
 		}
 	}
 	if v.requireJSON && payloadCount == 0 {
+		if len(missingTests) > 0 {
+			d.out.fail("missing JSON payloads under " + missingTests[0])
+		}
 		d.out.fail("no JSON payload files were found under selected test.outputs directories")
+	}
+	for _, dir := range missingTests {
+		d.out.warn("missing test payloads under " + dir + "; its test process wrote no Test Optimization results")
 	}
 	if v.requireMetadata && metadataCount == 0 {
 		d.out.fail("no bazel_target_metadata.json files were found under selected test.outputs directories")
