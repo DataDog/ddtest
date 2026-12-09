@@ -48,6 +48,14 @@ therefore execute even if the tracer's backend response lists them as skippable.
 Tracing and coverage collection remain enabled; normal pytest skip marks and
 other execution-time selection still apply. Test mode retains tracer skipping.
 
+`ddtest plan` and `ddtest select` apply the same skipping rules. Neither skips
+anything when the planning environment sets `DD_CIVISIBILITY_ITR_ENABLED=false`
+or `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=true`; the suite-mode setting above
+goes only to workers and does not reach planning. With Test Management enabled,
+Attempt to Fix takes priority over TIA: a test under Attempt to Fix, and in suite
+mode its whole suite, stays runnable even when Datadog lists it as skippable. If
+Test Management data is unavailable, nothing is skipped by TIA.
+
 Selectors such as `-k` and `-m` are applied by pytest during execution, so a
 suite-mode worker may receive files with no matching tests. DDTest treats pytest
 exit code 5 (no tests collected) as a successful empty batch in suite mode and

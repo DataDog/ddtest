@@ -368,21 +368,8 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	g.Go(func() error {
 		defer tp.optimizationClient.StoreCacheAndExit()
 
-		if err := tp.optimizationClient.Initialize(tags); err != nil {
-			return errcode.WithCode(errcode.PlanOptimizationClientInitializationFailed, fmt.Errorf("failed to initialize optimization client: %w", err))
-		}
-
-		repositorySettings := tp.optimizationClient.GetSettings()
-		tiaSkippingEnabled = false
-		if repositorySettings != nil {
-			slog.Debug("Repository settings", "tia_enabled", repositorySettings.ItrEnabled, "tests_skipping", repositorySettings.TestsSkipping)
-			tiaSkippingEnabled = repositorySettings.ItrEnabled && repositorySettings.TestsSkipping
-
-			if tiaSkippingEnabled && isTestLevelSkipping && !fullTestDiscoverySupported {
-				slog.Info("Framework does not support full test discovery; TIA skippables will not be applied during planning", "framework", testFramework.Name())
-				tiaSkippingEnabled = false
-			}
-
+		var err error
+		tiaSkippingEnabled, skipMatcher, err = tp.fetchSkippingData(tags, processSkippingControls(), isTestLevelSkipping && !fullTestDiscoverySupported, func(tiaSkippingEnabled bool) {
 			if !tiaSkippingEnabled {
 				// Forced full discovery keeps running even when backend settings
 				// disable TIA or test skipping, so the discovery cache can still
@@ -394,20 +381,17 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 					cancelDiscovery()
 				}
 			}
+		})
+		if err != nil {
+			return errcode.WithCode(errcode.PlanOptimizationClientInitializationFailed, fmt.Errorf("failed to initialize optimization client: %w", err))
 		}
-
-		skipMatcher = tp.fetchSkippables(tiaSkippingEnabled)
 
 		if tiaSkippingEnabled && skipMatcher.TIASkippablesCount() == 0 && !forceFullTestDiscovery {
 			slog.Info("No TIA-skippable tests or suites found for this run, cancelling full test discovery")
 			cancelDiscovery()
 		}
 
-		testSuiteDurations := tp.optimizationClient.GetTestSuiteDurations()
-		if testSuiteDurations != nil && testSuiteDurations.TestSuites != nil {
-			tp.testSuiteDurations = testSuiteDurations.TestSuites
-		}
-
+		tp.loadSuiteDurations()
 		return nil
 	})
 
@@ -481,16 +465,12 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	// is more precise than fast file discovery.
 	if fullDiscoverySucceeded {
 		recordDiscoveryTelemetry(telemetry.TestDiscoveryModeFull, true, fullDiscoveryDuration, len(discoveredTests))
-		if err := tp.recordFullDiscoveryResults(discoveredTests, resolvedTestFiles, skipMatcher, testFramework); err != nil {
+		if err := tp.recordDiscoveredTests(discoveredTests, resolvedTestFiles, skipMatcher, testFramework); err != nil {
 			return errcode.WithCode(errcode.PlanFullDiscoveryResultsProcessingFailed, err)
 		}
 		selectedDiscoveryMode = discoveryModeFull
 		selectedDiscoveryDuration = fullDiscoveryDuration
 		tp.warnFastFilesMissingFromFullDiscovery(discoveredTestFiles)
-		// if we have data on which tests exist in the local repository, we will aggregate them
-		// into a collection of testSuiteAggregate structs.
-		// This collection is used to calculate the skippable percentage and the weighted test files.
-		tp.estimateDiscoveredSuiteDurations()
 
 		slog.Info("Full test discovery succeeded; using full discovery results and ignoring fast-discovered-only files",
 			"fastDiscoveredTestFilesCount", len(discoveredTestFiles))
@@ -518,10 +498,7 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 			"fastDiscoveredTestFilesCount", len(discoveredTestFiles))
 	}
 
-	tp.keepUnskippableMarkerSuitesRunnable(testFramework)
-	tp.suitesBySourceFile = indexSuitesBySourceFile(tp.suiteAggregates)
-	tp.skippablePercentage = calculateSavedTimePercentage(tp.suiteAggregates)
-	tp.testFileWeights = tp.calculateFileWeights()
+	tp.selectRunnableFiles(testFramework)
 	// Must run after weights are calculated: only files dropped from the
 	// runnable set were actually skipped by the plan.
 	tp.recordITRSkippedTelemetry(isSuiteLevelSkipping)
@@ -649,6 +626,59 @@ func discoverLocalTests(ctx context.Context, testFramework framework.Framework, 
 	return tests, nil
 }
 
+// fetchSkippingData initializes the client and decides whether TIA skipping applies: the repository settings
+// enable it, controls do not disable it, and the framework can apply it (testLevelUnsupported is false). It then
+// fetches the skippables and Test Management data. settingsRead, when set, runs once the decision is made from
+// known settings, before skippables are fetched. Planning and selection share it, so they skip the same tests.
+func (tp *TestPlanner) fetchSkippingData(tags, controls map[string]string, testLevelUnsupported bool, settingsRead func(tiaSkippingEnabled bool)) (bool, skippableMatcher, error) {
+	if err := tp.optimizationClient.Initialize(tags); err != nil {
+		return false, skippableMatcher{}, err
+	}
+	tiaSkippingEnabled := false
+	if repositorySettings := tp.optimizationClient.GetSettings(); repositorySettings != nil {
+		slog.Debug("Repository settings", "tia_enabled", repositorySettings.ItrEnabled, "tests_skipping", repositorySettings.TestsSkipping)
+		tiaSkippingEnabled = repositorySettings.ItrEnabled && repositorySettings.TestsSkipping
+		if reason := SkippingControlReason(controls); tiaSkippingEnabled && reason != "" {
+			slog.Info("TIA skipping disabled for this run", "reason", reason)
+			tiaSkippingEnabled = false
+		}
+		if tiaSkippingEnabled && testLevelUnsupported {
+			slog.Info("Framework does not support full test discovery; TIA skippables will not be applied during planning", "framework", tp.framework.Name())
+			tiaSkippingEnabled = false
+		}
+		if settingsRead != nil {
+			settingsRead(tiaSkippingEnabled)
+		}
+	}
+	return tiaSkippingEnabled, tp.fetchSkippables(tiaSkippingEnabled), nil
+}
+
+// loadSuiteDurations reads the backend's suite durations for weighting the runnable files.
+func (tp *TestPlanner) loadSuiteDurations() {
+	testSuiteDurations := tp.optimizationClient.GetTestSuiteDurations()
+	if testSuiteDurations != nil && testSuiteDurations.TestSuites != nil {
+		tp.testSuiteDurations = testSuiteDurations.TestSuites
+	}
+}
+
+// recordDiscoveredTests aggregates discovered tests into suites, applying the skippables, and estimates the
+// suites' durations.
+func (tp *TestPlanner) recordDiscoveredTests(tests []testoptimization.Test, resolvedTestFiles discovery.TestFileSet, matcher skippableMatcher, testFramework framework.Framework) error {
+	if err := tp.recordFullDiscoveryResults(tests, resolvedTestFiles, matcher, testFramework); err != nil {
+		return err
+	}
+	tp.estimateDiscoveredSuiteDurations()
+	return nil
+}
+
+// selectRunnableFiles keeps unskippable suites runnable and weighs the files that still run.
+func (tp *TestPlanner) selectRunnableFiles(testFramework framework.Framework) {
+	tp.keepUnskippableMarkerSuitesRunnable(testFramework)
+	tp.suitesBySourceFile = indexSuitesBySourceFile(tp.suiteAggregates)
+	tp.skippablePercentage = calculateSavedTimePercentage(tp.suiteAggregates)
+	tp.testFileWeights = tp.calculateFileWeights()
+}
+
 func (tp *TestPlanner) fetchSkippables(tiaSkippingEnabled bool) skippableMatcher {
 	startTime := time.Now()
 	slog.Info("Fetching skippables from Datadog...")
@@ -660,6 +690,9 @@ func (tp *TestPlanner) fetchSkippables(tiaSkippingEnabled bool) skippableMatcher
 
 	disabledTests := tp.optimizationClient.GetDisabledTests()
 	matcher := newSkippableMatcher(skippables, disabledTests)
+	if repositorySettings := tp.optimizationClient.GetSettings(); repositorySettings != nil && repositorySettings.TestManagement.Enabled {
+		matcher = matcher.keepAttemptToFixRunnable(tp.optimizationClient.GetTestManagementTestsData())
+	}
 
 	slog.Info("Fetched skippables",
 		"duration", time.Since(startTime),

@@ -57,3 +57,51 @@ func TestSourceRlocation(t *testing.T) {
 		}
 	}
 }
+
+// Bazel's TEST_SHARD_INDEX is 0-based; a single shard is not sharded.
+func TestParseTestShard(t *testing.T) {
+	for _, tc := range []struct {
+		index, total  string
+		shard, shards int
+		ok            bool
+	}{
+		{"0", "3", 1, 3, true},
+		{"2", "3", 3, 3, true},
+		{" 1 ", " 2 ", 2, 2, true},
+		{"0", "1", 0, 0, false},
+		{"3", "3", 0, 0, false},
+		{"-1", "3", 0, 0, false},
+		{"", "3", 0, 0, false},
+		{"0", "", 0, 0, false},
+		{"x", "3", 0, 0, false},
+	} {
+		shard, shards, ok := parseTestShard(tc.index, tc.total)
+		if shard != tc.shard || shards != tc.shards || ok != tc.ok {
+			t.Errorf("parseTestShard(%q, %q) = %d, %d, %t", tc.index, tc.total, shard, shards, ok)
+		}
+	}
+}
+
+// The runfiles mirror the workspace, so a test reports its directory under
+// the main repository's tree there, the same on every machine.
+func TestRunfilesRelative(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "_main")
+	for _, tc := range []struct {
+		dir, want string
+		roots     []string
+	}{
+		{filepath.Join(workspace, "pkg", "sub"), "pkg/sub", []string{root}},
+		{workspace, ".", []string{root}},
+		{filepath.Join(workspace, "pkg"), "pkg", []string{"", filepath.Join(root, "other"), root}},
+		{filepath.Join(root, "elsewhere"), "", []string{root}},
+		{filepath.Join(workspace, "pkg"), "", nil},
+	} {
+		if got := runfilesRelative("_main", tc.dir, tc.roots...); got != tc.want {
+			t.Errorf("runfilesRelative(%q, %v) = %q, want %q", tc.dir, tc.roots, got, tc.want)
+		}
+	}
+	if got := runfilesRelative("", workspace, root); got != "" {
+		t.Errorf("without a workspace: %q", got)
+	}
+}

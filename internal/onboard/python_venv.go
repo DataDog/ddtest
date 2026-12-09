@@ -6,6 +6,7 @@
 package onboard
 
 import (
+	"github.com/DataDog/ddtest/internal/platform"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -254,7 +255,7 @@ func pythonTestInvocation(words []string) bool {
 	if err != nil {
 		return true // An invocation whose environment ddtest refuses.
 	}
-	_, tox := pythonRunnerArguments(words, "tox")
+	_, tox := platform.PythonRunnerArguments(words, "tox")
 	return tox || pythonInvocation(words)
 }
 
@@ -296,7 +297,7 @@ func pythonCreatedVenv(words []string, python string, environment map[string]str
 			return ".venv", ""
 		}
 	default:
-		index, module := PythonModule(words[1:])
+		index, module := platform.PythonModule(words[1:])
 		if index < 0 || len(module) == 0 || module[0] != "venv" && module[0] != "virtualenv" {
 			return "", ""
 		}

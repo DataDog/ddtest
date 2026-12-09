@@ -216,7 +216,7 @@ func (r *Ruby) DiscoveryEnv(ctx context.Context, kind framework.DiscoveryKind, o
 	case framework.FileDiscovery:
 		return maps.Clone(options.Env), nil
 	case framework.FullDiscovery:
-		if err := r.SanityCheck(ctx); err != nil {
+		if err := r.SanityCheck(ctx, options.Env); err != nil {
 			return nil, fmt.Errorf("full test discovery requires datadog-ci: %w", err)
 		}
 		return r.RunEnv(options)
@@ -226,8 +226,8 @@ func (r *Ruby) DiscoveryEnv(ctx context.Context, kind framework.DiscoveryKind, o
 }
 
 // SanityCheck checks the prerequisite shared by Ruby execution and full discovery.
-func (r *Ruby) SanityCheck(ctx context.Context) error {
-	gemVersion, err := r.detectTracerVersion(ctx, nil)
+func (r *Ruby) SanityCheck(ctx context.Context, env map[string]string) error {
+	gemVersion, err := r.detectTracerVersion(ctx, env)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"fmt"
+	"github.com/DataDog/ddtest/internal/platform"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +72,7 @@ func pytestConfigList(value any, key string) ([]string, error) {
 }
 
 func pytestConfigSettings(root, directory, addopts string, words []string) (map[string]any, error) {
-	args, ok := pythonRunnerArguments(words, "pytest")
+	args, ok := platform.PythonRunnerArguments(words, "pytest")
 	if !ok {
 		return nil, fmt.Errorf("cannot identify pytest configuration arguments")
 	}

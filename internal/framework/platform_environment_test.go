@@ -21,8 +21,8 @@ type testPlatform struct {
 	discoveryOptions RuntimeOptions
 }
 
-func (p *testPlatform) Name() string                      { return "test" }
-func (p *testPlatform) SanityCheck(context.Context) error { return nil }
+func (p *testPlatform) Name() string                                         { return "test" }
+func (p *testPlatform) SanityCheck(context.Context, map[string]string) error { return nil }
 func (p *testPlatform) RunEnv(options RuntimeOptions) (map[string]string, error) {
 	p.runOptions = options
 	env := make(map[string]string)

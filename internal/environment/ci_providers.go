@@ -587,6 +587,12 @@ func getEnvironmentVariableIfIsNotEmpty(key string, defaultValue string) string 
 }
 
 // normalizeRef normalizes a Git reference name by removing common prefixes.
+// NormalizeRef removes the refs/heads/, refs/, origin/ and tags/ prefixes of a branch or tag name, as ddtest does
+// for the values it reads from CI providers and DD_GIT_* variables.
+func NormalizeRef(name string) string {
+	return normalizeRef(name)
+}
+
 func normalizeRef(name string) string {
 	// Define the prefixes to remove
 	prefixes := []string{"refs/heads/", "refs/", "origin/", "tags/"}
@@ -963,12 +969,11 @@ func extractGitlab() map[string]string {
 	tags[constants.CINodeName] = os.Getenv("CI_RUNNER_ID")
 	tags[constants.CINodeLabels] = os.Getenv("CI_RUNNER_TAGS")
 
-	author := os.Getenv("CI_COMMIT_AUTHOR")
-	authorArray := strings.FieldsFunc(author, func(s rune) bool {
-		return s == '<' || s == '>'
-	})
-	tags[constants.GitCommitAuthorName] = strings.TrimSpace(authorArray[0])
-	tags[constants.GitCommitAuthorEmail] = strings.TrimSpace(authorArray[1])
+	// CI_COMMIT_AUTHOR is "Name <email>"; a job may set it without the email, or not at all.
+	name, email, _ := strings.Cut(os.Getenv("CI_COMMIT_AUTHOR"), "<")
+	email, _, _ = strings.Cut(email, ">")
+	tags[constants.GitCommitAuthorName] = strings.TrimSpace(name)
+	tags[constants.GitCommitAuthorEmail] = strings.TrimSpace(email)
 	tags[constants.GitCommitAuthorDate] = os.Getenv("CI_COMMIT_TIMESTAMP")
 
 	jsonString, err := getEnvVarsJSON("CI_PROJECT_URL", "CI_PIPELINE_ID", "CI_JOB_ID")

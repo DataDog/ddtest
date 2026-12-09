@@ -3081,7 +3081,10 @@ can fit the larger of the first and latest observed execution durations plus
 finalization time. `TEST_TIMEOUT` and `TEST_UNDECLARED_OUTPUTS_DIR` are read
 once during package initialization, before consumer `TestMain` preparation;
 malformed, nonpositive or overflowing timeouts select no extra deadline.
-In-process execution reserves 100 ms. Process mode adds the observed startup
+The Bazel deadline ends a tenth of the budget early, at least 15 seconds and at
+most half of the budget: Bazel's clock starts before the binary, and teardown,
+payload writing and Bazel's output collection follow the last sample within the
+same timeout. In-process execution reserves 100 ms. Process mode adds the observed startup
 duration to its existing child teardown reserve, because each child repeats
 that preparation. A child rejected at admission is never launched and does not
 produce a synthetic timeout failure. Deferred process groups check again when preparing a child;
@@ -3095,8 +3098,10 @@ retry admission policies retain their existing semantics; process children are
 also capped by the earlier Bazel deadline. Failfast failure bookkeeping
 precedes the deadline decision, so rejecting another sample cannot hide an
 already-observed failure. An estimate cannot guarantee that a later, slower
-execution finishes; startup before Mini initializes is not measured, and hard
-termination can still prevent a final flush.
+execution finishes; startup before Mini initializes is not measured beyond
+that margin, and hard termination can still prevent a final flush. Checks:
+`TestCaptureBazelRetryDeadline` and `TestMiniBazelRetryDeadline`, which fail
+without the margin.
 
 `retry_deadline_test.go` covers fixed-time admission boundaries, failfast and
 retry-family precedence, simulated `TestMain` preparation, repeated child
@@ -3191,3 +3196,72 @@ Both provider fixture sets retain existing cases and add merge evidence, invalid
 merge revisions, and mixed-case SHA cases. `TestCIMergeCommitEvidence` rejects
 missing or invalid AppVeyor evidence and equal revisions.
 `TestAzurePullRequestHeadSHA` covers a mixed-case head and a missing source revision.
+
+## Suite and module status
+
+The CI spec gives every level a `test.status`: when the framework reports none
+for a level, it fails if any of its children failed, and otherwise passes if
+any passed or else skips. The SDK sends suites and modules without one, so
+Datadog shows them without a status. `manual_api_ddtestsuite.go` derives it as
+they close, unless a status was set on them, and `manual_api_ddtestmodule.go`
+derives the module's from its suites'.
+
+A suite records the outcomes of each of its tests by name. Every run of a test
+that `-count` or `-cpu` repeats ends with its own `test.final_status`, and each
+counts: one failed run fails the test, as it fails `go test`. Those final
+statuses replace the statuses of executions without one, which a retried run
+closes before its last, so a flaky test whose retries pass, or a quarantined
+failure whose final status is skip, does not fail its suite. A test that never
+has a final status, such as a benchmark, counts with the statuses of all its
+executions. A subtest's failure without a final status counts as a skip: it
+fails its parent, whose final status counts it, and a retry of the parent may
+still turn that to pass. A test
+reports when `closeLocked` closes it, not when its span finishes: a delayed
+test's span finishes only when the session closes, after its suite, and a
+crash's final status arrives in the tags that the span sets as it finishes, so
+`closingStatus` reads those first. The suite's record holds one entry per test
+name, with four flags, until it closes; a module holds two flags.
+
+This is a deliberate difference from the frozen SDK. The differential
+comparisons derive the same status from the SDK's own tests for the expected
+suite and module events, so they check Mini's instead of hiding it. Checks:
+`TestSuitesAndModulesDeriveTheirStatus`, `TestModulesDeriveTheirStatusFromTheirSuites`
+and `TestLateFinishingTestsCountForTheirSuite`, which fail without the
+derivation. Its benchmark case and `TestLateFinishingTestsCountForTheirSuite`
+also fail when only final statuses count as a test's span finishes, and its
+repeated cases fail when a test's last run replaces its earlier ones.
+
+## Module names of label-derived test packages
+
+rules_go derives a test's import path from its label when the test embeds no
+library and sets no `importpath`, so the SDK reports that package, which no
+backend catalog knows, as its tests' module. `utils.AliasModule` reports it as
+the module that `DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS` names, written
+`<from>=<to>` in the linker's symbol form, which rules_test_optimization sets
+for such a test; `<from>_test` becomes `<to>_test`. The value is read once, and
+one without both sides sets no alias. `GetModuleAndSuiteName` applies it to
+top-level tests.
+
+The SDK takes a Testify suite's module from `reflect.Type.PkgPath`, while top-
+level tests take theirs from symbol names, where the linker escapes the last
+path element's dots and some bytes. A suite in such a package reported another
+module than its package's tests. `testifyModule` escapes the path as
+`cmd/internal/objabi.PathToPrefix` does and applies the alias. Checks:
+`TestAliasModule`, `TestSymbolPackagePath`,
+`TestTestifyModuleMatchesTopLevelTests` and `TestMiniGoModuleAlias`, whose
+aliased case fails without the alias.
+
+## Bazel session name and working directory
+
+Under Bazel, a session's command is the generated test binary with the
+arguments of its BUILD file, and its working directory is a sandbox path that
+differs on every machine, so neither identifies the test. The `bazel` package
+captures `TEST_TARGET`, `TEST_SHARD_INDEX` and `TEST_TOTAL_SHARDS`, and the
+starting directory relative to `TEST_WORKSPACE` under `RUNFILES_DIR` or
+`TEST_SRCDIR`, as it initializes, before `TestMain` can change them.
+`createCITagsMap` names the session after the target, with ` (shard i/n)` for
+a sharded test, unless `DD_TEST_SESSION_NAME` names it, and a sharded test also
+gets `bazel.shard.index` and `bazel.shard.total`. `CreateTestSession` reports
+the runfiles-relative directory and keeps the source-root-relative one outside
+Bazel. Checks: `TestParseTestShard`, `TestRunfilesRelative` and
+`TestMiniBazelSessionIdentity`, which fails without the change.

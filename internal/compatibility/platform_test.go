@@ -26,7 +26,7 @@ func TestRubyPlatformIntegration(t *testing.T) {
 	ruby := platform.NewRuby(settings.TestSkippingLevelTest)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := ruby.SanityCheck(ctx); err != nil {
+	if err := ruby.SanityCheck(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	tags, err := ruby.CreateTagsMap(ctx)
@@ -65,7 +65,7 @@ func TestPythonPlatformIntegration(t *testing.T) {
 	python := platform.NewPython()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := python.SanityCheck(ctx); err != nil {
+	if err := python.SanityCheck(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	tags, err := python.CreateTagsMap(ctx)
@@ -86,7 +86,7 @@ func TestJavaScriptPlatformIntegration(t *testing.T) {
 	javascript := platform.NewJavaScript()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := javascript.SanityCheck(ctx); err != nil {
+	if err := javascript.SanityCheck(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	tags, err := javascript.CreateTagsMap(ctx)
@@ -130,7 +130,7 @@ func testJavaScriptActionPreloadIntegration(t *testing.T, explicit bool) {
 	javascript := platform.NewJavaScript()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	if err := javascript.SanityCheck(ctx); err != nil {
+	if err := javascript.SanityCheck(ctx, nil); err != nil {
 		t.Fatalf("JavaScript sanity check rejected the action preload: %v", err)
 	}
 	resolved, err := javascript.DetectTracer(ctx, platform.TracerOptions{})

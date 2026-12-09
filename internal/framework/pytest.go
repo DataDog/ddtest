@@ -66,6 +66,11 @@ func (p *PyTest) TestPattern() string {
 	return utils.JoinGlobPatterns(cfg.Testpaths) + "/**/" + filePart
 }
 
+// DiscoverCommand lets pytest interpret the original arguments and configuration.
+func (p *PyTest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
+	return discoverCommand(ctx, p.platform, p.executor, argv, options)
+}
+
 func (p *PyTest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
 	discovery.Cleanup()
 

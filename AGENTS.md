@@ -85,6 +85,7 @@ documentation-only changes, describe the manual documentation/usage review.
 - **internal/framework/**: Test framework-spcific code for test discovery and running tests (RSpec, etc.)
 - **internal/platform/**: Platform-specific code for environment (Ruby, Python, etc.)
 - **internal/runner/**: Core test runner logic and optimization
+- **internal/selection/**: Collects CI test commands into inventories and decides which can skip, for `ddtest collect` and `ddtest select`
 - **internal/settings/**: Configuration management with viper
 - **internal/testoptimization/**: Datadog API integration
 
@@ -93,4 +94,4 @@ documentation-only changes, describe the manual documentation/usage review.
 - `Runner`: Main entrypoint for this tool
 - `Platform`: Handles platform-specific test discovery and tagging
 - `TestOptimizationClient`: Manages Datadog API communication for skippable tests
-- Commands resolve the platform/framework and check prerequisites before constructing a planner or runner; both receive the selected instances.
+- Commands resolve the platform and framework before constructing a planner or runner. Workers check prerequisites after resolving their environment overrides. Discovery checks use the selected environment where required.

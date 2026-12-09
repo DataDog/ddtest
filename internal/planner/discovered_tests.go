@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -146,6 +147,7 @@ type skippableMatcher struct {
 	tiaSkippableTests  map[string]bool
 	tiaSkippableSuites api.SkippableSuites
 	disabledTests      map[string]bool
+	attemptToFixTests  map[string]bool
 }
 
 type skippableMatch struct {
@@ -189,6 +191,9 @@ func (s skippableMatcher) Match(test testoptimization.Test) skippableMatch {
 	if s.disabledTests[test.FQN()] {
 		return skippableMatch{kind: skippableMatchDisabledTest}
 	}
+	if s.attemptToFixTests[test.FQN()] {
+		return skippableMatch{}
+	}
 	if s.tiaSkippableSuites[suite] {
 		return skippableMatch{
 			kind:     skippableMatchTIASuite,
@@ -199,6 +204,31 @@ func (s skippableMatcher) Match(test testoptimization.Test) skippableMatch {
 		return skippableMatch{kind: skippableMatchTIATest}
 	}
 	return skippableMatch{}
+}
+
+// keepAttemptToFixRunnable removes Attempt to Fix tests, and the suites that hold them, from the TIA
+// skippables: Attempt to Fix takes priority over TIA. Without Test Management data no TIA skippable
+// can be trusted to exclude them, so none remain.
+func (s skippableMatcher) keepAttemptToFixRunnable(managed *api.TestManagementTestsResponseDataModules) skippableMatcher {
+	if managed == nil {
+		s.tiaSkippableTests = map[string]bool{}
+		s.tiaSkippableSuites = api.SkippableSuites{}
+		return s
+	}
+	s.tiaSkippableSuites = maps.Clone(s.tiaSkippableSuites)
+	s.attemptToFixTests = map[string]bool{}
+	for module, suites := range managed.Modules {
+		for suite, tests := range suites.Suites {
+			for name, test := range tests.Tests {
+				if test.Properties.AttemptToFix {
+					attemptToFix := testoptimization.Test{Module: module, Suite: suite, Name: name}
+					s.attemptToFixTests[attemptToFix.FQN()] = true
+					delete(s.tiaSkippableSuites, api.SkippableSuite{Module: module, Suite: suite})
+				}
+			}
+		}
+	}
+	return s
 }
 
 func (s skippableMatcher) TIASkippablesCount() int {

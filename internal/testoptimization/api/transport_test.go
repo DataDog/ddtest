@@ -429,25 +429,6 @@ func TestTransportConstructorAgentlessAndURLBranches(t *testing.T) {
 	}
 }
 
-func TestParseTagString(t *testing.T) {
-	tags := parseTagString("env:ci test.configuration.flavor:unit empty")
-
-	if tags["env"] != "ci" {
-		t.Fatalf("env tag = %q, want ci", tags["env"])
-	}
-	if tags["test.configuration.flavor"] != "unit" {
-		t.Fatalf("test configuration tag = %q, want unit", tags["test.configuration.flavor"])
-	}
-	if _, ok := tags["empty"]; !ok {
-		t.Fatal("expected key without value to be included")
-	}
-
-	commaTags := parseTagString("a:1,b:2")
-	if commaTags["a"] != "1" || commaTags["b"] != "2" {
-		t.Fatalf("comma tags = %#v, want a and b", commaTags)
-	}
-}
-
 func TestTransportGetURLPathForEVPProxy(t *testing.T) {
 	transport := &transport{baseURL: "http://localhost:8126"}
 	if got, want := transport.getURLPath("/api/v2/test"), "http://localhost:8126/evp_proxy/v2/api/v2/test"; got != want {

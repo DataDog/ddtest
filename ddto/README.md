@@ -388,6 +388,7 @@ the CI environment or checkout.
 | `DD_GIT_COMMIT_COMMITTER_NAME` / `DD_GIT_COMMIT_COMMITTER_EMAIL` / `DD_GIT_COMMIT_COMMITTER_DATE` | Detected | Committer metadata. |
 | `DD_GIT_PULL_REQUEST_BASE_BRANCH` / `DD_GIT_PULL_REQUEST_BASE_BRANCH_SHA` | Detected | Pull-request base branch and SHA for impacted-test discovery. |
 | `DD_CIVISIBILITY_GIT_UPLOAD_ENABLED` | `true` | Allow repository metadata uploads; `false` disables uploads while retaining Git tags. |
+| `DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS` | Unset | `<from>=<to>` in the linker's symbol form: tests of package `<from>` report module `<to>`, and of `<from>_test`, `<to>_test`. rules_test_optimization sets it for a test whose import path rules_go derives from its label. |
 | `DD_TEST_OPTIMIZATION_ENV_DATA_FILE` | `<binary>.env.json` beside the executable | Environmental-data JSON file. |
 | `DD_TEST_OPTIMIZATION_MANIFEST_FILE` | Unset | Offline manifest used to resolve cached feature responses. |
 | `DD_TEST_OPTIMIZATION_PAYLOADS_IN_FILES` | `false` | Write test, coverage and telemetry payloads to files. |

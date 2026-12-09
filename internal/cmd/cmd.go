@@ -62,9 +62,6 @@ var (
 		if err != nil {
 			return nil, err
 		}
-		if err := p.SanityCheck(ctx); err != nil {
-			return nil, errcode.WithCode(errcode.RunPlatformDetectionFailed, fmt.Errorf("sanity check failed for platform %s: %w", p.Name(), err))
-		}
 		return runner.NewWithTelemetry(p, fw, telemetryClient), nil
 	}
 	detectPlatform     = platform.DetectPlatform
@@ -82,6 +79,56 @@ var planCmd = &cobra.Command{
 	),
 	Args: usePositionalTestPatterns,
 	Run:  runPlanCommand,
+}
+
+var selectCmd = &cobra.Command{
+	Use:   "select",
+	Short: "Decide which CI test commands can skip",
+	Long: `Finds the CI test commands that Test Impact Analysis lets you skip, and writes the decisions as JSON to --output.
+
+By default, select collects your project's test command the way CI runs it. Collection imports your modules, but it never runs a test.
+
+With --commands, select decides every command in a commands file, each in its own job's environment. A job skips only when all of its commands can.
+
+With --inventory, select decides from inventories that ddtest collect wrote, so it needs no checkout.
+
+Supports Python with pytest.`,
+	Args: validateSelectArguments,
+	Run:  runSelectCommand,
+}
+
+var collectCmd = &cobra.Command{
+	Use:   "collect",
+	Short: "Collect the project's test command into an inventory",
+	Long: `Collects your project's test command the way CI runs it, and writes it to --output as a gzipped inventory. The inventory holds every test the command runs, the identity its tests report to Datadog and fingerprints of its environment. Collection imports your modules, but it never runs a test.
+
+collect prints the inventory's keys. They find the inventory again for the same command and environment, on this commit or any other.
+
+With --commands, collect collects every command in a commands file, each in its own job's environment, and writes one inventory per command to --output-dir.
+
+Run ddtest select --inventory to decide from inventories where there is no checkout.
+
+With DD_API_KEY set, collect uploads the checkout's git metadata to Datadog, which select --inventory needs. The commands it runs never see the key. Without the key, collect sends nothing to Datadog.
+
+Supports Python with pytest.`,
+	Args: validateCollectArguments,
+	Run:  runCollectCommand,
+}
+
+var fingerprintCmd = &cobra.Command{
+	Use:   "fingerprint",
+	Short: "Print the keys of the inventory collect would write, without collecting",
+	Long: `Computes the keys of the inventory that ddtest collect writes for your project's test command, and prints them as collect does. fingerprint reads the files and runs the interpreter probes that collect hashes, but it doesn't run the command, so it takes seconds and collects no tests.
+
+Look up the environment key among your stored inventories: on a miss, or when ddtest select --inventory --changed-files marks the job's inventory stale, run ddtest collect again.
+
+With --commands, fingerprint prints the keys of every command in a commands file, each in its own job's environment.
+
+fingerprint fails when a probe fails, or when a command that runs through uv run would first install its environment; run uv sync, or the job's setup, first. It writes no file and sends nothing to Datadog.
+
+Supports Python with pytest.`,
+	Args: validateFingerprintArguments,
+	Run:  runFingerprintCommand,
 }
 
 var runCmd = &cobra.Command{
@@ -180,7 +227,13 @@ func init() {
 		os.Exit(1)
 	}
 
+	addSelectFlags(selectCmd)
+	addCollectFlags(collectCmd)
+	addFingerprintFlags(fingerprintCmd)
 	rootCmd.AddCommand(planCmd)
+	rootCmd.AddCommand(collectCmd)
+	rootCmd.AddCommand(fingerprintCmd)
+	rootCmd.AddCommand(selectCmd)
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(onboardCmd)
 	rootCmd.AddCommand(testdriveCmd)
@@ -204,6 +257,10 @@ func bindPersistentFlags(cmd *cobra.Command, bindings []persistentFlagBinding) e
 }
 
 func runPersistentPreRun(cmd *cobra.Command, _ []string) error {
+	if cmd.Name() == "select" && len(selectInventories(cmd)) > 0 {
+		// Selecting from inventories needs no checkout.
+		return nil
+	}
 	if err := git.CheckAvailable(); err != nil {
 		if cmd.Name() == "onboard" || cmd.Name() == "testdrive" {
 			observeUsage(cmd, "blocked_environment", "preparation", "git_unavailable")
@@ -232,6 +289,8 @@ func gitAvailabilityTelemetryContext(cmd *cobra.Command) (telemetry.CLICommandTy
 		return telemetry.CLICommandPlan, errcode.PlanGitUnavailable, true
 	case string(telemetry.CLICommandRun):
 		return telemetry.CLICommandRun, errcode.RunGitUnavailable, true
+	case string(telemetry.CLICommandSelect):
+		return telemetry.CLICommandSelect, errcode.SelectGitUnavailable, true
 	default:
 		return "", errcode.Unknown, false
 	}
@@ -244,6 +303,34 @@ func runPlanCommand(cmd *cobra.Command, args []string) {
 	})
 	if err != nil {
 		slog.Error("Planner failed", "error", err)
+		exitProcess(1)
+		return
+	}
+}
+
+func runSelectCommand(cmd *cobra.Command, args []string) {
+	ctx := commandContext(cmd)
+	err := runWithTelemetry(ctx, telemetry.CLICommandSelect, func(telemetryClient telemetry.Client) error {
+		return runSelection(cmd, telemetryClient)
+	})
+	if err != nil {
+		slog.Error("Selection failed", "error", err)
+		exitProcess(1)
+		return
+	}
+}
+
+func runCollectCommand(cmd *cobra.Command, args []string) {
+	if err := runCollection(cmd); err != nil {
+		slog.Error("Collection failed", "error", err)
+		exitProcess(1)
+		return
+	}
+}
+
+func runFingerprintCommand(cmd *cobra.Command, args []string) {
+	if err := runFingerprint(cmd); err != nil {
+		slog.Error("Fingerprint failed", "error", err)
 		exitProcess(1)
 		return
 	}

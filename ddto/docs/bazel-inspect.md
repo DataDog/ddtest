@@ -140,7 +140,10 @@ failures stay the same.
 `ddtest instrument bazel validate` runs the rules_test_optimization doctor's
 checks in one process: it finds the expected targets' outputs, evaluates BEP
 freshness, stages BEP artifacts, inspects the outputs and validates them, and
-writes the doctor's report and support bundle. The doctor still parses its
+writes the doctor's report and support bundle. An output without test
+payloads, from a test process that died or ran no test, is that test's
+outcome: it warns `missing test payloads under <output>`, and only an
+invocation without any JSON payload fails, as the doctor does. The doctor still parses its
 arguments, loads its configuration and resolves the paths that only it can
 find through Bazel's runfiles, and writes the request:
 

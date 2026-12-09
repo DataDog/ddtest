@@ -523,20 +523,6 @@ func TestPythonInlineAddoptsInstrumentation(t *testing.T) {
 // The B08 shape: python -Im pytest and other clustered interpreter flags
 // read as pytest, with each option as Python reads it.
 func TestPythonClusteredInterpreterFlagsRunPytest(t *testing.T) {
-	for _, tc := range []struct {
-		args, options []string
-	}{
-		{[]string{"-Im", "pytest"}, []string{"-I"}},
-		{[]string{"-IBu", "-m", "pytest"}, []string{"-I", "-B", "-u"}},
-		{[]string{"-X", "dev", "-Werror", "-mpytest"}, []string{"-X", "dev", "-W", "error"}},
-		{[]string{"-bW", "ignore", "-Ximporttime", "-Em", "pytest"}, []string{"-b", "-W", "ignore", "-X", "importtime", "-E"}},
-	} {
-		options, ok := PythonInterpreterOptions(tc.args)
-		require.True(t, ok, "%v", tc.args)
-		require.Equal(t, tc.options, options, "%v", tc.args)
-		_, module := PythonModule(tc.args)
-		require.Equal(t, "pytest", module[0], "%v", tc.args)
-	}
 	require.True(t, pythonIgnoresEnvironment([]string{"python", "-Im", "pytest"}))
 	require.True(t, pythonIgnoresEnvironment([]string{"python", "-uEm", "pytest"}))
 	require.False(t, pythonIgnoresEnvironment([]string{"python", "-Bum", "pytest"}))

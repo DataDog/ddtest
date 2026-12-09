@@ -143,7 +143,7 @@ func resolveRubyStepWithSetup(root string, workflow ciWorkflow, job runtimeJob, 
 		}
 		switch cmd := stmt.Cmd.(type) {
 		case *syntax.DeclClause:
-			if test >= 0 || cmd.Variant.Value != "export" {
+			if test >= 0 || cmd.Variant.Value != "export" || len(cmd.Assigns) > 0 {
 				return unresolved, len(file.Stmts) > 1
 			}
 			for _, assign := range cmd.Args {

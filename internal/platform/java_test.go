@@ -202,9 +202,9 @@ func TestJavaRuntimeEnvironment(t *testing.T) {
 		require.Equal(t, "java", name)
 		require.Equal(t, []string{"-version"}, args)
 	}
-	require.NoError(t, java.SanityCheck(context.Background()))
+	require.NoError(t, java.SanityCheck(context.Background(), nil))
 	executor.combinedOutputErr = errors.New("executable file not found")
-	require.ErrorContains(t, java.SanityCheck(context.Background()), "check Java runtime")
+	require.ErrorContains(t, java.SanityCheck(context.Background(), nil), "check Java runtime")
 
 	env := map[string]string{"MAVEN_OPTS": "-Xmx1g"}
 	runEnv, err := java.RunEnv(framework.RuntimeOptions{Env: env})

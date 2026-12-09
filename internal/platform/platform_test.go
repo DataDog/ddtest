@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,7 +123,7 @@ func TestPlatformSanityChecksPropagateContext(t *testing.T) {
 	for i := range tests {
 		t.Run(tests[i].name, func(t *testing.T) {
 			executor := &mockCommandExecutor{combinedOutput: tests[i].output}
-			var check func(context.Context) error
+			var check func(context.Context, map[string]string) error
 			switch tests[i].name {
 			case "ruby":
 				platform := NewRuby(settings.TestSkippingLevelTest)
@@ -138,7 +139,7 @@ func TestPlatformSanityChecksPropagateContext(t *testing.T) {
 				check = platform.SanityCheck
 			}
 
-			if err := check(ctx); err != nil {
+			if err := check(ctx, nil); err != nil {
 				t.Fatalf("SanityCheck() failed: %v", err)
 			}
 			if len(executor.combinedOutputCtx) == 0 {
@@ -460,6 +461,49 @@ func TestTracerDetectionReportsProbeFailure(t *testing.T) {
 			executor.combinedOutputErr = errors.New("runtime unavailable")
 			_, err := detect()
 			require.ErrorContains(t, err, "runtime unavailable")
+		})
+	}
+}
+
+func TestPlatformSanityChecksUseSelectedEnvironment(t *testing.T) {
+	for _, name := range []string{"ruby", "python", "javascript", "java"} {
+		t.Run(name, func(t *testing.T) {
+			input := map[string]string{"BUNDLE_GEMFILE": "worker.gemfile", "BUNDLE_PATH": "vendor/worker", "PYTHONPATH": "worker-packages", "NODE_PATH": "worker_modules", "JAVA_HOME": "worker-jdk", "NODE_OPTIONS": "--require project-loader.cjs --require dd-trace/ci/init"}
+			original := maps.Clone(input)
+			output := map[string]string{"ruby": "  * datadog-ci (1.31.0)", "python": "4.11.0", "javascript": "/worker_modules/dd-trace/ci/init.js", "java": "openjdk 21"}[name]
+			calls := 0
+			executor := &mockCommandExecutor{combinedOutput: []byte(output), onCombinedOutput: func(_ string, _ []string, env map[string]string) {
+				calls++
+				for key, value := range input {
+					if name == "javascript" && key == "NODE_OPTIONS" {
+						require.Equal(t, "--require project-loader.cjs", env[key])
+					} else {
+						require.Equal(t, value, env[key])
+					}
+				}
+			}}
+			var p framework.PlatformEnvironment
+			switch name {
+			case "ruby":
+				r := NewRuby(settings.TestSkippingLevelTest)
+				r.executor = executor
+				p = r
+			case "python":
+				r := NewPython()
+				r.executor = executor
+				p = r
+			case "javascript":
+				r := NewJavaScript()
+				r.executor = executor
+				p = r
+			case "java":
+				r := NewJava()
+				r.executor = executor
+				p = r
+			}
+			require.NoError(t, p.SanityCheck(t.Context(), input))
+			require.Positive(t, calls)
+			require.Equal(t, original, input)
 		})
 	}
 }

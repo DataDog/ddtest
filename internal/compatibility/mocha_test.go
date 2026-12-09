@@ -112,7 +112,7 @@ func testMochaActionPreloadIntegration(t *testing.T, explicit bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	javascript := platform.NewJavaScript()
-	require.Error(t, javascript.SanityCheck(ctx), "fixture must not have a project tracer")
+	require.Error(t, javascript.SanityCheck(ctx, nil), "fixture must not have a project tracer")
 	_, err := javascript.CreateTagsMap(ctx)
 	require.NoError(t, err, "planning tags do not need a tracer")
 	fw, err := javascript.DetectFramework()
@@ -125,7 +125,7 @@ func testMochaActionPreloadIntegration(t *testing.T, explicit bool) {
 	if explicit {
 		t.Setenv("NODE_OPTIONS", "-r "+strconv.Quote(preload))
 	}
-	require.NoError(t, javascript.SanityCheck(ctx))
+	require.NoError(t, javascript.SanityCheck(ctx, nil))
 	_, err = javascript.CreateTagsMap(ctx)
 	require.NoError(t, err)
 	fw, err = javascript.DetectFramework()

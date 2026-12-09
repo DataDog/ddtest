@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/env"
 )
 
 var (
@@ -56,9 +58,51 @@ func GetModuleAndSuiteName(pc uintptr) (module string, suite string) {
 	lastSlash := max(strings.LastIndexByte(funcFullName, '/'), 0)
 	firstDot := strings.IndexByte(funcFullName[lastSlash:], '.') + lastSlash
 	file, _ := funcValue.FileLine(funcValue.Entry())
-	module, suite = funcFullName[:firstDot], filepath.Base(file)
+	module, suite = AliasModule(funcFullName[:firstDot]), filepath.Base(file)
 	moduleAndSuiteNames.Store(pc, moduleAndSuiteName{module: module, suite: suite})
 	return module, suite
+}
+
+// GoModuleAliasEnvironmentVariable names a test binary's package for the
+// module that its tests report, as "<from>=<to>" in the linker's symbol form.
+// rules_go derives a test's import path from its label when the test embeds no
+// library, so its tests would report a package that no backend catalog knows;
+// rules_test_optimization sets this to the import path of the package under
+// test instead.
+const GoModuleAliasEnvironmentVariable = "DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS"
+
+// AliasModule returns the module that a test of the given package reports: the
+// alias's target for its source package, with "_test" kept for the external
+// test package, and the package itself otherwise.
+func AliasModule(module string) string {
+	return aliasModule(module, goModuleAlias())
+}
+
+type moduleAlias struct{ from, to string }
+
+// goModuleAlias reads the alias once; a value without both sides sets none.
+var goModuleAlias = sync.OnceValue(func() moduleAlias {
+	return parseModuleAlias(env.Get(GoModuleAliasEnvironmentVariable))
+})
+
+func parseModuleAlias(value string) moduleAlias {
+	from, to, _ := strings.Cut(value, "=")
+	if from == "" || to == "" {
+		return moduleAlias{}
+	}
+	return moduleAlias{from: from, to: to}
+}
+
+func aliasModule(module string, alias moduleAlias) string {
+	switch {
+	case alias.from == "":
+		return module
+	case module == alias.from:
+		return alias.to
+	case module == alias.from+"_test":
+		return alias.to + "_test"
+	}
+	return module
 }
 
 // moduleAndSuiteNames caches GetModuleAndSuiteName by program counter: every

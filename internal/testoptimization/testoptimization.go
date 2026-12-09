@@ -72,6 +72,42 @@ func NewTestOptimizationClientWithTelemetry(testSkippingLevel settings.TestSkipp
 	return client
 }
 
+// NewSelectionClient asks for skippables at testSkippingLevel, owns a worker configuration and does not write
+// response caches. Without a checkout it uploads no git metadata, since the process's working directory is not the
+// repository the tags name.
+func NewSelectionClient(testSkippingLevel settings.TestSkippingLevel, tags map[string]string, checkout bool, telemetryClient telemetry.Client) *TestOptimizationClient {
+	if telemetryClient == nil {
+		telemetryClient = telemetry.NoopClient()
+	}
+	client := NewTestOptimizationClientWithTelemetry(testSkippingLevel, telemetryClient)
+	client.cacheManager.disabled = true
+	client.newAPITransport = func(serviceName string, level settings.TestSkippingLevel) api.Transport {
+		return api.NewTransportWithConfigurations(serviceName, level, tags, telemetryClient)
+	}
+	if !checkout {
+		client.repositoryChangesUploader = func() (int64, error) {
+			slog.Debug("testoptimization: no checkout; skipping the repository changes upload")
+			return 0, nil
+		}
+	}
+	return client
+}
+
+// Connect resolves the Datadog connection from the environment and keeps it, so later requests no longer read
+// the environment's credentials. It reports whether a connection was resolved.
+func (c *TestOptimizationClient) Connect() bool {
+	return c.ensureAPITransport(autoDetectServiceName) != nil
+}
+
+// UploadRepositoryChanges uploads the git metadata of the checkout's selected commit that Datadog does not have yet,
+// so a process without the checkout can ask about the commit.
+func (c *TestOptimizationClient) UploadRepositoryChanges() (int64, error) {
+	if !c.Connect() {
+		return 0, fmt.Errorf("testoptimization: no Datadog connection")
+	}
+	return c.uploadRepositoryChanges()
+}
+
 func NewTestOptimizationClientWithDependencies(apiTransport api.Transport) *TestOptimizationClient {
 	return newTestOptimizationClient(apiTransport, nil, func() (int64, error) { return 0, nil })
 }

@@ -40,6 +40,11 @@ func (m *Minitest) Name() string {
 	return "minitest"
 }
 
+// DiscoverCommand returns the SDK discovery records for the supplied Ruby command.
+func (m *Minitest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
+	return discoverCommand(ctx, m.platform, m.executor, argv, options)
+}
+
 func (m *Minitest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
 	discovery.Cleanup()
 

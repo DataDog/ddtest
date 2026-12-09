@@ -398,6 +398,19 @@ func (s *Span) sealHierarchy(content *eventContent) {
 		content.Meta.set(hierarchyKeys[i], s.hierarchy[i])
 	}
 }
+
+// sealHierarchyInMeta seals a span event's hierarchy tags, under mu like
+// sealHierarchy. The citestcycle schema has no hierarchy ID fields on span
+// events, and dd-trace-go leaves those tags in a span's meta, so every set
+// value stays there and getters still match the wire.
+func (s *Span) sealHierarchyInMeta(content *eventContent) {
+	for i, key := range hierarchyKeys {
+		if s.hierarchySet&(1<<i) != 0 {
+			content.Meta.set(key, s.hierarchy[i])
+		}
+	}
+}
+
 func (s *Span) setMeta(key, value string) {
 	switch key {
 	case ext.SpanName:
@@ -482,20 +495,22 @@ func (s *Span) finish(tags map[string]any, options ...FinishOption) {
 	event := &s.event
 	event.Content.Duration = max(end-event.Content.Start, 0)
 	event.Type, event.Version = event.Content.Type, 1
-	s.sealHierarchy(&event.Content)
 	switch event.Type {
 	case "test":
+		s.sealHierarchy(&event.Content)
 		// dd-trace-go copies meta before it moves the correlation to this
 		// field, so test events carry it in both places.
 		event.Content.CorrelationID, _ = event.Content.Meta.get("itr_correlation_id")
 		event.Version = 2
 		event.Content.ParentID = 0
 	case "test_session_end", "test_module_end", "test_suite_end":
+		s.sealHierarchy(&event.Content)
 		event.Content.TraceID = 0
 		event.Content.SpanID = 0
 		event.Content.ParentID = 0
 	default:
 		event.Type = "span"
+		s.sealHierarchyInMeta(&event.Content)
 	}
 	s.mu.Unlock()
 	if s.client != nil {

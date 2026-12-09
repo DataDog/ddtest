@@ -14,6 +14,8 @@
       "TestDynamicToolSelection",
       "TestMiniBazelOfflineAndPayloadFiles",
       "TestMiniBazelRetryDeadline",
+      "TestMiniGoModuleAlias",
+      "TestMiniBazelSessionIdentity",
       "TestBazelCompilerInstrumentsTheSDK",
       "TestMiniCLIActivation",
       "TestCLIGoTestIsTest",
@@ -159,7 +161,8 @@
       "TestOracleStackComparisonRetainsApplication",
       "TestOtherSourceComparisonRetainsRangeChecks",
       "TestParityGraphRejectsLostEvents",
-      "TestSDKFeaturePolicies"
+      "TestSDKFeaturePolicies",
+      "TestWithSpecHierarchyStatus"
     ],
     "testify": [
       "TestCIVisibilityTestifyParity",
@@ -267,7 +270,9 @@
       "TestMiniVendorTreeMatchesGo",
       "TestMiniVendorWorkspaceLinksAndReusesBuildCache",
       "TestMiniDeclarationExclusions",
-      "TestMiniBazelRetryDeadline"
+      "TestMiniBazelRetryDeadline",
+      "TestMiniGoModuleAlias",
+      "TestMiniBazelSessionIdentity"
     ],
     "fuzz": [
       "TestMiniFuzzExampleLifecycle",

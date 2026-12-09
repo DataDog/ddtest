@@ -219,8 +219,9 @@ func (j *JavaScript) CreateTagsMap(ctx context.Context) (map[string]string, erro
 
 // Confirm that Node.js is installed by running 'node --version'
 // and confirm that the dd-trace package is resolvable
-func (j *JavaScript) SanityCheck(ctx context.Context) error {
-	if output, err := j.executor.CombinedOutput(ctx, "node", []string{"--version"}, javascriptProbeEnv()); err != nil {
+func (j *JavaScript) SanityCheck(ctx context.Context, env map[string]string) error {
+	options := TracerOptions{Environment: env}
+	if output, err := j.executor.CombinedOutput(ctx, "node", []string{"--version"}, tracerOptionEnvironment(options)); err != nil {
 		message := strings.TrimSpace(string(output))
 		if message == "" {
 			return fmt.Errorf("node --version command failed: %w", err)
@@ -228,7 +229,7 @@ func (j *JavaScript) SanityCheck(ctx context.Context) error {
 		return fmt.Errorf("node --version command failed: %s", message)
 	}
 
-	path, err := j.DetectTracer(ctx, TracerOptions{})
+	path, err := j.DetectTracer(ctx, options)
 	if err != nil {
 		return err
 	}

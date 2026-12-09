@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	tracer "github.com/DataDog/ddtest/ddto/internal/minitracer"
@@ -35,6 +37,111 @@ type tslvTestSuite struct {
 	// service is the service of a suite that ddto recreates for a crashed
 	// test process, which its tests take too; otherwise the tracer's.
 	service string
+	// outcomes records its tests' statuses as they close.
+	outcomes suiteOutcomes
+}
+
+// The CI spec gives every level a test.status: when the framework reports
+// none, a level fails if any of its children failed, and otherwise passes if
+// any passed or else skips. dd-trace-go leaves suites and modules without one,
+// so they derive it from their tests and suites as they close.
+
+// suiteOutcomes records the outcomes of each of a suite's tests by name. Every
+// run of a test that -count or -cpu repeats ends with its own final status,
+// and each counts: one failed run fails the test. A retried run's earlier
+// executions close without one, so once a test has a final status, its
+// executions without one no longer count. A test that never has one, such as a
+// benchmark, counts with the statuses of all its executions, except that a
+// subtest's failure without one counts as a skip: its parent counts it.
+type suiteOutcomes struct {
+	mu     sync.Mutex
+	byTest map[string]*testOutcome
+}
+
+type testOutcome struct {
+	final, other statusFlags
+	hasFinal     bool
+}
+
+// statusFlags records whether any of a set of executions passed or failed.
+type statusFlags struct{ passed, failed bool }
+
+func (f *statusFlags) add(status any) {
+	f.passed = f.passed || status == constants.TestStatusPass
+	f.failed = f.failed || status == constants.TestStatusFail
+}
+
+func (o *suiteOutcomes) observe(test string, status any, final bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	outcome := o.byTest[test]
+	if outcome == nil {
+		if o.byTest == nil {
+			o.byTest = make(map[string]*testOutcome)
+		}
+		outcome = &testOutcome{}
+		o.byTest[test] = outcome
+	}
+	switch {
+	case final:
+		outcome.hasFinal = true
+		outcome.final.add(status)
+	case status == constants.TestStatusFail && strings.Contains(test, "/"):
+		// A subtest's failure fails its parent, whose final status already
+		// counts it, and a retry of the parent may still turn that to pass.
+		outcome.other.add(constants.TestStatusSkip)
+	default:
+		outcome.other.add(status)
+	}
+}
+
+func (o *suiteOutcomes) status() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var suite statusFlags
+	for _, outcome := range o.byTest {
+		test := outcome.other
+		if outcome.hasFinal {
+			test = outcome.final
+		}
+		suite.passed = suite.passed || test.passed
+		suite.failed = suite.failed || test.failed
+	}
+	return derivedStatus(suite.passed, suite.failed)
+}
+
+// moduleOutcomes records whether any of a module's suites passed or failed.
+type moduleOutcomes struct{ passed, failed atomic.Bool }
+
+func (o *moduleOutcomes) observe(status any) {
+	switch status {
+	case constants.TestStatusPass:
+		o.passed.Store(true)
+	case constants.TestStatusFail:
+		o.failed.Store(true)
+	}
+}
+
+func (o *moduleOutcomes) status() string { return derivedStatus(o.passed.Load(), o.failed.Load()) }
+
+func derivedStatus(passed, failed bool) string {
+	switch {
+	case failed:
+		return constants.TestStatusFail
+	case passed:
+		return constants.TestStatusPass
+	}
+	return constants.TestStatusSkip
+}
+
+// sealStatus gives c the derived status unless it already has one, and returns
+// the status that c closes with.
+func sealStatus(c *ciVisibilityCommon, derived string) any {
+	if status, ok := c.GetTag(constants.TestStatus); ok {
+		return status
+	}
+	setCIVisibilitySpanTag(c.span, constants.TestStatus, derived)
+	return derived
 }
 
 // createTestSuite initializes a new test suite within a given module.
@@ -126,6 +233,7 @@ func (t *tslvTestSuite) Close(options ...TestSuiteCloseOption) {
 		defaults.finishTime = time.Now()
 	}
 
+	t.module.outcomes.observe(sealStatus(&t.ciVisibilityCommon, t.outcomes.status()))
 	t.span.Finish(tracer.FinishTime(defaults.finishTime))
 	t.closed = true
 	if t.module.session != nil {

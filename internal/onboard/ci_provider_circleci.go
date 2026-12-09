@@ -1602,6 +1602,10 @@ func circleExpandVariables(command string, variables map[string]string) (string,
 				}
 			}
 		case *syntax.DeclClause:
+			if len(node.Assigns) > 0 {
+				problem = joinDiagnostic(problem, "the command has a declaration prefix that ddtest cannot follow")
+				return false
+			}
 			for _, assign := range node.Args {
 				if assign.Name != nil && !nested(node, assign.Name.Value) {
 					set(assign.Name.Value, assign.End().Offset())

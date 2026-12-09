@@ -84,7 +84,7 @@ func TestPython_SanityCheck_SuccessWithPreRelease(t *testing.T) {
 	}
 	python := NewPython()
 	python.executor = mockExecutor
-	if err := python.SanityCheck(context.Background()); err != nil {
+	if err := python.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error for pre-release version: %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestPython_SanityCheck_Success(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	if err := python.SanityCheck(context.Background()); err != nil {
+	if err := python.SanityCheck(context.Background(), nil); err != nil {
 		t.Fatalf("SanityCheck() unexpected error: %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestPython_SanityCheck_NotInstalled(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	err := python.SanityCheck(context.Background())
+	err := python.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error when package is not installed")
 	}
@@ -137,7 +137,7 @@ func TestPython_SanityCheck_VersionTooOld(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	err := python.SanityCheck(context.Background())
+	err := python.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error for outdated ddtrace version")
 	}
@@ -157,7 +157,7 @@ func TestPython_SanityCheck_InvalidVersion(t *testing.T) {
 
 	python := NewPython()
 	python.executor = mockExecutor
-	err := python.SanityCheck(context.Background())
+	err := python.SanityCheck(context.Background(), nil)
 	if err == nil {
 		t.Fatal("SanityCheck() expected error for unparseable version")
 	}
@@ -582,10 +582,16 @@ func TestPythonInterpreterUsesRunnerCommand(t *testing.T) {
 		{command: ".venv/bin/pytest", wantCommand: filepath.Join(".venv", "bin", "python")},
 		{command: "uv", args: []string{"run", "pytest"}, wantCommand: "uv", wantPrefix: []string{"run", "--no-sync", "python"}},
 		{command: "poetry", args: []string{"run", "pytest"}, wantCommand: "poetry", wantPrefix: []string{"run", "python"}},
+		{command: "uv", args: []string{"run", "--python", "3.13", "pytest"}, wantCommand: "uv", wantPrefix: []string{"run", "--no-sync", "--python", "3.13", "python"}},
+		{command: "uv", args: []string{"run", "--with", "extra", "pytest"}, wantCommand: "uv", wantPrefix: []string{"run", "--no-sync", "python"}},
 	} {
 		command, prefix := pythonInterpreter(test.command, test.args)
 		require.Equal(t, test.wantCommand, command)
-		require.Equal(t, test.wantPrefix, prefix)
+		if test.wantPrefix == nil {
+			require.Empty(t, prefix)
+		} else {
+			require.Equal(t, test.wantPrefix, prefix)
+		}
 	}
 }
 
@@ -646,5 +652,25 @@ func TestPythonExecutableNamesRejectUnknownWrappers(t *testing.T) {
 	}
 	for _, command := range []string{"python-wrapper", "python3.12-helper", "python...", "python.3", "python3.", "pypy3.11", "pythont", "python3.13tt", "python3.13t-wrapper", "python_dd.exe", "python_d-wrapper", "python_t", "pythond", "python3.13dd", "python3.13d-wrapper"} {
 		require.False(t, IsPythonExecutable(command), command)
+	}
+}
+
+func TestPythonCreateTagsMapForInterpreterUsesTheSelectedInterpreter(t *testing.T) {
+	t.Chdir(t.TempDir())
+	executor := &mockCommandExecutor{onCombinedOutput: func(name string, args []string, _ map[string]string) {
+		if name != "worker-python" {
+			t.Errorf("interpreter = %q", name)
+		}
+		if err := os.WriteFile(args[len(args)-1], []byte(`{"runtime.version":"3.12.9"}`), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	python := &Python{executor: executor}
+	tags, err := python.CreateTagsMapForInterpreter(context.Background(), "worker-python", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tags["runtime.version"] != "3.12.9" {
+		t.Fatalf("tags = %v", tags)
 	}
 }
