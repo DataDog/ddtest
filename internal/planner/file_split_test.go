@@ -379,6 +379,30 @@ func TestTestPlanner_Plan_GivesPytestTheRestOfSplitFiles(t *testing.T) {
 	}
 }
 
+func TestTestPlanner_Plan_StoresSplitPartsInThePlanCache(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := planPytestWithSplitFiles(t, "60s", 3, pytestLongFileDurations); err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+
+	restored := newTestPlannerWithDefaults()
+	if err := restored.restoreTestOptimizationPlanCache(); err != nil {
+		t.Fatalf("restoreTestOptimizationPlanCache() error = %v", err)
+	}
+
+	wantParts := map[string]splitPart{
+		"tests/test_long.py[1/2]": {Weight: 60_000, Lines: []string{"tests/test_long.py::test_slow_one"}},
+		"tests/test_long.py[2/2]": {Weight: 60_000, Lines: []string{"tests/test_long.py"}},
+	}
+	if !reflect.DeepEqual(restored.splitParts, wantParts) {
+		t.Errorf("split parts = %v, want %v", restored.splitParts, wantParts)
+	}
+	wantWeights := map[string]int{"tests/test_long.py": 120_000, "tests/test_short.py": 1_000}
+	if !reflect.DeepEqual(restored.testFileWeights, wantWeights) {
+		t.Errorf("test file weights = %v, want the whole files %v", restored.testFileWeights, wantWeights)
+	}
+}
+
 func TestTestPlanner_Plan_GivesASinglePytestRunnerWholeFiles(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if _, err := planPytestWithSplitFiles(t, "60s", 3, pytestLongFileDurations); err != nil {
@@ -424,6 +448,8 @@ func TestSplitPartFileReadsTheFileOfAPart(t *testing.T) {
 		"tests/test_a.py":                      "tests/test_a.py",
 		"tests/test_a.py[x/3]":                 "tests/test_a.py[x/3]",
 		"tests/test_a.py[]":                    "tests/test_a.py[]",
+		"tests/test_a.py::test_x":              "tests/test_a.py",
+		"tests/test_a.py::TestC::test_m[1/2]":  "tests/test_a.py",
 	} {
 		if got := splitPartFile(unit); got != want {
 			t.Errorf("splitPartFile(%q) = %q, want %q", unit, got, want)

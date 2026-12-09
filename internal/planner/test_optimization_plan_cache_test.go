@@ -204,7 +204,7 @@ func TestTestPlanner_StoreAndRestoreTestOptimizationPlanCache_RoundTripDurations
 		"spec/suite1_spec.rb": 2500,
 	}
 
-	if err := runner.storeTestOptimizationPlanCache(); err != nil {
+	if err := runner.storeTestOptimizationPlanCache(runner.testFileWeights); err != nil {
 		t.Fatalf("storeTestOptimizationPlanCache() should not return error, got: %v", err)
 	}
 
@@ -359,7 +359,7 @@ func TestTestSuiteKey_JSONMapKeyRoundTrip(t *testing.T) {
 		},
 	}
 
-	if err := runner.storeTestOptimizationPlanCache(); err != nil {
+	if err := runner.storeTestOptimizationPlanCache(runner.testFileWeights); err != nil {
 		t.Fatalf("storeTestOptimizationPlanCache() should not return error, got: %v", err)
 	}
 
@@ -383,7 +383,7 @@ func TestPlanCachePreservesMixedDurations(t *testing.T) {
 	if err := runner.PreparePlanningData(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.storeTestOptimizationPlanCache(); err != nil {
+	if err := runner.storeTestOptimizationPlanCache(runner.testFileWeights); err != nil {
 		t.Fatal(err)
 	}
 	restored := newTestPlannerWithDefaults()

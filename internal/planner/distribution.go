@@ -26,8 +26,14 @@ func (tp *TestPlanner) DistributeTestFiles(testFiles []string, parallelRunners i
 		}
 	}
 
-	testFileWeights := testFileWeightsForFiles(tp.testFileWeights, testFiles)
-	return tp.DistributeWeightedTestFiles(testFileWeights, parallelRunners)
+	// The parts of split files are weighted with their share of the file and
+	// keep their lines together, as the plan distributed them.
+	units, lines := collectSplitUnits(testFiles, tp.splitParts)
+	testFileWeights := testFileWeightsForFiles(tp.testFileWeights, units)
+	for unit := range lines {
+		testFileWeights[unit] = max(tp.splitParts[unit].Weight, 1)
+	}
+	return expandSplitUnits(tp.DistributeWeightedTestFiles(testFileWeights, parallelRunners), lines)
 }
 
 // DistributeWeightedTestFiles distributes test files across parallel runners using weighted list scheduling.

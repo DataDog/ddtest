@@ -146,7 +146,8 @@ func splitLongFiles(weights map[string]int, durations map[string]map[string]int6
 }
 
 // splitPartName names part i of parts of a split file, such as
-// "tests/test_a.py[2/3]", and splitPartFile reads the file back from it.
+// "tests/test_a.py[2/3]", and splitPartFile reads the file back from it, or
+// from a test ID of the file, such as "tests/test_a.py::test_x".
 func splitPartName(file string, i, parts int) string {
 	return fmt.Sprintf("%s[%d/%d]", file, i, parts)
 }
@@ -154,6 +155,9 @@ func splitPartName(file string, i, parts int) string {
 // splitPartFile is the test file a unit of the distribution runs: the file a
 // part names (see splitPartName), or the unit itself when it is a whole file.
 func splitPartFile(unit string) string {
+	if file, _, isTestID := strings.Cut(unit, "::"); isTestID {
+		return file
+	}
 	open := strings.LastIndexByte(unit, '[')
 	if open < 0 || !strings.HasSuffix(unit, "]") {
 		return unit
@@ -167,6 +171,13 @@ func splitPartFile(unit string) string {
 
 func isDigits(s string) bool {
 	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+// splitPart is a part of a split file as a runner's lines give it: its
+// weight, its share of the file's, and the lines that run it.
+type splitPart struct {
+	Weight int      `json:"weight"`
+	Lines  []string `json:"lines"`
 }
 
 type testPart struct {
@@ -236,7 +247,9 @@ func (tp *TestPlanner) splitLongTestFiles() {
 		return
 	}
 	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold, lastPartComplement)
+	tp.splitParts = make(map[string]splitPart, len(tp.splitLines))
 	for unit, ids := range tp.splitLines {
+		tp.splitParts[unit] = splitPart{Weight: tp.testFileWeights[unit], Lines: ids}
 		slog.Info("Split a long test file by test", "part", unit, "tests", len(ids), "estimatedRuntime", time.Duration(tp.testFileWeights[unit])*time.Millisecond)
 	}
 }
@@ -258,6 +271,35 @@ func expandSplitUnits(distribution [][]string, lines map[string][]string) [][]st
 		}
 	}
 	return expanded
+}
+
+// collectSplitUnits turns the lines of a runner back into the units the plan
+// distributed: the lines of a part of a split file become the part, in the
+// place of its first line, and other lines stay. lines maps each part to the
+// lines it collected, for expandSplitUnits.
+func collectSplitUnits(testFiles []string, parts map[string]splitPart) (units []string, lines map[string][]string) {
+	if len(parts) == 0 {
+		return testFiles, nil
+	}
+	partOf := make(map[string]string)
+	for unit, part := range parts {
+		for _, line := range part.Lines {
+			partOf[line] = unit
+		}
+	}
+	lines = make(map[string][]string)
+	for _, line := range testFiles {
+		unit, ok := partOf[line]
+		if !ok {
+			units = append(units, line)
+			continue
+		}
+		if _, seen := lines[unit]; !seen {
+			units = append(units, unit)
+		}
+		lines[unit] = append(lines[unit], line)
+	}
+	return units, lines
 }
 
 // writeSplitFileTests writes, for the runners of the last parts of split

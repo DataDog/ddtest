@@ -342,6 +342,67 @@ func TestTestPlanner_DistributeTestFiles_UsesRestoredWeights(t *testing.T) {
 	assertDistribution(t, result, expected)
 }
 
+// A CI node's runner file lists the test IDs of a split file's parts and the
+// file itself for its last part: its local workers must weigh each part by
+// its share of the file, as the plan did, and keep its test IDs together.
+func TestTestPlanner_DistributeTestFiles_WeighsSplitPartsByTheirShare(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cache := testOptimizationPlanCache{
+		TestFileWeights: map[string]int{
+			"tests/test_long.py":  120_000,
+			"tests/test_small.py": 2_000,
+		},
+		SplitParts: map[string]splitPart{
+			"tests/test_long.py[1/2]": {Weight: 60_000, Lines: []string{"tests/test_long.py::test_a", "tests/test_long.py::test_b"}},
+			"tests/test_long.py[2/2]": {Weight: 60_000, Lines: []string{"tests/test_long.py"}},
+		},
+		PlanMetadata: PlanMetadata{Platform: "python"},
+	}
+	if err := testoptimization.NewCacheManager().StoreTestOptimizationPlanCache(cache); err != nil {
+		t.Fatalf("StoreTestOptimizationPlanCache() should not return error, got: %v", err)
+	}
+
+	result := newTestPlannerWithDefaults().DistributeTestFiles([]string{
+		"tests/test_long.py::test_a",
+		"tests/test_long.py::test_b",
+		"tests/test_long.py",
+		"tests/test_small.py",
+	}, 2)
+
+	expected := [][]string{
+		{"tests/test_long.py::test_a", "tests/test_long.py::test_b", "tests/test_small.py"},
+		{"tests/test_long.py"},
+	}
+	assertDistribution(t, result, expected)
+}
+
+// Test IDs are of their file for pytest's same-basename rule, so a worker
+// never gets the tests of two files of one basename.
+func TestTestPlanner_DistributeTestFiles_KeepsSameBasenameFilesApartWithTestIDs(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cache := testOptimizationPlanCache{PlanMetadata: PlanMetadata{Platform: "python"}}
+	if err := testoptimization.NewCacheManager().StoreTestOptimizationPlanCache(cache); err != nil {
+		t.Fatalf("StoreTestOptimizationPlanCache() should not return error, got: %v", err)
+	}
+
+	result := newTestPlannerWithDefaults().DistributeTestFiles([]string{
+		"tests/test_long.py::test_a",
+		"tests/test_long.py::test_b",
+		"other/test_long.py",
+	}, 2)
+
+	for i, lines := range result {
+		files := map[string]bool{}
+		for _, line := range lines {
+			file, _, _ := strings.Cut(line, "::")
+			files[file] = true
+		}
+		if len(files) > 1 {
+			t.Errorf("worker %d = %v, want one test_long.py file", i, lines)
+		}
+	}
+}
+
 func TestTestPlanner_DistributeTestFiles_FallsBackToDefaultWeights(t *testing.T) {
 	t.Run("missing cache", func(t *testing.T) {
 		tempDir := t.TempDir()

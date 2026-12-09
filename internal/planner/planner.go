@@ -103,6 +103,9 @@ type TestPlanner struct {
 	// splitListed maps each split pytest file to the test IDs of its parts
 	// but the last (see lastPartComplement).
 	splitListed map[string][]string
+	// splitParts are the parts of split files with their weights and lines,
+	// which the plan cache keeps for the local workers of a CI node.
+	splitParts map[string]splitPart
 }
 
 const (
@@ -229,16 +232,18 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 		return errcode.WithCode(errcode.PlanMetadataWriteFailed, err)
 	}
 
-	if err := tp.storeTestOptimizationPlanCache(); err != nil {
+	// The artifact and the plan cache keep whole files; the split and the
+	// report see the parts of long files, and the cache keeps the parts too.
+	wholeFileWeights := tp.testFileWeights
+	tp.splitLongTestFiles()
+
+	if err := tp.storeTestOptimizationPlanCache(wholeFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanCacheWriteFailed, fmt.Errorf("failed to store test optimization plan cache: %w", err))
 	}
 
-	if err := writeTestFilesArtifact(tp.testFileWeights); err != nil {
+	if err := writeTestFilesArtifact(wholeFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanTestFilesWriteFailed, err)
 	}
-	// The artifact and the plan cache keep whole files; the split and the
-	// report see the parts of long files.
-	tp.splitLongTestFiles()
 
 	percentageContent := fmt.Sprintf("%.2f", tp.skippablePercentage)
 	if err := writePlanFile(constants.SkippablePercentageOutputPath, []byte(percentageContent)); err != nil {
