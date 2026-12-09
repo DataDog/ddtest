@@ -302,11 +302,6 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 			return errcode.WithCode(errcode.PlanDurationsFileInvalid, err)
 		}
 	}
-	if path := settings.GetTestDurationsFile(); path != "" {
-		if _, err := readTestDurationsFile(path); err != nil {
-			return errcode.WithCode(errcode.PlanTestDurationsFileInvalid, err)
-		}
-	}
 
 	// A complete supplied configuration can plan for a separate execution
 	// environment without probing the planning job's runtime. Partial overrides

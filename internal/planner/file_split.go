@@ -17,40 +17,18 @@ import (
 	"github.com/DataDog/ddtest/internal/settings"
 )
 
-// testDurationsFile is the --test-durations-file shape: the duration of every
-// test of each file it names, in nanoseconds, by test name as the framework
-// selects it after the file path and "::", such as a pytest function name.
-type testDurationsFile struct {
-	Files map[string]map[string]int64 `json:"files"`
-}
-
-func readTestDurationsFile(path string) (testDurationsFile, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return testDurationsFile{}, fmt.Errorf("read test durations file: %w", err)
-	}
-	var durations testDurationsFile
-	if err := json.Unmarshal(data, &durations); err != nil {
-		return testDurationsFile{}, fmt.Errorf("parse test durations file %s: %w", path, err)
-	}
-	if durations.Files == nil {
-		return testDurationsFile{}, fmt.Errorf("test durations file %s has no files", path)
-	}
-	return durations, nil
-}
-
 // checkOneGranularity refuses pytest durations in which a file lists a test
 // together with a class or function it lies under, such as "test_f" and
 // "test_f[1]", or "TestC" and "TestC::test_m": the two could land in
 // different parts, and pytest would run the test in both.
-func checkOneGranularity(durations testDurationsFile) error {
-	files := make([]string, 0, len(durations.Files))
-	for file := range durations.Files {
+func checkOneGranularity(durations map[string]map[string]int64) error {
+	files := make([]string, 0, len(durations))
+	for file := range durations {
 		files = append(files, file)
 	}
 	slices.Sort(files)
 	for _, file := range files {
-		tests := durations.Files[file]
+		tests := durations[file]
 		names := make([]string, 0, len(tests))
 		for name := range tests {
 			names = append(names, name)
@@ -59,7 +37,7 @@ func checkOneGranularity(durations testDurationsFile) error {
 		for _, name := range names {
 			for _, ancestor := range testAncestors(name) {
 				if _, ok := tests[ancestor]; ok {
-					return fmt.Errorf("test durations file lists %s both as %q and as %q, which lies under it; list each file's tests at one level", file, ancestor, name)
+					return fmt.Errorf("durations file lists %s both as %q and as %q, which lies under it; list each file's tests at one level", file, ancestor, name)
 				}
 			}
 		}
@@ -113,7 +91,7 @@ const (
 // whose tests it knows. With lastPartComplement, the last part's line is the
 // file itself, and listed maps the file to the test IDs of its other parts,
 // which the runner of the last part excludes.
-func splitLongFiles(weights map[string]int, durations testDurationsFile, threshold time.Duration, last lastPart) (split map[string]int, lines map[string][]string, listed map[string][]string) {
+func splitLongFiles(weights map[string]int, durations map[string]map[string]int64, threshold time.Duration, last lastPart) (split map[string]int, lines map[string][]string, listed map[string][]string) {
 	thresholdMillis := int(threshold.Milliseconds())
 	if thresholdMillis <= 0 {
 		return weights, nil, nil
@@ -122,7 +100,7 @@ func splitLongFiles(weights map[string]int, durations testDurationsFile, thresho
 	lines = make(map[string][]string)
 	listed = make(map[string][]string)
 	for file, weight := range weights {
-		tests := durations.Files[file]
+		tests := durations[file]
 		parts := min((weight+thresholdMillis-1)/thresholdMillis, len(tests))
 		if weight <= thresholdMillis || parts < 2 {
 			split[file] = weight
@@ -241,15 +219,11 @@ func partitionTests(tests map[string]int64, parts int) []testPart {
 }
 
 // splitLongTestFiles splits the long files of the plan by test when
-// --split-files-over and --test-durations-file are set.
+// --split-files-over is set and --durations-file has a files section.
 func (tp *TestPlanner) splitLongTestFiles() error {
-	threshold, path := settings.GetSplitFilesOver(), settings.GetTestDurationsFile()
-	if threshold <= 0 || path == "" {
+	threshold, durations := settings.GetSplitFilesOver(), tp.durationsFile.testDurations()
+	if threshold <= 0 || len(durations) == 0 {
 		return nil
-	}
-	durations, err := readTestDurationsFile(path)
-	if err != nil {
-		return errcode.WithCode(errcode.PlanTestDurationsFileInvalid, err)
 	}
 	// Only pytest's runs take the parts of a split file (see the split filter
 	// plugin): other frameworks' runners would get test IDs as paths.
@@ -262,7 +236,7 @@ func (tp *TestPlanner) splitLongTestFiles() error {
 		return nil
 	}
 	if err := checkOneGranularity(durations); err != nil {
-		return errcode.WithCode(errcode.PlanTestDurationsFileInvalid, err)
+		return errcode.WithCode(errcode.PlanDurationsFileInvalid, err)
 	}
 	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold, lastPartComplement)
 	for unit, ids := range tp.splitLines {

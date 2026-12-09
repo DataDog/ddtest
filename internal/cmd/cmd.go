@@ -193,7 +193,6 @@ var rootPersistentFlagBindings = []persistentFlagBinding{
 	{configKey: "tests_exclude_pattern", flagName: "tests-exclude-pattern"},
 	{configKey: "test_discovery_cache", flagName: "test-discovery-cache"},
 	{configKey: "durations_file", flagName: "durations-file"},
-	{configKey: "test_durations_file", flagName: "test-durations-file"},
 	{configKey: "split_files_over", flagName: "split-files-over"},
 	{configKey: "test_skipping_mode", flagName: "test-skipping-mode"},
 	{configKey: "force_full_test_discovery", flagName: "force-full-test-discovery"},
@@ -218,9 +217,8 @@ func init() {
 	rootCmd.PersistentFlags().String("tests-location", "", "Glob pattern used to discover test files")
 	rootCmd.PersistentFlags().String("tests-exclude-pattern", "", "Glob pattern used to exclude test files from discovery")
 	rootCmd.PersistentFlags().String("test-discovery-cache", "", "Path to a restored test discovery cache file to import before planning")
-	rootCmd.PersistentFlags().String("durations-file", "", "Plan with the durations in this JSON file instead of fetching them from Datadog; its test_suites section maps modules to suites to their source_file and p50/p90 nanoseconds")
-	rootCmd.PersistentFlags().String("test-durations-file", "", `JSON file of per-test durations, {"files": {path: {test name: nanoseconds}}}, so planning can split those files (see --split-files-over); except for pytest, whose last part of a split file runs the rest of the file, it must list every test of each file it names`)
-	rootCmd.PersistentFlags().String("split-files-over", "0s", "Split each test file expected to take longer than this, and whose tests --test-durations-file lists, into parts of its tests for different CI nodes (for example, 30s; 0s disables it)")
+	rootCmd.PersistentFlags().String("durations-file", "", "Plan with the durations in this JSON file instead of fetching them from Datadog; its test_suites section maps modules to suites to their source_file and p50/p90 nanoseconds, and its files section maps test files to their tests' nanoseconds (see --split-files-over)")
+	rootCmd.PersistentFlags().String("split-files-over", "0s", "Split each test file expected to take longer than this, and whose tests the files section of --durations-file lists, into parts of its tests for different CI nodes (for example, 30s; 0s disables it)")
 	rootCmd.PersistentFlags().String("test-skipping-mode", "test", `TIA skipping granularity for Ruby and Python ("test" or "suite"; invalid values fall back to "test")`)
 	rootCmd.PersistentFlags().Bool("force-full-test-discovery", false, "Force full test discovery when the framework supports it")
 	rootCmd.PersistentFlags().Bool("strict-discovery", false, "Fail planning when full test discovery fails")

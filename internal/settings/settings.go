@@ -135,7 +135,6 @@ type Config struct {
 	RuntimeTags            string            `mapstructure:"runtime_tags"`
 	ReportEnabled          bool              `mapstructure:"report_enabled"`
 	DurationsFile          string            `mapstructure:"durations_file"`
-	TestDurationsFile      string            `mapstructure:"test_durations_file"`
 	SplitFilesOver         time.Duration     `mapstructure:"split_files_over"`
 }
 
@@ -248,7 +247,6 @@ func setDefaults() {
 	viper.SetDefault("runtime_tags", "")
 	viper.SetDefault("report_enabled", true)
 	viper.SetDefault("durations_file", "")
-	viper.SetDefault("test_durations_file", "")
 	viper.SetDefault("split_files_over", "0s")
 }
 
@@ -399,14 +397,9 @@ func GetDurationsFile() string {
 	return Get().DurationsFile
 }
 
-// GetTestDurationsFile is a JSON file of per-test durations that lets
-// planning split long test files by test, or empty.
-func GetTestDurationsFile() string {
-	return Get().TestDurationsFile
-}
-
 // GetSplitFilesOver is how long a test file may be expected to take before
-// planning splits it by test, with GetTestDurationsFile, or 0 to never split.
+// planning splits it by test, with the files section of GetDurationsFile, or
+// 0 to never split.
 func GetSplitFilesOver() time.Duration {
 	return Get().SplitFilesOver
 }

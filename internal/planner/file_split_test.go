@@ -24,13 +24,13 @@ func TestSplitLongFilesSplitsOnlyLongFilesWhoseTestsAreListed(t *testing.T) {
 		"tests/test_unlisted.py": 90_000,
 		"tests/test_short.py":    10_000,
 	}
-	durations := testDurationsFile{Files: map[string]map[string]int64{
+	durations := map[string]map[string]int64{
 		"tests/test_long.py": {
 			"test_a": int64(40 * time.Second), "test_b": int64(30 * time.Second),
 			"test_c": int64(10 * time.Second), "test_d": int64(10 * time.Second),
 		},
 		"tests/test_short.py": {"test_x": int64(5 * time.Second), "test_y": int64(5 * time.Second)},
-	}}
+	}
 
 	split, lines, _ := splitLongFiles(weights, durations, 40*time.Second, lastPartListed)
 
@@ -55,9 +55,9 @@ func TestSplitLongFilesSplitsOnlyLongFilesWhoseTestsAreListed(t *testing.T) {
 }
 
 func TestSplitLongFilesMakesAtMostOnePartPerTest(t *testing.T) {
-	durations := testDurationsFile{Files: map[string]map[string]int64{
+	durations := map[string]map[string]int64{
 		"tests/test_two.py": {"test_a": 0, "test_b": 0},
-	}}
+	}
 
 	split, lines, _ := splitLongFiles(map[string]int{"tests/test_two.py": 100_000}, durations, 10*time.Second, lastPartListed)
 
@@ -76,9 +76,9 @@ func TestSplitLongFilesMakesAtMostOnePartPerTest(t *testing.T) {
 
 func TestSplitLongFilesAddsPartsUntilEachIsUnderTheThreshold(t *testing.T) {
 	second := int64(time.Second)
-	durations := testDurationsFile{Files: map[string]map[string]int64{
+	durations := map[string]map[string]int64{
 		"tests/test_three.py": {"test_a": 6 * second, "test_b": 6 * second, "test_c": 6 * second},
-	}}
+	}
 
 	// 18s under 10s makes two parts by count, but three tests of 6s can't
 	// be balanced into two parts under 10s.
@@ -100,7 +100,7 @@ func TestSplitLongFilesLeavesALongTestAPartOfItsOwn(t *testing.T) {
 	for i := range 100 {
 		tests[fmt.Sprintf("test_%03d", i)] = second / 10
 	}
-	durations := testDurationsFile{Files: map[string]map[string]int64{"tests/test_big.py": tests}}
+	durations := map[string]map[string]int64{"tests/test_big.py": tests}
 
 	// 70s under 30s: the 60s test can't go under it, and doesn't make every
 	// other test a part of its own either.
@@ -118,7 +118,7 @@ func TestSplitLongFilesFindsThePartCountQuickly(t *testing.T) {
 	for i := range 10_000 {
 		tests[fmt.Sprintf("test_%05d", i)] = int64(60 * time.Millisecond)
 	}
-	durations := testDurationsFile{Files: map[string]map[string]int64{"tests/test_many.py": tests}}
+	durations := map[string]map[string]int64{"tests/test_many.py": tests}
 	start := time.Now()
 
 	split, _, _ := splitLongFiles(map[string]int{"tests/test_many.py": 600_000}, durations, 100*time.Millisecond, lastPartComplement)
@@ -133,7 +133,7 @@ func TestSplitLongFilesFindsThePartCountQuickly(t *testing.T) {
 
 func TestSplitLongFilesDoesNothingWithoutAThreshold(t *testing.T) {
 	weights := map[string]int{"tests/test_long.py": 90_000}
-	durations := testDurationsFile{Files: map[string]map[string]int64{"tests/test_long.py": {"a": 1, "b": 1}}}
+	durations := map[string]map[string]int64{"tests/test_long.py": {"a": 1, "b": 1}}
 
 	split, lines, _ := splitLongFiles(weights, durations, 0, lastPartListed)
 
@@ -160,21 +160,10 @@ func TestExpandSplitUnitsGivesRunnersTheTestIDsOfTheirParts(t *testing.T) {
 	}
 }
 
-func TestReadTestDurationsFileRejectsAFileWithoutFiles(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "durations.json")
-	if err := os.WriteFile(path, []byte(`{"test_suites": {}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := readTestDurationsFile(path); err == nil || !strings.Contains(err.Error(), "no files") {
-		t.Errorf("error = %v, want the missing files", err)
-	}
-}
-
 func TestTestPlanner_Plan_SplitsOnlyPytestFiles(t *testing.T) {
 	tempDir := t.TempDir()
 	t.Chdir(tempDir)
-	durationsPath := filepath.Join(tempDir, "test-durations.json")
+	durationsPath := filepath.Join(tempDir, "durations.json")
 	durations := `{"files": {"src/long.test.js": {"slow one": 60000000000, "slow two": 50000000000, "quick": 10000000000}}}`
 	if err := os.WriteFile(durationsPath, []byte(durations), 0o644); err != nil {
 		t.Fatal(err)
@@ -186,7 +175,7 @@ func TestTestPlanner_Plan_SplitsOnlyPytestFiles(t *testing.T) {
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_MIN_PARALLELISM", "3")
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_MAX_PARALLELISM", "3")
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_REPORT_ENABLED", "false")
-	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_TEST_DURATIONS_FILE", durationsPath)
+	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_DURATIONS_FILE", durationsPath)
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_SPLIT_FILES_OVER", "60s")
 	settings.Init()
 	mockFramework := &MockFramework{
@@ -234,12 +223,12 @@ func TestTestPlanner_Plan_SplitsOnlyPytestFiles(t *testing.T) {
 
 func TestSplitLongFilesMakesTheLastPartTheRestOfTheFile(t *testing.T) {
 	weights := map[string]int{"tests/test_long.py": 90_000, "tests/test_short.py": 10_000}
-	durations := testDurationsFile{Files: map[string]map[string]int64{
+	durations := map[string]map[string]int64{
 		"tests/test_long.py": {
 			"test_a": int64(40 * time.Second), "test_b": int64(30 * time.Second),
 			"test_c": int64(10 * time.Second), "test_d": int64(10 * time.Second),
 		},
-	}}
+	}
 
 	split, lines, listed := splitLongFiles(weights, durations, 40*time.Second, lastPartComplement)
 
@@ -292,7 +281,7 @@ func TestCheckOneGranularity(t *testing.T) {
 		{tests: map[string]int64{"TestC": 1, "TestC::test_m": 1}, wantErr: `as "TestC" and as "TestC::test_m"`},
 		{tests: map[string]int64{"TestC::test_m": 1, "TestC::test_m[x]": 1}, wantErr: `as "TestC::test_m" and as "TestC::test_m[x]"`},
 	} {
-		err := checkOneGranularity(testDurationsFile{Files: map[string]map[string]int64{"tests/test_x.py": tt.tests}})
+		err := checkOneGranularity(map[string]map[string]int64{"tests/test_x.py": tt.tests})
 		if tt.wantErr == "" && err != nil {
 			t.Errorf("tests %v: error = %v, want none", tt.tests, err)
 		}
@@ -310,7 +299,7 @@ func planPytestWithSplitFiles(t *testing.T, splitFilesOver string, runners int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	durationsPath := filepath.Join(tempDir, "test-durations.json")
+	durationsPath := filepath.Join(tempDir, "durations.json")
 	if err := os.WriteFile(durationsPath, []byte(durations), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +308,7 @@ func planPytestWithSplitFiles(t *testing.T, splitFilesOver string, runners int, 
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_MIN_PARALLELISM", fmt.Sprint(runners))
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_MAX_PARALLELISM", fmt.Sprint(runners))
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_REPORT_ENABLED", "false")
-	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_TEST_DURATIONS_FILE", durationsPath)
+	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_DURATIONS_FILE", durationsPath)
 	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_SPLIT_FILES_OVER", splitFilesOver)
 	settings.Init()
 	mockFramework := &MockFramework{
@@ -419,8 +408,8 @@ func TestTestPlanner_Plan_RefusesPytestDurationsOfTwoGranularities(t *testing.T)
 	if err == nil || !strings.Contains(err.Error(), `as "test_slow_one" and as "test_slow_one[2]"`) {
 		t.Fatalf("Plan() error = %v, want the two granularities", err)
 	}
-	if code := errcode.CodeOf(err); code != errcode.PlanTestDurationsFileInvalid {
-		t.Errorf("error code = %v, want %v", code, errcode.PlanTestDurationsFileInvalid)
+	if code := errcode.CodeOf(err); code != errcode.PlanDurationsFileInvalid {
+		t.Errorf("error code = %v, want %v", code, errcode.PlanDurationsFileInvalid)
 	}
 }
 
