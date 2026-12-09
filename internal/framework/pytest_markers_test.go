@@ -52,7 +52,9 @@ func TestPyTestDiscoverMarkedCommandLoadsThePluginAfterTheProjectsPaths(t *testi
 
 // The plugin, run by a real pytest, reports the markers a conftest hook adds, as dd-trace-py's tests/conftest.py adds
 // skipif(False, reason="datadog_itr_unskippable") to the tests it runs in subprocesses, and not the tests it leaves.
-func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
+// requirePytest returns a python3 that can import pytest, and skips the test without one.
+func requirePytest(t *testing.T) string {
+	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("requires python3")
@@ -60,6 +62,11 @@ func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
 	if err := exec.Command(python, "-c", "import pytest").Run(); err != nil {
 		t.Skip("requires pytest")
 	}
+	return python
+}
+
+func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
+	python := requirePytest(t)
 	project := t.TempDir()
 	plugin := t.TempDir()
 	write := func(directory, name, contents string) {
@@ -113,4 +120,25 @@ func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
 	require.True(t, markers.Collected)
 	require.Equal(t, []string{"tests/test_marked.py", "tests/test_plain.py", "tests/wrapped/test_wrapped.py"}, markers.Files)
 	require.Equal(t, []string{"tests/test_marked.py", "tests/wrapped/test_wrapped.py"}, markers.Unskippable)
+}
+
+// pytest imports -p plugins before it loads the initial conftest files, so when one of those fails to import, the
+// plugin has already reported that it loaded, and ddtest treats the failure as the command's own instead of
+// collecting again without the plugin.
+func TestPytestMarkersPluginReportsThatItLoadedBeforeAConftestFails(t *testing.T) {
+	python := requirePytest(t)
+	project, plugin := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(plugin, pytestMarkersModule+".py"), []byte(pytestMarkersScript), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(project, "tests"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(project, "tests", "conftest.py"), []byte("import missing_module\n"), 0644))
+	report := filepath.Join(t.TempDir(), "markers.json")
+	command := exec.Command(python, "-m", "pytest", "--collect-only", "-q", "-p", pytestMarkersModule, "tests")
+	command.Dir = project
+	command.Env = append(os.Environ(), "PYTHONPATH="+plugin, "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1", "PYTEST_ADDOPTS=", pytestMarkersReportEnv+"="+report)
+	output, err := command.CombinedOutput()
+	require.Error(t, err, string(output))
+	require.Contains(t, string(output), "missing_module")
+	data, err := os.ReadFile(report)
+	require.NoError(t, err, string(output))
+	require.JSONEq(t, `{"collected":false}`, string(data))
 }

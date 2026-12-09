@@ -14,17 +14,27 @@ import os
 import pytest
 
 _REASON = "datadog_itr_unskippable"
+_REPORT = os.environ.get("DDTEST_PYTEST_MARKERS_REPORT", "")
+
+
+def _write(report):
+    temporary = _REPORT + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as report_file:
+        json.dump(report, report_file)
+    os.replace(temporary, _REPORT)
 
 
 def _write_report(config, report):
-    path = os.environ.get("DDTEST_PYTEST_MARKERS_REPORT")
     # pytest-xdist workers collect again; only the process ddtest started reports.
-    if not path or hasattr(config, "workerinput"):
-        return
-    temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as report_file:
-        json.dump(report, report_file)
-    os.replace(temporary, path)
+    if _REPORT and not hasattr(config, "workerinput"):
+        _write(report)
+
+
+# pytest imports -p plugins before it loads the initial conftest files, so this shows that the plugin loaded even when
+# one of them fails, and ddtest doesn't collect again without it. A pytest-xdist worker imports it once the report
+# exists.
+if _REPORT and not os.path.exists(_REPORT):
+    _write({"collected": False})
 
 
 def _item_file(item):
@@ -35,11 +45,6 @@ def _item_file(item):
 def _is_unskippable(item):
     # ddtrace also requires a False condition. Accepting any condition keeps every test ddtrace keeps.
     return any(marker.kwargs.get("reason") == _REASON for marker in item.iter_markers(name="skipif"))
-
-
-def pytest_configure(config):
-    # Shows that the plugin loaded, so that ddtest doesn't collect again without it after a failure.
-    _write_report(config, {"collected": False})
 
 
 @pytest.hookimpl(hookwrapper=True)
