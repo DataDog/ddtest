@@ -1,11 +1,11 @@
 """Reports which collected pytest tests carry Datadog's unskippable marker.
 
 ddtest loads this module into the pytest run that collects a command's tests, with
-``-p ddtest_unskippable_markers``. After every other collection hook, conftest hooks
-included, it writes the files of the collected items, and of the items that carry
-``skipif(..., reason="datadog_itr_unskippable")``, to the file that
-DDTEST_PYTEST_MARKERS_REPORT names. ddtrace runs those tests even when Test Impact
-Analysis lists them as skippable. The module changes nothing in the run.
+``-p ddtest_unskippable_markers``. Once pytest_collection_modifyitems has finished,
+conftest hooks and hook wrappers included, it writes the files of the collected items,
+and of the items that carry ``skipif(..., reason="datadog_itr_unskippable")``, to the
+file that DDTEST_PYTEST_MARKERS_REPORT names. ddtrace runs those tests even when Test
+Impact Analysis lists them as skippable. The module changes nothing in the run.
 """
 
 import json
@@ -42,13 +42,19 @@ def pytest_configure(config):
     _write_report(config, {"collected": False})
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(session, config, items):
+@pytest.hookimpl(hookwrapper=True)
+def pytest_collection_finish(session):
+    # pytest calls this hook once pytest_collection_modifyitems has returned, so a modifyitems hook wrapper that adds
+    # markers after its yield has run too; a trylast modifyitems hook would run before such a wrapper resumes. A
+    # wrapper's start runs before every implementation, ddtrace's discovery among them, which writes the tests and
+    # ends the session with pytest.exit.
+    items = session.items
     _write_report(
-        config,
+        session.config,
         {
             "collected": True,
             "files": sorted({_item_file(item) for item in items}),
             "unskippable": sorted({_item_file(item) for item in items if _is_unskippable(item)}),
         },
     )
+    yield

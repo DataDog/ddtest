@@ -67,7 +67,7 @@ func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(directory, name), []byte(contents), 0644))
 	}
 	write(plugin, "ddtest_unskippable_markers.py", pytestMarkersScript)
-	write(project, "pytest.ini", "[pytest]\nmarkers =\n    subprocess: runs in a subprocess\n")
+	write(project, "pytest.ini", "[pytest]\nmarkers =\n    subprocess: runs in a subprocess\n    snapshot: compares with a snapshot\n")
 	write(project, "tests/conftest.py", strings.Join([]string{
 		"import pytest",
 		`ITR_UNSKIPPABLE_REASON = "datadog_itr_unskippable"`,
@@ -78,6 +78,18 @@ func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
 		"            item.add_marker(pytest.mark.skipif(False, reason=ITR_UNSKIPPABLE_REASON))",
 		"",
 	}, "\n"))
+	// A hook wrapper adds its markers after every ordinary hook, trylast ones included.
+	write(project, "tests/wrapped/conftest.py", strings.Join([]string{
+		"import pytest",
+		"@pytest.hookimpl(hookwrapper=True)",
+		"def pytest_collection_modifyitems(session, config, items):",
+		"    yield",
+		"    for item in items:",
+		`        if item.get_closest_marker("snapshot") is not None:`,
+		`            item.add_marker(pytest.mark.skipif(False, reason="datadog_itr_unskippable"))`,
+		"",
+	}, "\n"))
+	write(project, "tests/wrapped/test_wrapped.py", "import pytest\n@pytest.mark.snapshot\ndef test_wrapped(): pass\n")
 	write(project, "tests/test_plain.py", "def test_plain(): pass\n")
 	write(project, "tests/test_marked.py", "import pytest\n@pytest.mark.subprocess\ndef test_marked(): pass\ndef test_plain(): pass\n")
 	report := filepath.Join(t.TempDir(), "markers.json")
@@ -99,6 +111,6 @@ func TestPytestMarkersPluginReportsMarkersConftestHooksAdd(t *testing.T) {
 		markers.Unskippable[i] = reportedSourceFile(resolved, file)
 	}
 	require.True(t, markers.Collected)
-	require.Equal(t, []string{"tests/test_marked.py", "tests/test_plain.py"}, markers.Files)
-	require.Equal(t, []string{"tests/test_marked.py"}, markers.Unskippable)
+	require.Equal(t, []string{"tests/test_marked.py", "tests/test_plain.py", "tests/wrapped/test_wrapped.py"}, markers.Files)
+	require.Equal(t, []string{"tests/test_marked.py", "tests/wrapped/test_wrapped.py"}, markers.Unskippable)
 }
