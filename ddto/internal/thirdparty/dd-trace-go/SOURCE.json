@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "585d27bb570076bb93fc5c1d20c011a3628d59c4a98f4230b6b3f7a9b275bb35",
+      "sha256": "1ab1c853c2facad0944392db1d4c0cc5508048a3c6d2193a666a0b459e685d33",
       "role": "local"
     },
     {
@@ -95,7 +95,7 @@
     },
     {
       "path": "civisibility/constants/env.go",
-      "sha256": "7a481ddedb6f975bafd67c08ea5c3ff837ab99c5b4825f5ac2612d594eb3e91d",
+      "sha256": "28dd60dd0888c74ebf17e1ebf9062ddac623741a30222210566d8881304fc0ff",
       "role": "adapted",
       "source_path": "internal/civisibility/constants/env.go",
       "source_sha256": "437867d4736a02d62547a32c904c21adbf378f3b54d326f22309304afda47b87"
@@ -249,12 +249,17 @@
     },
     {
       "path": "civisibility/integrations/cli_session_owner.go",
-      "sha256": "3ff50c9cd2ea94ec7b08b853f963ed5a4fa73d40da26591814f3bd70b3348e5c",
+      "sha256": "ce0944df1d85a83897ba63dc1439eec7ba95fb6ccc7ca9f1e4379f12884ccedb",
       "role": "local"
     },
     {
       "path": "civisibility/integrations/cli_session_owner_test.go",
       "sha256": "61ec25011e077074289cc6642e52a74db047f9f58b3c50b5a9c50b4545ae538a",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/cli_session_runtime_tags_test.go",
+      "sha256": "99c213ea2ae67699a2ec3e53114450c25b7dc2896548e66bc8ccb161d95164ad",
       "role": "local"
     },
     {
@@ -1285,7 +1290,7 @@
     },
     {
       "path": "civisibility/utils/environmentTags.go",
-      "sha256": "bb8f44f46342941508f42b6def7bf8c34a86144136b8e12a19f376f8186dabec",
+      "sha256": "8f45b118d9e9ca3d7496b8b700b450cf070439bee864bfbf51e215a92ddb3472",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/environmentTags.go",
       "source_sha256": "b9edfc59d95da35311eef551751a52a3e74a607d0cc9dd3229bfbd175519f428"
@@ -1293,6 +1298,11 @@
     {
       "path": "civisibility/utils/environmentTags_command_test.go",
       "sha256": "db8058cf473d728f1632e3c1a8c54b1c9c243548eb9ad7a8a1dbd1a79bcf5805",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/utils/environmentTags_runtime_tags_test.go",
+      "sha256": "aa7f6dd5fbc0933ab51fb25661fea6c7f9ea2215cc4a7668d7d51d8077d3585f",
       "role": "local"
     },
     {
@@ -1510,12 +1520,12 @@
     },
     {
       "path": "civisibility/utils/net/cli_test_process_test.go",
-      "sha256": "93864c35376eab39b3c10115dd7a2c8438528b445921d68013365752b03d2d3a",
+      "sha256": "a4f93c0bd5ff1ed2baf51d53f201e05b49eaaaba05bfc8361f094ae5271d0c9d",
       "role": "local"
     },
     {
       "path": "civisibility/utils/net/client.go",
-      "sha256": "d6c8819b1e964c151b1a27eaa60d0c76676d41ba358d3c003ec619d03602dbb7",
+      "sha256": "ee1943c5a2f18b27b13b7cbfdb0355988dd66640c8e4c6e6ba18558c0382e46f",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/net/client.go",
       "source_sha256": "bae03f2398dd7c75141e1b6b8f07e89676eb39e0884ab88b9af95211e797ec8b"
@@ -2767,6 +2777,25 @@
           "path": "civisibility/utils/net/settings_api_test.go",
           "source_path": "internal/civisibility/utils/net/settings_api_test.go",
           "source_sha256": "6f8200e931a9c80eee52e58d861689e7ca20ec354ff7fa0521f58e271f7059c9"
+        }
+      ]
+    },
+    {
+      "name": "runtime-tags-overrides",
+      "pr": "https://github.com/DataDog/dd-trace-go/pull/5982",
+      "commit": "1c1465e4ddfae71688d48d9b6d176a74458ac44e",
+      "base_commit": "03f07ef92421fdf364d0086dcac733929c852b78",
+      "scope": "DD_TEST_OPTIMIZATION_RUNTIME_TAGS parsing in createCITagsMap only: Mini applies DD_TAGS before a span's options, so the PR's reapplication of the overrides after each span starts does not apply.",
+      "files": [
+        {
+          "path": "civisibility/constants/env.go",
+          "source_path": "internal/civisibility/constants/env.go",
+          "source_sha256": "28dd60dd0888c74ebf17e1ebf9062ddac623741a30222210566d8881304fc0ff"
+        },
+        {
+          "path": "civisibility/utils/environmentTags.go",
+          "source_path": "internal/civisibility/utils/environmentTags.go",
+          "source_sha256": "3bf8e7e98f5f2b3c6318800dc08040c6151f229c59db17fdf91553108e6a8c0f"
         }
       ]
     }
