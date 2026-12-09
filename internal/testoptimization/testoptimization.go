@@ -1,6 +1,7 @@
 package testoptimization
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -48,6 +49,8 @@ type TestOptimizationClient struct {
 	testManagementTests  *api.TestManagementTestsResponseDataModules
 	testSuiteDurations   *api.TestSuiteDurationsResponseData
 	testSkippingLevel    settings.TestSkippingLevel
+	// unanswered are the failed requests whose answers decide what may skip; see UnansweredError.
+	unanswered error
 }
 
 func NewTestOptimizationClient() *TestOptimizationClient {
@@ -162,6 +165,14 @@ func (c *TestOptimizationClient) Initialize(tags map[string]string) error {
 
 func (c *TestOptimizationClient) GetSettings() *api.SettingsResponseData {
 	return c.ensureSettingsInitialization(autoDetectServiceName)
+}
+
+// UnansweredError reports the requests whose answers decide what may skip that Datadog didn't answer: the settings,
+// the skippable tests and the test management tests, among those made so far. It is nil when each was answered or
+// not needed. Without these answers nothing is skippable, as when Datadog says so, and a caller that reports why a
+// command runs can tell the two apart with it.
+func (c *TestOptimizationClient) UnansweredError() error {
+	return c.unanswered
 }
 
 func (c *TestOptimizationClient) GetSkippables() api.Skippables {
@@ -279,6 +290,7 @@ func (c *TestOptimizationClient) ensureSettingsInitialization(serviceName string
 		testOptimizationTransport := c.ensureAPITransport(serviceName)
 		if testOptimizationTransport == nil {
 			slog.Error("testoptimization: error getting the test optimization API client")
+			c.unanswered = errors.New("no Datadog connection")
 			return
 		}
 
@@ -303,6 +315,7 @@ func (c *TestOptimizationClient) ensureSettingsInitialization(serviceName string
 			} else {
 				slog.Error("testoptimization: error getting test optimization settings")
 			}
+			c.unanswered = settingsError(err)
 			slog.Debug("testoptimization: no need to wait for the git upload to finish")
 			c.pushTestOptimizationCloseAction(waitUploadFactory(time.Minute))
 			return
@@ -312,6 +325,7 @@ func (c *TestOptimizationClient) ensureSettingsInitialization(serviceName string
 			slog.Debug("testoptimization: waiting for the git upload to finish and repeating the settings request")
 			if !waitUpload(time.Minute) {
 				slog.Error("testoptimization: error getting test optimization settings due to timeout")
+				c.unanswered = errors.New("settings: timed out waiting for the git upload Datadog requires")
 				return
 			}
 			ciSettings, err = testOptimizationTransport.GetSettings()
@@ -321,6 +335,7 @@ func (c *TestOptimizationClient) ensureSettingsInitialization(serviceName string
 				} else {
 					slog.Error("testoptimization: error getting test optimization settings")
 				}
+				c.unanswered = settingsError(err)
 				return
 			}
 		}
@@ -333,6 +348,14 @@ func (c *TestOptimizationClient) ensureSettingsInitialization(serviceName string
 	})
 
 	return c.settings
+}
+
+// settingsError is a settings request that failed with err, or answered nothing when err is nil.
+func settingsError(err error) error {
+	if err == nil {
+		return errors.New("settings: empty answer")
+	}
+	return fmt.Errorf("settings: %w", err)
 }
 
 func (c *TestOptimizationClient) ensureAPITransport(serviceName string) api.Transport {
@@ -378,6 +401,7 @@ func (c *TestOptimizationClient) ensureTestOptimizationInitialized() {
 		}
 
 		var skippablesCorrelationID string
+		var skippablesErr, testManagementErr error
 
 		var wg sync.WaitGroup
 
@@ -402,6 +426,7 @@ func (c *TestOptimizationClient) ensureTestOptimizationInitialized() {
 				correlationID, result, err := c.apiTransport.GetSkippableTests()
 				if err != nil {
 					slog.Error("testoptimization: error getting test optimization skippable tests", "err", err.Error())
+					skippablesErr = fmt.Errorf("skippable tests: %w", err)
 				} else {
 					c.skippables = result
 					skippablesCorrelationID = correlationID
@@ -416,6 +441,7 @@ func (c *TestOptimizationClient) ensureTestOptimizationInitialized() {
 				result, err := c.apiTransport.GetTestManagementTests()
 				if err != nil {
 					slog.Error("testoptimization: error getting test optimization test management tests", "err", err.Error())
+					testManagementErr = fmt.Errorf("test management tests: %w", err)
 				} else if result != nil {
 					c.testManagementTests = result
 					slog.Debug("testoptimization: test management loaded", "attemptToFixRetries", currentSettings.TestManagement.AttemptToFixRetries)
@@ -424,6 +450,7 @@ func (c *TestOptimizationClient) ensureTestOptimizationInitialized() {
 		}
 
 		wg.Wait()
+		c.unanswered = errors.Join(c.unanswered, skippablesErr, testManagementErr)
 		if skippablesCorrelationID != "" {
 			slog.Debug("testoptimization: adding skippables correlation ID tag", "correlationID", skippablesCorrelationID)
 			environment.AddCITagsMap(map[string]string{

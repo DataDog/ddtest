@@ -912,3 +912,55 @@ func TestSelectCombinesInventoriesOfJobs(t *testing.T) {
 	require.NotEqual(t, selection.Jobs[1].Commands[0], selection.Jobs[1].Commands[1])
 	require.Equal(t, "skip", selection.Jobs[1].Decision)
 }
+
+func TestSelectSaysWhenDatadogDidntAnswer(t *testing.T) {
+	newSkippableBackend(t)
+	path, _ := collectFixtureInventory(t)
+	leaveCheckout(t)
+	answered := selectWithChangedFiles(t, nil, path)
+	require.Equal(t, "skip", answered.Jobs[0].Decision)
+
+	for name, failing := range map[string]string{
+		"the settings":        "/api/v2/libraries/tests/services/setting",
+		"the skippable tests": "/api/v2/ci/tests/skippable",
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Datadog refuses one request, as it does a rejected key.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case failing:
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"errors":["Forbidden"]}`))
+				case "/api/v2/libraries/tests/services/setting":
+					_, _ = w.Write([]byte(`{"data":{"attributes":{"itr_enabled":true,"tests_skipping":true}}}`))
+				default:
+					_, _ = w.Write([]byte(`{"data":[]}`))
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("DD_CIVISIBILITY_AGENTLESS_URL", server.URL)
+			selection := selectWithChangedFiles(t, nil, path)
+			require.Equal(t, "run", selection.Commands[0].Decision)
+			require.Equal(t, "run", selection.Jobs[0].Decision)
+			require.True(t, strings.HasPrefix(selection.Commands[0].Reason, "suite planning unavailable: no answer from Datadog: "), selection.Commands[0].Reason)
+			require.Contains(t, selection.Commands[0].Reason, strings.TrimPrefix(name, "the "))
+		})
+	}
+
+	t.Run("an answer that keeps every file runnable", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/api/v2/libraries/tests/services/setting" {
+				_, _ = w.Write([]byte(`{"data":{"attributes":{"itr_enabled":true,"tests_skipping":true}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}))
+		t.Cleanup(server.Close)
+		t.Setenv("DD_CIVISIBILITY_AGENTLESS_URL", server.URL)
+		selection := selectWithChangedFiles(t, nil, path)
+		require.Equal(t, "run", selection.Commands[0].Decision)
+		require.Equal(t, "runnable suites", selection.Commands[0].Reason)
+	})
+}

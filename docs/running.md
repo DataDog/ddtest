@@ -975,6 +975,7 @@ At test level, Datadog's skippable tests are matched one by one by module, suite
 A command can skip only when no file is left to run.
 A command that runs, runs unchanged: at test level, ddtrace skips its remaining skippable tests as it runs.
 Discovery failures, empty inventories, incomplete identities, and disabled skipping keep the command runnable.
+So does a Datadog that doesn't answer the settings, skippable tests or test management request; the reason then starts with `suite planning unavailable: no answer from Datadog:` (or `test planning` at test level) and names the failed requests, where an answer that keeps files runnable gives `runnable suites`.
 With `--strict-discovery`, collection failures stop planning without replacing an existing selection file.
 Unskippable markers and Attempt to Fix tests also require execution.
 
