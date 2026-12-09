@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -17,46 +16,33 @@ import (
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/offlineagent"
-	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 )
 
 const payloadRecorderStopTimeout = 30 * time.Second
 
 // payloadRecorder lets the workers of one run save their Test Optimization
-// payloads as files: it serves the offline agent on a free local port, or on
-// a Unix domain socket, and points the workers' tracing libraries at it.
+// payloads as files: it serves the offline agent on a free local port and
+// points the workers' tracing libraries at it.
 type payloadRecorder struct {
-	server    *offlineagent.Server
-	socketDir string
+	server *offlineagent.Server
 	// url is the workers' DD_TRACE_AGENT_URL, the server's own unless the
 	// upstream agent's host is localhost (isLocalhost).
 	url string
 }
 
-// startPayloadRecorder serves the agent on a Unix domain socket, in a
-// directory of its own that only this user can open, when unixSocket is set,
-// and on a free local TCP port otherwise; with upstream, it forwards there
-// every request that isn't Test Optimization's.
-func startPayloadRecorder(payloadsDir string, unixSocket bool, upstream *url.URL) (*payloadRecorder, error) {
+// startPayloadRecorder serves the agent on a free local TCP port; with
+// upstream, it forwards there every request that isn't Test Optimization's.
+func startPayloadRecorder(payloadsDir string, upstream *url.URL) (*payloadRecorder, error) {
 	// Fail before running any test, rather than lose every payload.
 	if err := offlineagent.PreparePayloadsDir(payloadsDir); err != nil {
 		return nil, errcode.WithCode(errcode.RunPayloadRecorderFailed, err)
 	}
 	recorder := &payloadRecorder{}
-	network, address := "tcp", "127.0.0.1:0"
-	if unixSocket {
-		socketDir, err := os.MkdirTemp(socketParentDir(), "ddtest-agent-")
-		if err != nil {
-			return nil, errcode.WithCode(errcode.RunPayloadRecorderFailed, fmt.Errorf("create the agent's socket directory: %w", err))
-		}
-		recorder.socketDir = socketDir
-		network, address = "unix", filepath.Join(socketDir, "agent.sock")
-	}
 	var listener net.Listener
 	var more []net.Listener
 	var err error
-	if network == "tcp" && isLocalhost(upstream) {
+	if isLocalhost(upstream) {
 		// The tests' agent at localhost: the workers get localhost too
 		// (isLocalhost), so both loopbacks answer at one port.
 		listener, more, err = listenLocalhost()
@@ -64,10 +50,9 @@ func startPayloadRecorder(payloadsDir string, unixSocket bool, upstream *url.URL
 			recorder.url = "http://" + net.JoinHostPort("localhost", localPort(listener))
 		}
 	} else {
-		listener, err = listen(network, address)
+		listener, err = listen("tcp", "127.0.0.1:0")
 	}
 	if err != nil {
-		recorder.removeSocketDir()
 		return nil, errcode.WithCode(errcode.RunPayloadRecorderFailed, fmt.Errorf("listen for the workers' payloads: %w", err))
 	}
 	recorder.server = offlineagent.Serve(listener, offlineagent.Config{PayloadsDir: payloadsDir, HTTPCacheDir: constants.HTTPCacheDir, Upstream: upstream}, more...)
@@ -255,43 +240,9 @@ func (r *payloadRecorder) pointWorkers(workerEnv map[string]string) {
 func (r *payloadRecorder) stop(ctx context.Context) error {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payloadRecorderStopTimeout)
 	defer cancel()
-	defer r.removeSocketDir()
 	if err := r.server.Stop(stopCtx); err != nil {
 		return errcode.WithCode(errcode.RunPayloadRecorderFailed, err)
 	}
 	slog.Info("Saved the Test Optimization payloads")
 	return nil
-}
-
-// recordOnUnixSocket reports whether the recorder serves the workers' agent on
-// a Unix domain socket: when the transport is unix, or auto and the platform's
-// tracing library reaches an agent on one. auto stays on TCP on Windows, where
-// the tracing libraries' support for Unix domain sockets hasn't been checked.
-func recordOnUnixSocket(transport settings.PayloadsTransport, p platform.Platform) bool {
-	switch transport {
-	case settings.PayloadsTransportUnix:
-		return true
-	case settings.PayloadsTransportTCP:
-		return false
-	default:
-		return runtime.GOOS != "windows" && p.ReachesAgentOnUnixSocket()
-	}
-}
-
-// socketParentDir is where the socket's directory goes: /tmp when there is
-// one, since a socket's path is limited to about 104 bytes on macOS and 108
-// on Linux, and TMPDIR can take most of that.
-func socketParentDir() string {
-	if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
-		return "/tmp"
-	}
-	return os.TempDir()
-}
-
-// removeSocketDir removes the Unix domain socket's directory, if any; closing
-// the listener has already removed the socket.
-func (r *payloadRecorder) removeSocketDir() {
-	if r.socketDir != "" {
-		_ = os.RemoveAll(r.socketDir)
-	}
 }

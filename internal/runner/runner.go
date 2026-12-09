@@ -104,7 +104,7 @@ func (tr *TestRunner) Run(ctx context.Context) error {
 	if payloadsDir := settings.GetRecordPayloads(); payloadsDir != "" {
 		workers := runWorkers(settings.GetCiNode(), settings.GetCiNodeWorkers(), parallelRunners)
 		upstream := payloadsUpstream(settings.GetRecordPayloadsUpstream(), workerEnvMap, workers)
-		recorder, err = startPayloadRecorder(payloadsDir, recordOnUnixSocket(settings.GetRecordPayloadsTransport(), tr.platform), upstream)
+		recorder, err = startPayloadRecorder(payloadsDir, upstream)
 		if err != nil {
 			return err
 		}
