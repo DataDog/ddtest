@@ -39,6 +39,7 @@ or API cause. Existing codes must not be reused for a different condition.
 | `plan_skippable_percentage_write_failed` | The skippable-percentage artifact could not be written. |
 | `plan_parallel_runners_write_failed` | The parallel-runner-count artifact could not be written. |
 | `plan_test_splits_write_failed` | Test split artifacts could not be created or written. |
+| `plan_inventory_invalid` | `plan --inventory` could not plan from the given inventories: one doesn't decode, has an unknown schema version, is incomplete or inconsistent, collected another framework, job, repository or test level, or lists a test file the checkout doesn't have. |
 
 ## Run errors
 

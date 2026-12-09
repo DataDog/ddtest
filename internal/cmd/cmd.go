@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/runner"
+	"github.com/DataDog/ddtest/internal/selection"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/utils"
@@ -50,12 +51,23 @@ whole, without head, tail or other truncation.`,
 }
 
 var (
-	planCommand = func(ctx context.Context, telemetryClient telemetry.Client) error {
+	// planCommand plans the project's tests, or with options.Inventories the tests the inventories of a job's
+	// commands collected, without discovering them.
+	planCommand = func(ctx context.Context, telemetryClient telemetry.Client, options selection.PlanOptions) error {
 		p, fw, err := resolveTestEnvironment(errcode.PlanPlatformDetectionFailed, errcode.PlanFrameworkDetectionFailed)
 		if err != nil {
 			return err
 		}
-		return planner.NewWithTelemetry(p, fw, telemetryClient).Plan(ctx)
+		plan := planner.NewWithTelemetry(p, fw, telemetryClient)
+		if len(options.Inventories) > 0 {
+			options.Framework = fw.Name()
+			collected, err := selection.PlanningTests(options)
+			if err != nil {
+				return errcode.WithCode(errcode.PlanInventoryInvalid, err)
+			}
+			plan.WithCollectedTests(collected)
+		}
+		return plan.Plan(ctx)
 	}
 	newRunner = func(ctx context.Context, telemetryClient telemetry.Client) (runner.Runner, error) {
 		p, fw, err := resolveTestEnvironment(errcode.RunPlatformDetectionFailed, errcode.RunFrameworkDetectionFailed)
@@ -73,11 +85,11 @@ var planCmd = &cobra.Command{
 	Use:   "plan [test-pattern ...]",
 	Short: "Prepare test optimization data",
 	Long: fmt.Sprintf(
-		"Discovers test files and calculates the percentage of tests that can be skipped using Datadog's Test Impact Analysis. Outputs results to %s and %s. Optional files, directories, or glob patterns narrow framework discovery; quote globs to prevent shell expansion.",
+		"Discovers test files and calculates the percentage of tests that can be skipped using Datadog's Test Impact Analysis. Outputs results to %s and %s. Optional files, directories, or glob patterns narrow framework discovery; quote globs to prevent shell expansion.\n\nWith --inventory, plan splits the tests that ddtest collect wrote to the job's inventories instead of discovering them, and takes the test level from them; it runs no discovery and no test command. Supports Python with pytest.",
 		constants.TestFilesOutputPath,
 		constants.SkippablePercentageOutputPath,
 	),
-	Args: usePositionalTestPatterns,
+	Args: validatePlanArguments,
 	Run:  runPlanCommand,
 }
 
@@ -212,6 +224,7 @@ func init() {
 		os.Exit(1)
 	}
 
+	addPlanFlags(planCmd)
 	addSelectFlags(selectCmd)
 	addCollectFlags(collectCmd)
 	addFingerprintFlags(fingerprintCmd)
@@ -283,7 +296,11 @@ func gitAvailabilityTelemetryContext(cmd *cobra.Command) (telemetry.CLICommandTy
 func runPlanCommand(cmd *cobra.Command, args []string) {
 	ctx := commandContext(cmd)
 	err := runWithTelemetry(ctx, telemetry.CLICommandPlan, func(telemetryClient telemetry.Client) error {
-		return planCommand(ctx, telemetryClient)
+		options := selection.PlanOptions{Inventories: planInventories(cmd)}
+		if cmd.Flags().Changed("test-skipping-mode") {
+			options.TestSkippingLevel = settings.GetTestSkippingLevel()
+		}
+		return planCommand(ctx, telemetryClient, options)
 	})
 	if err != nil {
 		slog.Error("Planner failed", "error", err)

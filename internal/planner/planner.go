@@ -93,6 +93,8 @@ type TestPlanner struct {
 	telemetryClient         telemetry.Client
 	reportWriter            io.Writer
 	tiaSkippingEnabled      bool
+	// collected, when set, holds the tests planning uses instead of discovering them.
+	collected *CollectedTests
 }
 
 const (
@@ -302,6 +304,10 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	}
 
 	testSkippingLevel := detectedPlatform.TestSkippingLevel()
+	if tp.collected != nil {
+		testSkippingLevel = tp.collected.TestSkippingLevel
+		testFramework = WithUnskippableFiles(testFramework, tp.collected.UnskippableFiles)
+	}
 	telemetry.RecordCLICommandAttributes(tp.telemetryClient, telemetry.CLICommandAttributes{
 		Platform:         detectedPlatform.Name(),
 		Framework:        testFramework.Name(),
@@ -329,9 +335,13 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 		tp.optimizationClient = tp.newOptimizationClient(testSkippingLevel)
 	}
 
-	resolvedTestFiles, err := discovery.ResolveTestFiles(testFramework.TestPattern(), settings.GetTestsExcludePattern())
-	if err != nil {
-		return errcode.WithCode(errcode.PlanTestFilesResolutionFailed, err)
+	// Collected tests are the command's own, as selection decides them, so no file pattern filters them.
+	var resolvedTestFiles discovery.TestFileSet
+	if tp.collected == nil {
+		resolvedTestFiles, err = discovery.ResolveTestFiles(testFramework.TestPattern(), settings.GetTestsExcludePattern())
+		if err != nil {
+			return errcode.WithCode(errcode.PlanTestFilesResolutionFailed, err)
+		}
 	}
 
 	var skipMatcher skippableMatcher
@@ -347,6 +357,10 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	var selectedDiscoveryDuration time.Duration
 	var cacheResult discoveryCacheResult
 	recordDiscoveryTelemetry := func(mode telemetry.TestDiscoveryMode, success bool, duration time.Duration, discovered int) {
+		if tp.collected != nil {
+			// No discovery ran.
+			return
+		}
 		telemetry.TestDiscovery(tp.telemetryClient, mode, success, detectedPlatform.Name(), testFramework.Name(), duration, discovered)
 	}
 
@@ -411,6 +425,12 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 			return nil
 		}
 
+		if tp.collected != nil {
+			slog.Info("Using the collected tests instead of full test discovery", "count", len(tp.collected.Tests))
+			discoveredTests, fullDiscoverySucceeded = tp.collected.Tests, true
+			return nil
+		}
+
 		res, restoredCacheResult := discoveryCache.restore()
 		cacheResult = restoredCacheResult
 		if restoredCacheResult.Used {
@@ -437,6 +457,10 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 
 	// Goroutine 3: Test files discovery (fast, must always complete)
 	g.Go(func() error {
+		if tp.collected != nil {
+			discoveredTestFiles = tp.collected.testFiles()
+			return nil
+		}
 		startTime := time.Now()
 		slog.Info("Discovering test files (fast)...", "framework", testFramework.Name())
 		var res []string
@@ -472,8 +496,10 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 		selectedDiscoveryDuration = fullDiscoveryDuration
 		tp.warnFastFilesMissingFromFullDiscovery(discoveredTestFiles)
 
-		slog.Info("Full test discovery succeeded; using full discovery results and ignoring fast-discovered-only files",
-			"fastDiscoveredTestFilesCount", len(discoveredTestFiles))
+		if tp.collected == nil {
+			slog.Info("Full test discovery succeeded; using full discovery results and ignoring fast-discovered-only files",
+				"fastDiscoveredTestFilesCount", len(discoveredTestFiles))
+		}
 	} else {
 		if strictDiscovery && fullDiscoveryErr != nil {
 			recordDiscoveryTelemetry(telemetry.TestDiscoveryModeFull, false, fullDiscoveryDuration, len(discoveredTests))
@@ -494,8 +520,10 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 			tp.recordSuiteLevelSkippables(skipMatcher, testFramework)
 		}
 
-		slog.Info("Full test discovery did not run or failed; using fast test file discovery fallback",
-			"fastDiscoveredTestFilesCount", len(discoveredTestFiles))
+		if tp.collected == nil {
+			slog.Info("Full test discovery did not run or failed; using fast test file discovery fallback",
+				"fastDiscoveredTestFilesCount", len(discoveredTestFiles))
+		}
 	}
 
 	tp.selectRunnableFiles(testFramework)

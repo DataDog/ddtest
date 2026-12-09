@@ -195,6 +195,8 @@ const (
 type discoveryReport struct {
 	Available bool
 	Mode      discoveryMode
+	// Collected reports that the tests came from collection, so no discovery ran.
+	Collected bool
 	Cache     discoveryCacheResult
 	Duration  time.Duration
 	TestFiles int
@@ -304,6 +306,7 @@ func (tp *TestPlanner) newPlanningReport() planningReport {
 		Discovery: discoveryReport{
 			Available: true,
 			Mode:      mode,
+			Collected: tp.collected != nil,
 			Cache:     tp.reportStats.discoveryCache,
 			Duration:  tp.reportStats.discoveryDuration,
 			TestFiles: len(tp.testFiles),

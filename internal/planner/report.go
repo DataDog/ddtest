@@ -296,6 +296,9 @@ func printDiscoveryPlanningReport(w io.Writer, discovery discoveryReport) {
 
 	reportFprintln(w, "  Discovery")
 	reportFprintf(w, "    Method: %s\n", valueOrNotAvailable(string(discovery.Mode)))
+	if discovery.Collected {
+		reportFprintln(w, "    Source: collected tests; discovery did not run")
+	}
 	reportFprintf(w, "    Test files: %s\n", formatCount(discovery.TestFiles))
 	if discovery.Cache.Configured || discovery.Cache.Used || discovery.Cache.NotUsedReason != "" {
 		reportFprintf(w, "    Cache: %s\n", formatDiscoveryCache(discovery.Cache))

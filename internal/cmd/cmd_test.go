@@ -17,6 +17,7 @@ import (
 	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/platform"
 	runnerpkg "github.com/DataDog/ddtest/internal/runner"
+	"github.com/DataDog/ddtest/internal/selection"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/kballard/go-shellquote"
@@ -348,7 +349,7 @@ func TestRunPlanCommand(t *testing.T) {
 	command := &cobra.Command{}
 	command.SetContext(commandContext)
 	calls := 0
-	planCommand = func(ctx context.Context, got telemetry.Client) error {
+	planCommand = func(ctx context.Context, got telemetry.Client, _ selection.PlanOptions) error {
 		calls++
 		if ctx != commandContext {
 			t.Fatal("plan command did not receive the Cobra command context")
@@ -389,7 +390,7 @@ func TestRunPlanCommandExitsOnError(t *testing.T) {
 	telemetryClient := &fakeTelemetryClient{}
 	newTelemetryClient = func() (telemetry.Client, error) { return telemetryClient, nil }
 	planErr := errcode.New(errcode.PlanPlatformDetectionFailed, "planner failed")
-	planCommand = func(ctx context.Context, got telemetry.Client) error {
+	planCommand = func(ctx context.Context, got telemetry.Client, _ selection.PlanOptions) error {
 		return planErr
 	}
 	var exitCodes []int
@@ -984,7 +985,7 @@ func TestCommandsRejectSelectionErrorsBeforePlanningOrExecution(t *testing.T) {
 				var err error
 				code := errcode.PlanPlatformDetectionFailed
 				if command == "plan" {
-					err = planCommand(t.Context(), telemetry.NoopClient())
+					err = planCommand(t.Context(), telemetry.NoopClient(), selection.PlanOptions{})
 					if stage == "framework" {
 						code = errcode.PlanFrameworkDetectionFailed
 					}
@@ -1020,7 +1021,7 @@ func TestPlanDoesNotCheckTracerPrerequisites(t *testing.T) {
 				tagsErr:      probeReached,
 			}
 			detectPlatform = func() (platform.Platform, error) { return p, nil }
-			err := planCommand(t.Context(), telemetry.NoopClient())
+			err := planCommand(t.Context(), telemetry.NoopClient(), selection.PlanOptions{})
 			require.ErrorIs(t, err, probeReached)
 			require.Zero(t, p.sanityCalls)
 

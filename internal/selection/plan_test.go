@@ -1,0 +1,306 @@
+package selection
+
+import (
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/discovery"
+	"github.com/DataDog/ddtest/internal/environment"
+	"github.com/DataDog/ddtest/internal/git"
+	"github.com/DataDog/ddtest/internal/planner"
+	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/DataDog/ddtest/internal/settings"
+	"github.com/DataDog/ddtest/internal/testoptimization"
+	"github.com/DataDog/ddtest/internal/utils"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+)
+
+// planFixtureTests are the tests the plan collector fixture collects: two in each of several files, two of which
+// share a basename.
+func planFixtureTests() []testoptimization.Test {
+	tests := []testoptimization.Test{}
+	for _, file := range []string{"tests/test_actual.py", "tests/a/test_util.py", "tests/b/test_util.py", "tests/test_api.py", "tests/test_db.py"} {
+		suite := "actual-suite"
+		if file != "tests/test_actual.py" {
+			suite = file
+		}
+		for _, name := range []string{"test_one", "test_two"} {
+			tests = append(tests, testoptimization.Test{Module: "actual.module", Suite: suite, Name: name, SuiteSourceFile: file})
+		}
+	}
+	return tests
+}
+
+// installPlanCollector installs the collector fixture with planFixtureTests, and splits a plan of it across up to
+// four runners.
+func installPlanCollector(t *testing.T) {
+	t.Helper()
+	installCommandCollector(t, "0")
+	var identities strings.Builder
+	for _, test := range planFixtureTests() {
+		planTestFile(t, test.SuiteSourceFile, "def test(): raise AssertionError('must not execute')\n")
+		data, err := json.Marshal(test)
+		require.NoError(t, err)
+		identities.Write(append(data, '\n'))
+	}
+	planTestFile(t, "identities.json", identities.String())
+	// Planning removes the plan directory first; ddtrace creates the discovery file's directory.
+	planTestFile(t, "collector/python", "#!/bin/sh\nif [ \"$1\" = -c ]; then case \"$2\" in *distributions*) cat packages.json > \"$3\";; *) cat runtime.json > \"$3\";; esac; exit 0; fi\n"+
+		"printf '%s\\n' \"$@\" > arguments.txt\nmkdir -p \"$(dirname \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\")\"\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\n")
+	require.NoError(t, os.Chmod("collector/python", 0755))
+	for key, value := range map[string]string{"min_parallelism": "1", "max_parallelism": "4", "parallel_runner_overhead": "0s", "report_enabled": "false"} {
+		viper.Set(key, value)
+	}
+	settings.Init()
+	// A CI provider would receive the plan's outputs.
+	for _, key := range []string{"GITHUB_ACTIONS", "CIRCLECI", "GITLAB_CI", "BUILDKITE", "JENKINS_URL"} {
+		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
+	}
+	environment.ResetCITags()
+}
+
+// trapCollector makes the collector fixture record any run instead of collecting.
+func trapCollector(t *testing.T) {
+	t.Helper()
+	planTestFile(t, "collector/python", "#!/bin/sh\ntouch collector-ran\nexit 1\n")
+	require.NoError(t, os.Chmod("collector/python", 0755))
+}
+
+// plannedFiles reads the files a plan writes for ddtest run: not the response caches, or the file discovery writes
+// its tests to.
+func plannedFiles(t *testing.T) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	skipped := []string{constants.RunnerCacheDir, filepath.Join(constants.PlanDirectory, "cache"), filepath.Dir(filepath.Clean(discovery.TestsFilePath))}
+	require.NoError(t, filepath.WalkDir(constants.PlanDirectory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || slices.ContainsFunc(skipped, func(dir string) bool { return strings.HasPrefix(path, dir+string(filepath.Separator)) }) {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files[path] = string(data)
+		return err
+	}))
+	return files
+}
+
+// planFixture plans the project as ddtest plan does, from collected tests when they are given, and returns what
+// the plan wrote.
+func planFixture(t *testing.T, collected *planner.CollectedTests) map[string]string {
+	t.Helper()
+	require.NoError(t, os.RemoveAll(constants.PlanDirectory))
+	p, err := platform.DetectPlatform()
+	require.NoError(t, err)
+	fw, err := p.DetectFramework()
+	require.NoError(t, err)
+	plan := planner.New(p, fw)
+	if collected != nil {
+		plan.WithCollectedTests(*collected)
+	}
+	require.NoError(t, plan.Plan(t.Context()))
+	return plannedFiles(t)
+}
+
+func collectPlanFixture(t *testing.T, level settings.TestSkippingLevel) string {
+	t.Helper()
+	output := filepath.Join(t.TempDir(), "inventory.json.gz")
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: output, TestSkippingLevel: level}, io.Discard))
+	return output
+}
+
+func TestPlanFromAnInventoryEqualsPlanWithLiveDiscovery(t *testing.T) {
+	for _, level := range []settings.TestSkippingLevel{settings.TestSkippingLevelSuite, settings.TestSkippingLevelTest} {
+		t.Run(level.String(), func(t *testing.T) {
+			backend := newSkippableBackend(t)
+			skippable := planFixtureTests()[2:4]
+			backend.byLevel = map[string]string{"suite": suiteResponse, "test": skippableTests(t, skippable...)}
+			planRepositoryFixture(t)
+			planTestSettings(t)
+			installPlanCollector(t)
+			inventory := collectPlanFixture(t, level)
+
+			viper.Set("test_skipping_mode", level.String())
+			settings.Init()
+			require.NoError(t, os.Remove("arguments.txt"))
+			live := planFixture(t, nil)
+			_, err := os.Stat("arguments.txt")
+			require.Equal(t, level == settings.TestSkippingLevelTest, err == nil, "live planning runs full discovery at test level only")
+
+			// The plan takes the test level from the inventory, not from the default --test-skipping-mode.
+			viper.Set("test_skipping_mode", nil)
+			settings.Init()
+			trapCollector(t)
+			collected, err := PlanningTests(PlanOptions{Inventories: []string{inventory}, Framework: "pytest"})
+			require.NoError(t, err)
+			backend.skippable = nil
+			fromInventory := planFixture(t, &collected)
+
+			require.Equal(t, live, fromInventory)
+			require.NoFileExists(t, "collector-ran", "planning from an inventory must not run the command")
+			require.NotEqual(t, "1", live[constants.ParallelRunnersOutputPath], "the fixture must split")
+			require.Equal(t, []string{level.String()}, backend.requestedTestLevels(), "the inventory's test level")
+			skipped := "tests/test_actual.py"
+			if level == settings.TestSkippingLevelTest {
+				skipped = "tests/a/test_util.py"
+			}
+			require.NotContains(t, live[constants.TestFilesOutputPath], skipped, "the skippable file")
+		})
+	}
+}
+
+func TestPlanningTestsRejectsUnusableInventories(t *testing.T) {
+	newSkippableBackend(t)
+	sha := planRepositoryFixture(t)
+	planTestSettings(t)
+	installPlanCollector(t)
+	path := collectPlanFixture(t, "")
+	write := func(t *testing.T, change func(*Inventory)) string {
+		inventory := readFixtureInventory(t, path)
+		change(&inventory)
+		file := filepath.Join(t.TempDir(), "inventory.json")
+		writeFixtureInventory(t, file, inventory)
+		return file
+	}
+	for name, scenario := range map[string]struct {
+		inventories func(t *testing.T) []string
+		options     PlanOptions
+		message     string
+	}{
+		"malformed": {inventories: func(t *testing.T) []string {
+			planTestFile(t, "broken.json", `{"schema_version": 1, "identity": {`)
+			return []string{"broken.json"}
+		}, message: "decode inventory"},
+		"unknown schema version": {inventories: func(t *testing.T) []string {
+			file := filepath.Join(t.TempDir(), "inventory.json")
+			raw := rawInventory(t, readFixtureInventory(t, path))
+			raw["schema_version"] = 2
+			writeRawInventory(t, file, raw)
+			return []string{file}
+		}, message: "unknown inventory schema version"},
+		"incomplete": {inventories: func(t *testing.T) []string {
+			return []string{write(t, func(i *Inventory) { i.Complete = false })}
+		}, message: "incomplete inventory"},
+		"collection errors": {inventories: func(t *testing.T) []string {
+			return []string{write(t, func(i *Inventory) { i.Errors = []string{"full discovery failed"} })}
+		}, message: "full discovery failed"},
+		"tests that don't match the digest": {inventories: func(t *testing.T) []string {
+			file := filepath.Join(t.TempDir(), "inventory.json")
+			inventory := readFixtureInventory(t, path)
+			inventory.Tests = inventory.Tests[1:]
+			writeRawInventory(t, file, inventory)
+			return []string{file}
+		}, message: "do not match their digest"},
+		"keys that don't match": {inventories: func(t *testing.T) []string {
+			file := filepath.Join(t.TempDir(), "inventory.json")
+			inventory := readFixtureInventory(t, path)
+			inventory.Identity.Argv = append(inventory.Identity.Argv, "tests/other")
+			writeRawInventory(t, file, inventory)
+			return []string{file}
+		}, message: "keys do not match"},
+		"no unskippable files": {inventories: func(t *testing.T) []string {
+			return []string{write(t, func(i *Inventory) { i.UnskippableFiles = nil })}
+		}, message: "no unskippable files"},
+		"another framework": {inventories: func(t *testing.T) []string { return []string{path} },
+			options: PlanOptions{Framework: "rspec"}, message: "collected pytest, but the plan runs rspec"},
+		"another repository": {inventories: func(t *testing.T) []string {
+			t.Setenv("DD_GIT_REPOSITORY_URL", "https://example.com/org/other.git")
+			environment.ResetCITags()
+			t.Cleanup(environment.ResetCITags)
+			return []string{path}
+		}, message: `checkout is "example.com/org/other"`},
+		"inventories of different jobs": {inventories: func(t *testing.T) []string {
+			return []string{path, write(t, func(i *Inventory) { i.Identity.Job = "other" })}
+		}, message: "plan splits one job"},
+		"the same command twice": {inventories: func(t *testing.T) []string { return []string{path, path} },
+			message: "the same command is in more than one inventory"},
+		"different test levels": {inventories: func(t *testing.T) []string {
+			return []string{path, write(t, func(i *Inventory) { i.Datadog.TestLevel, i.CommandID = "test", "other" })}
+		}, message: "different test levels"},
+		"an unsupported test level": {inventories: func(t *testing.T) []string {
+			return []string{write(t, func(i *Inventory) { i.Datadog.TestLevel = "module" })}
+		}, message: `unsupported test level "module"`},
+		"an explicit test level that differs": {inventories: func(t *testing.T) []string { return []string{path} },
+			options: PlanOptions{TestSkippingLevel: settings.TestSkippingLevelTest}, message: "--test-skipping-mode test differs"},
+		"a test file the checkout doesn't have": {inventories: func(t *testing.T) []string {
+			require.NoError(t, os.Remove("tests/test_db.py"))
+			return []string{path}
+		}, message: "inventory lists tests/test_db.py"},
+		"a subdirectory": {inventories: func(t *testing.T) []string {
+			t.Chdir("tests")
+			utils.ResetCwdSubdirPrefixForTesting()
+			t.Cleanup(utils.ResetCwdSubdirPrefixForTesting)
+			return []string{path}
+		}, message: "runs at the repository root"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			restore, err := os.Getwd()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, os.Chdir(restore)) })
+			planTestFile(t, "tests/test_db.py", "")
+			options := scenario.options
+			options.Inventories = scenario.inventories(t)
+			if options.Framework == "" {
+				options.Framework = "pytest"
+			}
+			_, err = PlanningTests(options)
+			require.ErrorContains(t, err, scenario.message)
+		})
+	}
+	t.Run("a usable inventory", func(t *testing.T) {
+		collected, err := PlanningTests(PlanOptions{Inventories: []string{path}, Framework: "pytest", TestSkippingLevel: settings.TestSkippingLevelSuite})
+		require.NoError(t, err)
+		require.Equal(t, planFixtureTests(), collected.Tests)
+		require.Equal(t, settings.TestSkippingLevelSuite, collected.TestSkippingLevel)
+		require.Equal(t, sha, readFixtureInventory(t, path).Identity.Commit)
+	})
+}
+
+func TestPlanningTestsAcceptsAnEarlierCommitsInventory(t *testing.T) {
+	newSkippableBackend(t)
+	sha := planRepositoryFixture(t)
+	planTestSettings(t)
+	installPlanCollector(t)
+	path := collectPlanFixture(t, "")
+	output, err := exec.Command("git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+		"-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "later").CombinedOutput()
+	require.NoError(t, err, string(output))
+	git.ResetCheckout()
+	environment.ResetCITags()
+	require.NotEqual(t, sha, environment.GetCITags()[constants.GitCommitSHA])
+
+	collected, err := PlanningTests(PlanOptions{Inventories: []string{path}, Framework: "pytest"})
+	require.NoError(t, err)
+	require.Equal(t, planFixtureTests(), collected.Tests)
+}
+
+func TestPlanningTestsCombinesTheJobsCommands(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installPlanCollector(t)
+	path := collectPlanFixture(t, "")
+	first := readFixtureInventory(t, path)
+	// A second command of the job collects one of the first command's tests and a test of its own.
+	second := first
+	second.CommandID, second.Identity.Argv = "integration", []string{"./collector/python", "-m", "pytest", "tests/integration"}
+	extra := testoptimization.Test{Module: "actual.module", Suite: "tests/integration/test_flow.py", Name: "test_flow", SuiteSourceFile: "tests/integration/test_flow.py"}
+	planTestFile(t, extra.SuiteSourceFile, "")
+	second.Tests = []testoptimization.Test{first.Tests[0], extra}
+	second.UnskippableFiles = []string{extra.SuiteSourceFile}
+	other := filepath.Join(t.TempDir(), "integration.json")
+	writeFixtureInventory(t, other, second)
+
+	collected, err := PlanningTests(PlanOptions{Inventories: []string{path, other}, Framework: "pytest"})
+	require.NoError(t, err)
+	require.Equal(t, append(planFixtureTests(), extra), collected.Tests)
+	require.Equal(t, []string{extra.SuiteSourceFile}, collected.UnskippableFiles)
+}
