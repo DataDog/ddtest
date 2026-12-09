@@ -2,6 +2,7 @@ package selection
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"maps"
@@ -32,6 +33,8 @@ type skippableBackend struct {
 	paths     []string
 	skippable []map[string]any
 	byLevel   map[string]string
+	// sourceFile is the skippable suite's file in Datadog's suite durations, tests/test_actual.py when empty.
+	sourceFile string
 }
 
 func newSkippableBackend(t *testing.T) *skippableBackend {
@@ -61,7 +64,10 @@ func newSkippableBackend(t *testing.T) *skippableBackend {
 			backend.mu.Unlock()
 			_, _ = w.Write([]byte(response))
 		case "/api/v2/ci/ddtest/test_suite_durations":
-			_, _ = w.Write([]byte(`{"data":{"attributes":{"test_suites":{"actual.module":{"actual-suite":{"source_file":"tests/test_actual.py"}}}}}}`))
+			backend.mu.Lock()
+			sourceFile := cmp.Or(backend.sourceFile, "tests/test_actual.py")
+			backend.mu.Unlock()
+			_, _ = w.Write([]byte(`{"data":{"attributes":{"test_suites":{"actual.module":{"actual-suite":{"source_file":"` + sourceFile + `"}}}}}}`))
 		default:
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		}
@@ -531,6 +537,57 @@ func selectWithChangedFiles(t *testing.T, changed []string, paths ...string) cat
 	var selection catalogSelection
 	require.NoError(t, json.Unmarshal(output.Bytes(), &selection))
 	return selection
+}
+
+func TestSelectCountsFilesLikeAnInventorysOtherTestFiles(t *testing.T) {
+	backend := newSkippableBackend(t)
+	path, _ := collectFixtureInventory(t)
+	leaveCheckout(t)
+	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+	// The same test, found in a file pytest's default names don't find: a module whose doctests --doctest-modules
+	// collects, and a text file --doctest-glob names.
+	inventoryIn := func(t *testing.T, name, file string) string {
+		t.Helper()
+		inventory := readFixtureInventory(t, path)
+		require.Len(t, inventory.Tests, 1)
+		inventory.Tests[0].SuiteSourceFile = file
+		writeFixtureInventory(t, name, inventory)
+		return name
+	}
+	doctests := inventoryIn(t, "doctests.json", "src/shapes/area.py")
+	guide := inventoryIn(t, "guide.json", "docs/guide.rst")
+
+	sourceFiles := map[string]string{doctests: "src/shapes/area.py", guide: "docs/guide.rst", path: "tests/test_actual.py"}
+	for _, scenario := range []struct {
+		name, inventory string
+		changed         []string
+		stale           bool
+	}{
+		{name: "the module with the doctests", inventory: doctests, changed: []string{"src/shapes/area.py"}, stale: true},
+		{name: "another module, which can gain doctests", inventory: doctests, changed: []string{"README.md", "src/shapes/volume.py"}, stale: true},
+		{name: "a new module", inventory: doctests, changed: []string{"src/solids/cube.py"}, stale: true},
+		{name: "no Python file", inventory: doctests, changed: []string{"README.md", "src/shapes/table.csv"}},
+		{name: "a new text file", inventory: guide, changed: []string{"docs/install.rst"}, stale: true},
+		{name: "a module, next to doctests in text files", inventory: guide, changed: []string{"src/shapes/area.py"}},
+		// The tests of the collected fixture are in a file of pytest's default names.
+		{name: "a module, next to default test files", inventory: path, changed: []string{"src/shapes/area.py"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// Datadog's suite durations name the file the skippable suite is in.
+			backend.mu.Lock()
+			backend.sourceFile = sourceFiles[scenario.inventory]
+			backend.mu.Unlock()
+			selection := selectWithChangedFiles(t, scenario.changed, scenario.inventory)
+			if !scenario.stale {
+				require.Equal(t, "skip", selection.Jobs[0].Decision, selection.Commands[0].Reason)
+				require.Empty(t, selection.Commands[0].Inventory)
+				return
+			}
+			require.Equal(t, "run", selection.Jobs[0].Decision)
+			require.Contains(t, selection.Commands[0].Reason, "changed since, which can change the collected tests")
+			require.Equal(t, "stale", selection.Commands[0].Inventory)
+		})
+	}
 }
 
 func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
