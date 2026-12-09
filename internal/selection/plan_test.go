@@ -232,6 +232,7 @@ func TestPlanningTestsRejectsUnusableInventories(t *testing.T) {
 			options: PlanOptions{TestSkippingLevel: settings.TestSkippingLevelTest}, message: "--test-skipping-mode test differs"},
 		"a test file the checkout doesn't have": {inventories: func(t *testing.T) []string {
 			require.NoError(t, os.Remove("tests/test_db.py"))
+			t.Cleanup(func() { planTestFile(t, "tests/test_db.py", "") })
 			return []string{path}
 		}, message: "inventory lists tests/test_db.py"},
 		"a subdirectory": {inventories: func(t *testing.T) []string {
@@ -245,7 +246,6 @@ func TestPlanningTestsRejectsUnusableInventories(t *testing.T) {
 			restore, err := os.Getwd()
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, os.Chdir(restore)) })
-			planTestFile(t, "tests/test_db.py", "")
 			options := scenario.options
 			options.Inventories = scenario.inventories(t)
 			if options.Framework == "" {

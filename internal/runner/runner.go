@@ -102,6 +102,7 @@ func (tr *TestRunner) Run(ctx context.Context) error {
 	slog.Info("Worker environment variables", "workerEnvKeys", workerEnvKeys(workerEnvMap))
 
 	detectedPlatform, framework := tr.platform, tr.framework
+	applyPlanTestSkippingLevel(detectedPlatform, planMetadata)
 	telemetry.RecordCLICommandAttributes(tr.telemetryClient, telemetry.CLICommandAttributes{
 		Platform:         detectedPlatform.Name(),
 		Framework:        framework.Name(),
@@ -134,6 +135,20 @@ func (tr *TestRunner) Run(ctx context.Context) error {
 		})
 	}
 	return executionResult.err
+}
+
+// applyPlanTestSkippingLevel makes the workers skip at the level the saved plan asked Datadog about and split
+// at, which can differ from this process's default: plan --inventory takes it from the inventory.
+func applyPlanTestSkippingLevel(p platform.Platform, plan planner.PlanMetadata) {
+	level := settings.TestSkippingLevel(plan.TestSkippingLevel)
+	settable, ok := p.(interface {
+		SetTestSkippingLevel(settings.TestSkippingLevel)
+	})
+	if !ok || (level != settings.TestSkippingLevelSuite && level != settings.TestSkippingLevelTest) || level == p.TestSkippingLevel() {
+		return
+	}
+	slog.Info("Using the saved plan's test skipping level", "testSkippingLevel", level, "defaultTestSkippingLevel", p.TestSkippingLevel())
+	settable.SetTestSkippingLevel(level)
 }
 
 func readParallelRunnersCount() (int, error) {
