@@ -15,6 +15,7 @@
       "TestMiniBazelOfflineAndPayloadFiles",
       "TestMiniBazelRetryDeadline",
       "TestMiniGoModuleAlias",
+      "TestMiniBazelSessionIdentity",
       "TestBazelCompilerInstrumentsTheSDK",
       "TestMiniCLIActivation",
       "TestCLIGoTestIsTest",
@@ -270,7 +271,8 @@
       "TestMiniVendorWorkspaceLinksAndReusesBuildCache",
       "TestMiniDeclarationExclusions",
       "TestMiniBazelRetryDeadline",
-      "TestMiniGoModuleAlias"
+      "TestMiniGoModuleAlias",
+      "TestMiniBazelSessionIdentity"
     ],
     "fuzz": [
       "TestMiniFuzzExampleLifecycle",

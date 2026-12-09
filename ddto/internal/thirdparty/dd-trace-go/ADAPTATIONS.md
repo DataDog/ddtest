@@ -3250,3 +3250,18 @@ module than its package's tests. `testifyModule` escapes the path as
 `TestAliasModule`, `TestSymbolPackagePath`,
 `TestTestifyModuleMatchesTopLevelTests` and `TestMiniGoModuleAlias`, whose
 aliased case fails without the alias.
+
+## Bazel session name and working directory
+
+Under Bazel, a session's command is the generated test binary with the
+arguments of its BUILD file, and its working directory is a sandbox path that
+differs on every machine, so neither identifies the test. The `bazel` package
+captures `TEST_TARGET`, `TEST_SHARD_INDEX` and `TEST_TOTAL_SHARDS`, and the
+starting directory relative to `TEST_WORKSPACE` under `RUNFILES_DIR` or
+`TEST_SRCDIR`, as it initializes, before `TestMain` can change them.
+`createCITagsMap` names the session after the target, with ` (shard i/n)` for
+a sharded test, unless `DD_TEST_SESSION_NAME` names it, and a sharded test also
+gets `bazel.shard.index` and `bazel.shard.total`. `CreateTestSession` reports
+the runfiles-relative directory and keeps the source-root-relative one outside
+Bazel. Checks: `TestParseTestShard`, `TestRunfilesRelative` and
+`TestMiniBazelSessionIdentity`, which fails without the change.
