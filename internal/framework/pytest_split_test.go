@@ -116,6 +116,7 @@ type splitFilterExecutor struct {
 	mockCommandExecutor
 	apply   bool
 	args    []string
+	dir     string
 	filters map[string]map[string][]string
 	env     map[string]string
 }
@@ -127,9 +128,14 @@ func (e *splitFilterExecutor) Run(ctx context.Context, name string, args []strin
 		if err != nil {
 			return err
 		}
-		if err := json.Unmarshal(data, &e.filters); err != nil {
+		var filter struct {
+			Dir   string                         `json:"dir"`
+			Files map[string]map[string][]string `json:"files"`
+		}
+		if err := json.Unmarshal(data, &filter); err != nil {
 			return err
 		}
+		e.dir, e.filters = filter.Dir, filter.Files
 		if e.apply {
 			if err := os.WriteFile(path+".applied", nil, 0o600); err != nil {
 				return err
@@ -156,6 +162,7 @@ func TestPyTest_RunTests_FiltersSplitFiles(t *testing.T) {
 	require.Equal(t, map[string]map[string][]string{
 		filepath.Join(dir, "tests/test_long.py"): {"drop": {"tests/test_long.py::test_a"}},
 	}, executor.filters)
+	require.Equal(t, dir, executor.dir, "the filter names the directory pytest runs in, so that only that session applies it")
 	require.Equal(t, splitFilterModule, executor.env["PYTEST_PLUGINS"])
 	pythonPath := strings.Split(executor.env["PYTHONPATH"], string(os.PathListSeparator))
 	require.Equal(t, []string{filepath.Dir(executor.env[splitFilterEnvVar]), "/project/src"}, pythonPath)

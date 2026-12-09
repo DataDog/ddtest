@@ -109,15 +109,25 @@ func readSplitFileTests() (map[string][]string, error) {
 }
 
 // writeSplitFilter writes the plugin and the filters to a temporary directory
-// and makes pytest load the plugin through env, the run's environment. It
-// returns the filters' path and a function that removes the directory.
+// and makes pytest load the plugin through env, the run's environment. The
+// filters name the directory pytest runs in, the current one, so that the
+// plugin leaves alone the pytest sessions that tests start in their own
+// directories. It returns the filters' path and a function that removes the
+// directory.
 func writeSplitFilter(filters map[string]map[string][]string, env map[string]string) (string, func(), error) {
+	runDir, err := os.Getwd()
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve the split filter's run directory: %w", err)
+	}
 	dir, err := os.MkdirTemp("", "ddtest-pytest-split-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("create split filter directory: %w", err)
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	data, err := json.Marshal(filters)
+	data, err := json.Marshal(struct {
+		Dir   string                         `json:"dir"`
+		Files map[string]map[string][]string `json:"files"`
+	}{Dir: runDir, Files: filters})
 	if err == nil {
 		err = os.WriteFile(filepath.Join(dir, "filters.json"), data, 0o600)
 	}

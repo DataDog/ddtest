@@ -1,10 +1,18 @@
 """pytest plugin ddtest loads to run its share of the files it split by test.
 
-DDTEST_SPLIT_FILTER names a JSON file mapping a test file's absolute path to
-the tests of it this run keeps or drops:
+DDTEST_SPLIT_FILTER names a JSON file with the directory ddtest runs pytest
+in and, under "files", a map of a test file's absolute path to the tests of
+it this run keeps or drops:
 
-    {"/repo/tests/test_x.py": {"keep": ["tests/test_x.py::test_a"]},
-     "/repo/tests/test_y.py": {"drop": ["tests/test_y.py::TestC::test_m"]}}
+    {"dir": "/repo",
+     "files": {"/repo/tests/test_x.py": {"keep": ["tests/test_x.py::test_a"]},
+               "/repo/tests/test_y.py": {"drop": ["tests/test_y.py::TestC::test_m"]}}}
+
+The environment also reaches the pytest sessions that tests start
+themselves, such as pytester's, in the process or in a subprocess. The
+plugin applies the filter only to sessions started in "dir": ddtest's own
+and, through the environment, its xdist workers. Nested sessions start in
+their own directory and run as they would without it.
 
 An ID matches the item whose name in its file (the node ID after the first
 "::") equals the ID's, or lies under it: a parametrization of it (name +
@@ -45,24 +53,31 @@ def _matches(name, names):
     return False
 
 
-def _load_filters(path):
+def _load_filters(config):
+    """The filter's path and its filters by real path, or (None, None) when
+    there is none or config's session is not the one ddtest started."""
+    path = os.environ.get("DDTEST_SPLIT_FILTER")
+    if not path:
+        return None, None
     with open(path) as f:
-        rules = json.load(f)
+        data = json.load(f)
+    if os.path.realpath(str(config.invocation_params.dir)) != os.path.realpath(data["dir"]):
+        return None, None
     filters = {}
-    for file, rule in rules.items():
+    for file, rule in data["files"].items():
         keep = "keep" in rule
         ids = rule["keep"] if keep else rule.get("drop") or []
         filters[os.path.realpath(file)] = (keep, {_name_in_file(i) for i in ids})
-    return filters
+    return path, filters
 
 
 def pytest_configure(config):
-    path = os.environ.get("DDTEST_SPLIT_FILTER")
-    if not path:
+    path, filters = _load_filters(config)
+    if path is None:
         return
     root = str(config.invocation_params.dir)
     given = {os.path.realpath(os.path.join(root, arg.split("::", 1)[0])) for arg in config.args}
-    missing = sorted(set(_load_filters(path)) - given)
+    missing = sorted(set(filters) - given)
     if missing:
         raise pytest.UsageError(
             "ddtest's split filter names files that aren't among pytest's arguments, "
@@ -71,10 +86,9 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(config, items):
-    path = os.environ.get("DDTEST_SPLIT_FILTER")
-    if not path:
+    path, filters = _load_filters(config)
+    if path is None:
         return
-    filters = _load_filters(path)
     real = {}
     selected, deselected = [], []
     for item in items:

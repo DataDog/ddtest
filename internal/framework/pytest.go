@@ -213,7 +213,7 @@ func (p *PyTest) RunTests(ctx context.Context, testFiles []string, envMap map[st
 		// it, the last part of a split file runs the tests of its other parts
 		// again: a wrapper that clears the environment drops the plugin.
 		if _, statErr := os.Stat(filter + ".applied"); statErr != nil {
-			return errors.Join(err, fmt.Errorf("pytest ran without ddtest's split filter plugin; is %s or PYTHONPATH cleared by a wrapper?", splitFilterEnvVar))
+			return errors.Join(err, fmt.Errorf("pytest ran without ddtest's split filter plugin; does a wrapper clear %s or PYTHONPATH, or run pytest in another directory?", splitFilterEnvVar))
 		}
 	}
 	if exitCode(err) == 5 && ctx.Err() == nil && selection.onlySplitFiles {
