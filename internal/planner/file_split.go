@@ -64,33 +64,18 @@ func testAncestors(name string) []string {
 	return ancestors
 }
 
-// lastPart says what the last part of a split file runs.
-type lastPart int
-
-const (
-	// lastPartListed runs the tests durations lists for it, like the others.
-	lastPartListed lastPart = iota
-	// lastPartComplement runs the file minus the tests of its other parts, so
-	// tests durations leaves out, such as new ones, still run once. The
-	// runner needs the other parts' tests to exclude them: see
-	// writeSplitFileTests.
-	lastPartComplement
-)
-
 // splitLongFiles replaces each file expected to take longer than threshold,
 // and whose tests durations lists, with parts of its tests: as many as it
 // takes to bring each under threshold, at most one per test, balanced by the
 // tests' durations. A part is a unit of the split with the file's name and
 // its number, such as "tests/test_a.py[2/3]", weighted with its share of the
-// file's weight, and lines maps it to the test IDs a runner passes the
-// framework instead of the file.
-//
-// With lastPartListed, splitting relies on durations listing every test of
-// the file: a test it leaves out runs nowhere, so the caller lists only files
-// whose tests it knows. With lastPartComplement, the last part's line is the
-// file itself, and listed maps the file to the test IDs of its other parts,
-// which the runner of the last part excludes.
-func splitLongFiles(weights map[string]int, durations map[string]map[string]int64, threshold time.Duration, last lastPart) (split map[string]int, lines map[string][]string, listed map[string][]string) {
+// file's weight, and lines maps it to the lines a runner gets for it: the
+// test IDs of its tests, or, for the last part, the file itself. listed maps
+// the file to the test IDs of its other parts, which the runner of the last
+// part excludes (see writeSplitFileTests), so that the last part runs the
+// rest of the file and a test durations leaves out, such as a new one, still
+// runs once.
+func splitLongFiles(weights map[string]int, durations map[string]map[string]int64, threshold time.Duration) (split map[string]int, lines map[string][]string, listed map[string][]string) {
 	thresholdMillis := int(threshold.Milliseconds())
 	if thresholdMillis <= 0 {
 		return weights, nil, nil
@@ -130,16 +115,14 @@ func splitLongFiles(weights map[string]int, durations map[string]map[string]int6
 		for i, part := range partition {
 			unit := splitPartName(file, i+1, parts)
 			split[unit] = part.weight(weight)
-			if last == lastPartComplement && i == parts-1 {
+			if i == parts-1 {
 				lines[unit] = []string{file}
 				continue
 			}
 			for _, name := range part.names {
 				lines[unit] = append(lines[unit], file+"::"+name)
 			}
-			if last == lastPartComplement {
-				listed[file] = append(listed[file], lines[unit]...)
-			}
+			listed[file] = append(listed[file], lines[unit]...)
 		}
 	}
 	return split, lines, listed
@@ -246,7 +229,7 @@ func (tp *TestPlanner) splitLongTestFiles() {
 		slog.Warn("Only pytest runs parts of split test files; planning whole files", "framework", framework)
 		return
 	}
-	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold, lastPartComplement)
+	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold)
 	tp.splitParts = make(map[string]splitPart, len(tp.splitLines))
 	for unit, ids := range tp.splitLines {
 		tp.splitParts[unit] = splitPart{Weight: tp.testFileWeights[unit], Lines: ids}
@@ -303,7 +286,7 @@ func collectSplitUnits(testFiles []string, parts map[string]splitPart) (units []
 }
 
 // writeSplitFileTests writes, for the runners of the last parts of split
-// files, the test IDs of each file's other parts (see lastPartComplement),
+// files, the test IDs of each file's other parts (see splitLongFiles),
 // and removes the file a previous plan wrote when there are none. Runners
 // read every split file's path among their lines as its last part, so the
 // caller passes nil when it gives runners whole files instead of parts.

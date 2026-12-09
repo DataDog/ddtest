@@ -101,7 +101,7 @@ type TestPlanner struct {
 	// (--split-files-over) to the test IDs their runner gets.
 	splitLines map[string][]string
 	// splitListed maps each split pytest file to the test IDs of its parts
-	// but the last (see lastPartComplement).
+	// but the last (see splitLongFiles).
 	splitListed map[string][]string
 	// splitParts are the parts of split files with their weights and lines,
 	// which the plan cache keeps for the local workers of a CI node.

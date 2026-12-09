@@ -32,7 +32,7 @@ func TestSplitLongFilesSplitsOnlyLongFilesWhoseTestsAreListed(t *testing.T) {
 		"tests/test_short.py": {"test_x": int64(5 * time.Second), "test_y": int64(5 * time.Second)},
 	}
 
-	split, lines, _ := splitLongFiles(weights, durations, 40*time.Second, lastPartListed)
+	split, lines, listed := splitLongFiles(weights, durations, 40*time.Second)
 
 	want := map[string]int{
 		"tests/test_long.py[1/3]": 40_000,
@@ -47,10 +47,14 @@ func TestSplitLongFilesSplitsOnlyLongFilesWhoseTestsAreListed(t *testing.T) {
 	wantLines := map[string][]string{
 		"tests/test_long.py[1/3]": {"tests/test_long.py::test_a"},
 		"tests/test_long.py[2/3]": {"tests/test_long.py::test_b"},
-		"tests/test_long.py[3/3]": {"tests/test_long.py::test_c", "tests/test_long.py::test_d"},
+		"tests/test_long.py[3/3]": {"tests/test_long.py"},
 	}
 	if !reflect.DeepEqual(lines, wantLines) {
 		t.Errorf("lines = %v, want %v", lines, wantLines)
+	}
+	wantListed := map[string][]string{"tests/test_long.py": {"tests/test_long.py::test_a", "tests/test_long.py::test_b"}}
+	if !reflect.DeepEqual(listed, wantListed) {
+		t.Errorf("listed = %v, want %v", listed, wantListed)
 	}
 }
 
@@ -59,7 +63,7 @@ func TestSplitLongFilesMakesAtMostOnePartPerTest(t *testing.T) {
 		"tests/test_two.py": {"test_a": 0, "test_b": 0},
 	}
 
-	split, lines, _ := splitLongFiles(map[string]int{"tests/test_two.py": 100_000}, durations, 10*time.Second, lastPartListed)
+	split, lines, _ := splitLongFiles(map[string]int{"tests/test_two.py": 100_000}, durations, 10*time.Second)
 
 	if len(split) != 2 || split["tests/test_two.py[1/2]"] != 50_000 || split["tests/test_two.py[2/2]"] != 50_000 {
 		t.Errorf("split = %v, want two equal parts, dealt by count without durations", split)
@@ -69,8 +73,8 @@ func TestSplitLongFilesMakesAtMostOnePartPerTest(t *testing.T) {
 		ids = append(ids, part...)
 	}
 	slices.Sort(ids)
-	if !slices.Equal(ids, []string{"tests/test_two.py::test_a", "tests/test_two.py::test_b"}) {
-		t.Errorf("test IDs = %v, want each test exactly once", ids)
+	if !slices.Equal(ids, []string{"tests/test_two.py", "tests/test_two.py::test_a"}) {
+		t.Errorf("lines = %v, want test_a's part and the rest of the file", ids)
 	}
 }
 
@@ -82,7 +86,7 @@ func TestSplitLongFilesAddsPartsUntilEachIsUnderTheThreshold(t *testing.T) {
 
 	// 18s under 10s makes two parts by count, but three tests of 6s can't
 	// be balanced into two parts under 10s.
-	split, _, _ := splitLongFiles(map[string]int{"tests/test_three.py": 18_000}, durations, 10*time.Second, lastPartComplement)
+	split, _, _ := splitLongFiles(map[string]int{"tests/test_three.py": 18_000}, durations, 10*time.Second)
 
 	if len(split) != 3 {
 		t.Fatalf("split = %v, want three parts of 6s", split)
@@ -104,7 +108,7 @@ func TestSplitLongFilesLeavesALongTestAPartOfItsOwn(t *testing.T) {
 
 	// 70s under 30s: the 60s test can't go under it, and doesn't make every
 	// other test a part of its own either.
-	split, _, _ := splitLongFiles(map[string]int{"tests/test_big.py": 70_000}, durations, 30*time.Second, lastPartComplement)
+	split, _, _ := splitLongFiles(map[string]int{"tests/test_big.py": 70_000}, durations, 30*time.Second)
 
 	if len(split) != 3 {
 		t.Errorf("split into %d parts, want 3: the long test alone and the rest in two", len(split))
@@ -121,7 +125,7 @@ func TestSplitLongFilesFindsThePartCountQuickly(t *testing.T) {
 	durations := map[string]map[string]int64{"tests/test_many.py": tests}
 	start := time.Now()
 
-	split, _, _ := splitLongFiles(map[string]int{"tests/test_many.py": 600_000}, durations, 100*time.Millisecond, lastPartComplement)
+	split, _, _ := splitLongFiles(map[string]int{"tests/test_many.py": 600_000}, durations, 100*time.Millisecond)
 
 	if len(split) != 10_000 {
 		t.Errorf("split into %d parts, want 10000", len(split))
@@ -135,7 +139,7 @@ func TestSplitLongFilesDoesNothingWithoutAThreshold(t *testing.T) {
 	weights := map[string]int{"tests/test_long.py": 90_000}
 	durations := map[string]map[string]int64{"tests/test_long.py": {"a": 1, "b": 1}}
 
-	split, lines, _ := splitLongFiles(weights, durations, 0, lastPartListed)
+	split, lines, _ := splitLongFiles(weights, durations, 0)
 
 	if !reflect.DeepEqual(split, weights) || lines != nil {
 		t.Errorf("split = %v, lines = %v, want the weights as they are", split, lines)
@@ -230,7 +234,7 @@ func TestSplitLongFilesMakesTheLastPartTheRestOfTheFile(t *testing.T) {
 		},
 	}
 
-	split, lines, listed := splitLongFiles(weights, durations, 40*time.Second, lastPartComplement)
+	split, lines, listed := splitLongFiles(weights, durations, 40*time.Second)
 
 	want := map[string]int{
 		"tests/test_long.py[1/3]": 40_000,
