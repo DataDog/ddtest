@@ -142,3 +142,37 @@ func TestPytestMarkersPluginReportsThatItLoadedBeforeAConftestFails(t *testing.T
 	require.NoError(t, err, string(output))
 	require.JSONEq(t, `{"collected":false}`, string(data))
 }
+
+// pytest skips pytest_collection_modifyitems, and with it the markers conftest hooks add, when it stops collecting
+// early, as with --maxfail, yet it still calls pytest_collection_finish. The plugin then reports that collection
+// didn't finish, so the source checks decide.
+func TestPytestMarkersPluginReportsCollectionThatStoppedEarly(t *testing.T) {
+	python := requirePytest(t)
+	project, plugin := t.TempDir(), t.TempDir()
+	write := func(directory, name, contents string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(directory, name)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(directory, name), []byte(contents), 0644))
+	}
+	write(plugin, pytestMarkersModule+".py", pytestMarkersScript)
+	write(project, "pytest.ini", "[pytest]\nmarkers =\n    subprocess: runs in a subprocess\n")
+	write(project, "tests/conftest.py", strings.Join([]string{
+		"import pytest",
+		"def pytest_collection_modifyitems(session, config, items):",
+		"    for item in items:",
+		`        if item.get_closest_marker("subprocess") is not None:`,
+		`            item.add_marker(pytest.mark.skipif(False, reason="datadog_itr_unskippable"))`,
+		"",
+	}, "\n"))
+	write(project, "tests/test_a.py", "import pytest\n@pytest.mark.subprocess\ndef test_marked(): pass\n")
+	write(project, "tests/test_b.py", "import missing_module\n")
+	write(project, "tests/test_c.py", "def test_plain(): pass\n")
+	report := filepath.Join(t.TempDir(), "markers.json")
+	command := exec.Command(python, "-m", "pytest", "--collect-only", "-q", "--maxfail=1", "-p", pytestMarkersModule, "tests")
+	command.Dir = project
+	command.Env = append(os.Environ(), "PYTHONPATH="+plugin, "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1", "PYTEST_ADDOPTS=", pytestMarkersReportEnv+"="+report)
+	output, err := command.CombinedOutput()
+	require.Error(t, err, string(output))
+	data, err := os.ReadFile(report)
+	require.NoError(t, err, string(output))
+	require.JSONEq(t, `{"collected":false}`, string(data), string(output))
+}

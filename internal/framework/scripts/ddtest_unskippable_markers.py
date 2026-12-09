@@ -47,19 +47,33 @@ def _is_unskippable(item):
     return any(marker.kwargs.get("reason") == _REASON for marker in item.iter_markers(name="skipif"))
 
 
+_modified = [False]
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_collection_modifyitems(session, config, items):
+    # pytest skips this hook when it stops collecting early, as with --maxfail, and still calls
+    # pytest_collection_finish; the markers the hook adds are then missing.
+    outcome = yield
+    _modified[0] = outcome.excinfo is None
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_collection_finish(session):
     # pytest calls this hook once pytest_collection_modifyitems has returned, so a modifyitems hook wrapper that adds
     # markers after its yield has run too; a trylast modifyitems hook would run before such a wrapper resumes. A
     # wrapper's start runs before every implementation, ddtrace's discovery among them, which writes the tests and
     # ends the session with pytest.exit.
-    items = session.items
-    _write_report(
-        session.config,
-        {
-            "collected": True,
-            "files": sorted({_item_file(item) for item in items}),
-            "unskippable": sorted({_item_file(item) for item in items if _is_unskippable(item)}),
-        },
-    )
+    if not _modified[0]:
+        _write_report(session.config, {"collected": False})
+    else:
+        items = session.items
+        _write_report(
+            session.config,
+            {
+                "collected": True,
+                "files": sorted({_item_file(item) for item in items}),
+                "unskippable": sorted({_item_file(item) for item in items if _is_unskippable(item)}),
+            },
+        )
     yield
