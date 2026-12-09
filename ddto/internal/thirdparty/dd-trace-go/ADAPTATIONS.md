@@ -3191,3 +3191,19 @@ Both provider fixture sets retain existing cases and add merge evidence, invalid
 merge revisions, and mixed-case SHA cases. `TestCIMergeCommitEvidence` rejects
 missing or invalid AppVeyor evidence and equal revisions.
 `TestAzurePullRequestHeadSHA` covers a mixed-case head and a missing source revision.
+
+## Local code coverage switch
+
+`DD_CIVISIBILITY_CODE_COVERAGE_ENABLED`, which defaults to `true`, can turn off
+the per-test coverage that the settings' `code_coverage` enables, as
+dd-trace-java's switch does: the effective setting is both of them, so `true`
+cannot enable coverage that the backend disabled. The pinned SDK reads no such
+variable. `ensureSettingsInitialization` in
+`integrations/civisibility_features.go` applies it with the other local
+overrides, after the settings load, and the constant is in
+`constants/env.go`. With the switch off, `gotesting/testing.go` does not start
+per-test coverage, and a binary built with Go's coverage flags still reports
+aggregate coverage. Test skipping, the skippable request and the coverage
+report upload keep their own settings. Checks:
+`TestEnsureSettingsInitializationCodeCoverageEnvironmentOverride` and
+`TestMiniCodeCoverageEnvironmentSwitch`.
