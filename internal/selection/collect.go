@@ -99,7 +99,8 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	if err != nil || target == nil {
 		return sealInventory(ctx, inventory, err)
 	}
-	collected, failedFiles, collectErr := target.collect(ctx, command.Argv)
+	collected, report, collectErr := target.collect(ctx, command.Argv)
+	failedFiles := inventoryCollectionErrors(report)
 	// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 	target.recordPackages(ctx, &inventory)
 	if collectErr != nil {
@@ -113,6 +114,11 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	}
 	target.recordConfigurations(ctx, &inventory)
 	inventory.Tests = collected
+	if report != nil {
+		// Beside the tests, which ddtrace's discovery writes without its static skips or the files that hold no
+		// other test: they stay out of the keys and the digest, and select doesn't read them.
+		inventory.CollectedFiles, inventory.StaticSkips = report.Files, report.StaticSkips
+	}
 	if len(failedFiles) > 0 {
 		// The tests of the files that collected stay, and the files that failed are named, so a planner can still
 		// use the inventory; the errors keep it incomplete, so select runs the command.
@@ -233,23 +239,27 @@ func (s *Selector) newCommandInventory(ctx context.Context, options Options, com
 	return inventory, &commandTarget{platform: commandPlatform, collector: collector, framework: fw.Name(), probed: probed}, nil
 }
 
-// collect collects argv's tests, and the files that failed to collect when the framework names them. A command that
-// failed keeps its tests only with the files that failed named.
-func (t *commandTarget) collect(ctx context.Context, argv []string) ([]testoptimization.Test, []InventoryCollectionError, error) {
+// collect collects argv's tests, with what the framework saw besides them when it reports that, and nil otherwise.
+// A command that failed keeps its tests only with the files that failed named.
+func (t *commandTarget) collect(ctx context.Context, argv []string) ([]testoptimization.Test, *framework.CollectionReport, error) {
 	collector, ok := t.collector.(framework.CommandCollector)
 	if !ok {
 		tests, err := t.collector.DiscoverCommand(ctx, argv, framework.RuntimeOptions{})
 		return tests, nil, err
 	}
-	tests, report, err := collector.CollectCommand(ctx, argv, framework.RuntimeOptions{})
+	return collector.CollectCommand(ctx, argv, framework.RuntimeOptions{})
+}
+
+// inventoryCollectionErrors are the files report names as failed to collect.
+func inventoryCollectionErrors(report *framework.CollectionReport) []InventoryCollectionError {
 	if report == nil {
-		return tests, nil, err
+		return nil
 	}
 	failed := make([]InventoryCollectionError, 0, len(report.Errors))
 	for _, collectionError := range report.Errors {
 		failed = append(failed, InventoryCollectionError{File: collectionError.File, Message: collectionError.Message})
 	}
-	return tests, failed, err
+	return failed
 }
 
 // collectionErrorsSummary names the files that failed to collect for the inventory's errors, the first few in full.

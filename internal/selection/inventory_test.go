@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/telemetry"
+	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -1002,4 +1003,105 @@ func TestCollectKeepsNoTestsWhenPytestFailedButNotOnAFile(t *testing.T) {
 	require.Empty(t, inventory.Tests)
 	require.Nil(t, inventory.CollectionErrors)
 	require.Contains(t, inventory.Errors[0], "full discovery failed")
+}
+
+// collectionReportWithAStaticSkip is what ddtest's collection report plugin writes when a second file holds only a
+// static skip, which ddtrace's discovery leaves out of the tests.
+const collectionReportWithAStaticSkip = `{"finished":true,"errors":[],"collected_files":["tests/test_actual.py","tests/test_skipped.py"],"static_skips":[{"name":"test_skipped","suite":"skipped-suite","module":"actual.module","parameters":"","suiteSourceFile":"tests/test_skipped.py"}]}`
+
+// collectionReportWithAFailedFileAndAStaticSkip adds a file that failed to collect to the report above.
+const collectionReportWithAFailedFileAndAStaticSkip = `{"finished":true,"errors":[{"file":"tests/test_broken.py","message":"ModuleNotFoundError: No module named 'missing'"}],"collected_files":["tests/test_actual.py","tests/test_skipped.py"],"static_skips":[{"name":"test_skipped","suite":"skipped-suite","module":"actual.module","parameters":"","suiteSourceFile":"tests/test_skipped.py"}]}`
+
+func TestCollectRecordsTheCollectedFilesAndStaticSkips(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	options := Options{Job: "unit", EnvHash: "py312", Image: "sha256:image"}
+	collect := func(t *testing.T, output, report string) Inventory {
+		t.Helper()
+		installCommandCollector(t, "0")
+		if report != "" {
+			planTestFile(t, "collection-report.json", report)
+		} else {
+			require.NoError(t, os.RemoveAll("collection-report.json"))
+		}
+		collected := options
+		collected.Output = output
+		require.NoError(t, newFixtureSelector(t).Collect(t.Context(), collected, io.Discard))
+		return readFixtureInventory(t, output)
+	}
+
+	// Without a report, as when the plugin didn't load, the fields are left out.
+	without := collect(t, "without.json.gz", "")
+	require.True(t, without.Complete)
+	require.Nil(t, without.CollectedFiles)
+	require.Nil(t, without.StaticSkips)
+
+	with := collect(t, "with.json.gz", collectionReportWithAStaticSkip)
+	require.True(t, with.Complete)
+	require.Equal(t, []string{"tests/test_actual.py", "tests/test_skipped.py"}, with.CollectedFiles)
+	require.Equal(t, []testoptimization.Test{{Name: "test_skipped", Suite: "skipped-suite", Module: "actual.module", SuiteSourceFile: "tests/test_skipped.py"}}, with.StaticSkips)
+	require.Equal(t, without.Tests, with.Tests, "the static skip stays out of the tests")
+
+	// The fields stay out of the keys and the digest.
+	require.Equal(t, without.Keys, with.Keys)
+	require.Equal(t, fingerprintKeys(t, options), with.Keys)
+	require.Equal(t, without.CasesSHA256, with.CasesSHA256)
+	require.Equal(t, without.Counts, with.Counts)
+	require.Equal(t, without.Inputs, with.Inputs)
+
+	// An empty list says the plugin saw none, and a static skip list it couldn't name is left out.
+	none := collect(t, "none.json.gz", `{"finished":true,"errors":[],"collected_files":["tests/test_actual.py"],"static_skips":[]}`)
+	require.NotNil(t, none.StaticSkips)
+	require.Empty(t, none.StaticSkips)
+	require.JSONEq(t, `[]`, string(rawInventoryFields(t, "none.json.gz")["static_skips"]))
+	unknown := collect(t, "unknown.json.gz", `{"finished":true,"errors":[],"collected_files":["tests/test_actual.py"],"static_skips":null}`)
+	require.Equal(t, []string{"tests/test_actual.py"}, unknown.CollectedFiles)
+	require.Nil(t, unknown.StaticSkips)
+	require.NotContains(t, rawInventoryFields(t, "unknown.json.gz"), "static_skips")
+	require.Equal(t, with.Keys, unknown.Keys)
+}
+
+// rawInventoryFields are the top-level fields of the inventory at path, as written.
+func rawInventoryFields(t *testing.T, path string) map[string]json.RawMessage {
+	t.Helper()
+	data, err := readInventoryBytes(path)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &fields))
+	return fields
+}
+
+func TestSelectDecidesAsBeforeWithTheCollectedFilesAndStaticSkips(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installCommandCollector(t, "0")
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "without.json.gz"}, io.Discard))
+	planTestFile(t, "collection-report.json", collectionReportWithAStaticSkip)
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "with.json.gz"}, io.Discard))
+	require.NotEmpty(t, readFixtureInventory(t, "with.json.gz").StaticSkips)
+	without, err := selectFromInventories(t, "without.json.gz")
+	require.NoError(t, err)
+	with, err := selectFromInventories(t, "with.json.gz")
+	require.NoError(t, err)
+	require.Equal(t, "skip", without.Jobs[0].Decision, "Datadog skips every test the inventory holds")
+	require.Equal(t, without.Jobs[0].Decision, with.Jobs[0].Decision)
+	require.Equal(t, without.Commands[0].Decision, with.Commands[0].Decision)
+	require.Equal(t, without.Commands[0].Reason, with.Commands[0].Reason)
+
+	// An incomplete inventory still runs, whatever else it lists.
+	installCommandCollector(t, "2")
+	planTestFile(t, "collection-report.json", collectionReportWithAFailedFileAndAStaticSkip)
+	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "failed.json.gz"}, io.Discard))
+	failed := readFixtureInventory(t, "failed.json.gz")
+	require.False(t, failed.Complete)
+	require.Equal(t, []string{"tests/test_actual.py", "tests/test_skipped.py"}, failed.CollectedFiles)
+	require.NotEmpty(t, failed.StaticSkips)
+	require.Equal(t, readFixtureInventory(t, "with.json.gz").Keys, failed.Keys)
+	selection, err := selectFromInventories(t, "failed.json.gz")
+	require.NoError(t, err)
+	require.Equal(t, "run", selection.Commands[0].Decision)
+	require.Contains(t, selection.Commands[0].Reason, "1 file failed to collect: tests/test_broken.py")
+	require.Equal(t, "run", selection.Jobs[0].Decision)
 }

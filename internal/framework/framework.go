@@ -40,6 +40,12 @@ type CommandCollector interface {
 type CollectionReport struct {
 	// Errors are the files that failed to collect, each with the framework's message.
 	Errors []CollectionError
+	// Files are the files the framework collected at least one test from, relative to the directory the command
+	// ran in and sorted, including files whose tests are all skipped or deselected. Nil when not reported.
+	Files []string
+	// StaticSkips are the tests the discovery leaves out of its tests because they are skipped whatever runs, in
+	// the discovery's own records. Nil when the discovery couldn't name them.
+	StaticSkips []testoptimization.Test
 }
 
 // CollectionError is a file that failed to collect, relative to the directory the command ran in, and the

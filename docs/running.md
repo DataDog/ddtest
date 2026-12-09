@@ -1081,7 +1081,8 @@ It writes one inventory per command and environment, as gzipped JSON, and prints
 The file is written to a temporary name and renamed when complete, so it is either complete or absent, and a failed collection leaves an existing file in place.
 While pytest collects, `collect` loads a plugin of its own through `PYTEST_PLUGINS` and `PYTHONPATH` that names the files that fail to collect, with pytest's message.
 Their names go to `collection_errors`, the tests of the other files stay in the inventory, and the inventory stays incomplete, so `select` runs the command.
-The plugin only observes collection, and its variables stay out of the environment key.
+The plugin also lists the files pytest collected from in `collected_files`, and the tests that are skipped whatever runs in `static_skips`, both of which ddtrace's discovery leaves out of `tests`; `select` doesn't read either.
+The plugin only observes collection, and its variables stay out of the environment key; the three fields stay out of the keys and the digest.
 When pytest fails and the plugin didn't load, for example because the command's Python ignores `PYTHONPATH` (`python -I`), `collect` collects again without it, and a failure keeps no tests, as before.
 `collect` turns off the instrumentation telemetry of the command it collects.
 With `DD_API_KEY` set, `collect` uploads the checkout's git metadata to Datadog while it collects, as `plan` does; this is the only request it sends, and a failed upload is a warning.
@@ -1111,6 +1112,8 @@ Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metad
 | `unskippable_files` | The test files that carry an unskippable marker, or whose `conftest.py` files do. |
 | `counts`, `cases_sha256` | The number of test files and tests, and the sha256 of the canonical JSON of `tests` and `unskippable_files`. |
 | `collection_errors` | Only when files failed to collect: each file, relative to the repository root, and pytest's message. `tests` then holds the tests of the files that collected, and `complete` stays `false`, so `select` runs the command. |
+| `collected_files` | Every file pytest collected at least one test from, relative to the repository root and sorted, including files whose tests are all skipped or deselected, which `tests` leaves out. Absent when ddtest's plugin didn't load. |
+| `static_skips` | The tests ddtrace's discovery leaves out of `tests` because a `skip` marker, or a `skipif` whose condition isn't a string and is true, skips them whatever runs, in the records of `tests`. Absent when the plugin didn't load or the installed ddtrace lacks the functions its discovery uses. |
 
 `env` leaves out two kinds of variables:
 

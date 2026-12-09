@@ -81,7 +81,8 @@ func (p *PyTest) CollectCommand(ctx context.Context, argv []string, options Runt
 }
 
 // readCollectionReport reads the plugin's report: nil when the plugin never loaded, and whether the session that
-// wrote it finished.
+// wrote it finished. Its files and static skips stay nil when the report has none, as null or left out, and empty
+// when it lists none.
 func readCollectionReport(path string) (*CollectionReport, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -91,8 +92,10 @@ func readCollectionReport(path string) (*CollectionReport, bool, error) {
 		return nil, false, fmt.Errorf("read collection report: %w", err)
 	}
 	var written struct {
-		Finished bool              `json:"finished"`
-		Errors   []CollectionError `json:"errors"`
+		Finished       bool                    `json:"finished"`
+		Errors         []CollectionError       `json:"errors"`
+		CollectedFiles []string                `json:"collected_files"`
+		StaticSkips    []testoptimization.Test `json:"static_skips"`
 	}
 	if err := json.Unmarshal(data, &written); err != nil {
 		return nil, false, fmt.Errorf("parse collection report: %w", err)
@@ -100,7 +103,7 @@ func readCollectionReport(path string) (*CollectionReport, bool, error) {
 	if written.Errors == nil {
 		written.Errors = []CollectionError{}
 	}
-	return &CollectionReport{Errors: written.Errors}, written.Finished, nil
+	return &CollectionReport{Errors: written.Errors, Files: written.CollectedFiles, StaticSkips: written.StaticSkips}, written.Finished, nil
 }
 
 // prependToEnvList puts value first in the list variable key of env, or of the process environment when env does

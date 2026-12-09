@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/stretchr/testify/require"
 )
 
@@ -147,4 +148,36 @@ func TestPyTestCollectCommandPropagatesEnvironmentErrors(t *testing.T) {
 	require.ErrorIs(t, err, failure)
 	_, _, err = pytest.CollectCommand(t.Context(), nil, RuntimeOptions{})
 	require.ErrorContains(t, err, "requires a command")
+}
+
+func TestPyTestCollectCommandReadsTheCollectedFilesAndStaticSkips(t *testing.T) {
+	skipped := testoptimization.Test{Name: "test_skipped", Suite: "check_skipped.py", Module: "checks", Parameters: "", SuiteSourceFile: "checks/check_skipped.py"}
+	for _, scenario := range []struct {
+		name        string
+		report      string
+		files       []string
+		staticSkips []testoptimization.Test
+	}{
+		{name: "both listed", report: `{"finished":true,"errors":[],"collected_files":["checks/check_case.py","checks/check_skipped.py"],"static_skips":[{"name":"test_skipped","suite":"check_skipped.py","module":"checks","parameters":"","suiteSourceFile":"checks/check_skipped.py"}]}`,
+			files: []string{"checks/check_case.py", "checks/check_skipped.py"}, staticSkips: []testoptimization.Test{skipped}},
+		// An empty list says there are none, unlike a list left out.
+		{name: "none of either", report: `{"finished":true,"errors":[],"collected_files":[],"static_skips":[]}`, files: []string{}, staticSkips: []testoptimization.Test{}},
+		// A ddtrace without the functions its discovery uses can't name the static skips.
+		{name: "static skips unknown", report: `{"finished":true,"errors":[],"collected_files":["checks/check_case.py"],"static_skips":null}`, files: []string{"checks/check_case.py"}},
+		{name: "neither reported", report: `{"finished":true,"errors":[]}`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			executor := &collectionExecutor{run: func(_ int, env map[string]string) error {
+				writeCollectionFile(t, env["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"], collectedCaseTest)
+				writeCollectionFile(t, env[collectionReportEnvVar], scenario.report)
+				return nil
+			}}
+			pytest := &PyTest{platform: &testPlatform{}, executor: executor}
+			tests, report, err := pytest.CollectCommand(t.Context(), []string{"python", "-m", "pytest"}, RuntimeOptions{})
+			require.NoError(t, err)
+			require.Len(t, tests, 1, "the static skips stay out of the tests")
+			require.Equal(t, &CollectionReport{Errors: []CollectionError{}, Files: scenario.files, StaticSkips: scenario.staticSkips}, report)
+		})
+	}
 }

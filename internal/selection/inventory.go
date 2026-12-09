@@ -69,6 +69,16 @@ type Inventory struct {
 	// the inventory incomplete, so select still runs the command; a planner may read the tests. The keys and the
 	// digest don't cover it.
 	CollectionErrors []InventoryCollectionError `json:"collection_errors,omitempty"`
+	// CollectedFiles are the files the framework collected at least one test from, relative to the repository root
+	// and sorted, including files whose tests are all skipped or deselected, which Tests leaves out. Left out when
+	// the framework didn't report them, and empty when it collected nothing.
+	CollectedFiles []string `json:"collected_files,omitzero"`
+	// StaticSkips are the tests ddtrace's discovery leaves out of Tests because a skip marker, or a skipif whose
+	// condition isn't a string and is true, skips them whatever runs, in Tests' records. Left out when they couldn't
+	// be named, for example with a ddtrace that lacks the functions its discovery uses, and empty when there are
+	// none. Select doesn't read them or CollectedFiles; like CollectionErrors, the keys and the digest don't cover
+	// them.
+	StaticSkips []testoptimization.Test `json:"static_skips,omitzero"`
 }
 
 // InventoryCollectionError is a file that failed to collect, relative to the repository root, and the framework's

@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
+	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/stretchr/testify/require"
 )
 
@@ -180,4 +182,76 @@ func TestPyTestCollectCommandNamesTheFilesThatFailed(t *testing.T) {
 			requireTestSources(t, tests, []string{"checks/check_case.py"})
 		})
 	}
+}
+
+// TestPyTestCollectCommandListsTheFilesAndStaticSkips collects with real pytest and ddtrace a project with static
+// skips, a file whose tests are all skipped and a file the command deselects. ddtest's plugin lists every file pytest
+// collected from, and names the static skips as ddtrace's discovery names its tests: the same project without the
+// skip markers yields exactly the static skips as extra tests.
+func TestPyTestCollectCommandListsTheFilesAndStaticSkips(t *testing.T) {
+	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
+	resetSettingsAfterTest(t)
+	collect := func(t *testing.T, markers bool) ([]testoptimization.Test, *framework.CollectionReport) {
+		t.Helper()
+		skip, skipif, skipifString := "", "", ""
+		if markers {
+			skip, skipif, skipifString = "@pytest.mark.skip\n", "@pytest.mark.skipif(True, reason='static')\n", "@pytest.mark.skipif('False', reason='evaluated as it runs')\n"
+		}
+		root := t.TempDir()
+		writeFixture(t, root, "pytest.ini", "[pytest]\npython_files=check_*.py\n")
+		writeFixture(t, root, "checks/check_case.py", "import pytest\n\n"+
+			"def test_case():\n    raise AssertionError('test body executed')\n\n"+
+			skip+"def test_skipped():\n    pass\n\n"+
+			skipif+"def test_skipped_if():\n    pass\n\n"+
+			skipifString+"def test_skipped_if_string():\n    pass\n\n"+
+			skip+"@pytest.mark.parametrize('value', [1, 2])\ndef test_parametrized(value):\n    pass\n")
+		writeFixture(t, root, "checks/check_all_skipped.py", "import pytest\n\n"+skip+"def test_all_skipped():\n    pass\n")
+		writeFixture(t, root, "checks/check_dropme.py", "def test_deselected():\n    pass\n")
+		t.Chdir(root)
+		pytest := framework.NewPytest(platform.NewPython())
+		options := framework.RuntimeOptions{Env: map[string]string{
+			"PYTEST_ADDOPTS":                       "--ddtrace --import-mode=importlib",
+			"PYTEST_PLUGINS":                       "",
+			"DD_INSTRUMENTATION_TELEMETRY_ENABLED": "false",
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		tests, report, err := pytest.CollectCommand(ctx, []string{python, "-m", "pytest", "-k", "not dropme", "checks"}, options)
+		require.NoError(t, err)
+		require.NotNil(t, report)
+		require.Empty(t, report.Errors)
+		return tests, report
+	}
+	identity := func(test testoptimization.Test) string {
+		return test.SuiteSourceFile + "|" + test.Module + "|" + test.Suite + "|" + test.Name + "|" + test.Parameters
+	}
+	identities := func(tests []testoptimization.Test) []string {
+		names := make([]string, 0, len(tests))
+		for _, test := range tests {
+			names = append(names, identity(test))
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	tests, report := collect(t, true)
+	require.Equal(t, []string{"checks/check_all_skipped.py", "checks/check_case.py", "checks/check_dropme.py"}, report.Files,
+		"a file whose tests are all skipped or deselected is still a file pytest collected from")
+	for _, test := range tests {
+		require.Equal(t, "checks/check_case.py", test.SuiteSourceFile)
+	}
+	staticSkips := make([]string, 0, len(report.StaticSkips))
+	for _, test := range report.StaticSkips {
+		staticSkips = append(staticSkips, test.Name)
+	}
+	slices.Sort(staticSkips)
+	require.Equal(t, []string{"test_all_skipped", "test_parametrized[1]", "test_parametrized[2]", "test_skipped", "test_skipped_if"}, staticSkips,
+		"a skipif whose condition is a string runs, and a deselected test is no static skip")
+
+	unmarked, unmarkedReport := collect(t, false)
+	require.Equal(t, report.Files, unmarkedReport.Files)
+	require.NotNil(t, unmarkedReport.StaticSkips)
+	require.Empty(t, unmarkedReport.StaticSkips)
+	require.Equal(t, identities(unmarked), identities(append(slices.Clone(tests), report.StaticSkips...)),
+		"the static skips are the tests ddtrace's discovery would have written without the markers, in its records")
 }
