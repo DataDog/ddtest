@@ -302,7 +302,7 @@ func comparableCIWireEvents(want, got []map[string]any) ([]string, []string, err
 		b, err := sessionOnlyCIWireEvents(got, false)
 		return a, b, err
 	}
-	return ciWireEvents(want), ciWireEvents(got), nil
+	return ciWireEvents(withSpecHierarchyStatus(want)), ciWireEvents(got), nil
 }
 
 func TestCIComparatorSessionOnlySelection(t *testing.T) {
@@ -559,7 +559,7 @@ func TestMiniCIConfigurationWireParity(t *testing.T) {
 			if a, b := ciWireMetadata(t, want), ciWireMetadata(t, got); a != b {
 				t.Fatalf("metadata SDK %s MINI %s", a, b)
 			}
-			if a, b := ciWireEvents(want.events), ciWireEvents(got.events); !reflect.DeepEqual(a, b) {
+			if a, b := ciWireEvents(withSpecHierarchyStatus(want.events)), ciWireEvents(got.events); !reflect.DeepEqual(a, b) {
 				t.Fatalf("CI events SDK %v MINI %v", a, b)
 			}
 			validateMiniHierarchy(t, want)
@@ -696,7 +696,7 @@ func TestMiniParallelAndRetryCoverageAttribution(t *testing.T) {
 				if len(b) != 1 || b[0] != "TestCoverageRetry retry=false status=fail "+expectedBitmaps["CoverageRetryFirst"] {
 					t.Fatalf("retry coverage leaked or initial attempt missing: %v", b)
 				}
-				assertMiniEquivalent(t, execution{code: 0, events: normalizedEvents(want.events)}, execution{code: 0, events: normalizedEvents(got.events)})
+				assertMiniEquivalent(t, execution{code: 0, events: normalizedEvents(withSpecHierarchyStatus(want.events))}, execution{code: 0, events: normalizedEvents(got.events)})
 			} else {
 				first := "TestCoverageParallelFirst retry=false status=pass " + expectedBitmaps["CoverageFirst"]
 				second := "TestCoverageParallelSecond retry=false status=pass " + expectedBitmaps["CoverageSecond"]

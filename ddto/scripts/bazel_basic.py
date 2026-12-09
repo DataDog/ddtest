@@ -372,8 +372,9 @@ def main():
         compare_with_cli(args, workspace, summaries)
         # This target is manual so wildcard/parity runs retain their existing
         # corpus. A passing two-second test must not be killed by its EFD
-        # repetitions under Bazel's unchanged five-second outer timeout.
-        deadline_flags = ("--nocache_test_results", "--test_timeout=5", "--test_output=errors")
+        # repetitions under Bazel's unchanged ten-second outer timeout, whose
+        # last five seconds Mini leaves for teardown.
+        deadline_flags = ("--nocache_test_results", "--test_timeout=10", "--test_output=errors")
         bazel.run("test", *deadline_flags, "--test_env=DEADLINE_FAIL_SECOND=false", "//efd:deadline_test")
         events = payload_events(Path(bazel.info("bazel-testlogs")) / "efd/deadline_test/test.outputs")
         samples = [event for event in events if event["type"] == "test"]

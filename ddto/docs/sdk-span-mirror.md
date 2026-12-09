@@ -98,7 +98,9 @@ the final operation, service, resource, type, times, errors, tags and applicatio
 metrics. When the SDK span keeps its own trace, the copy also records
 `apm.trace_id` and `apm.span_id` for diagnosis. Mini owns the CI hierarchy,
 origin and runtime identity; SDK sampling and APM control metrics are omitted
-from the copy.
+from the copy. The copy sends no hierarchy IDs, which the test-cycle schema
+rejects on span events: its trace ties it to the test, as the SDK's own CI
+spans do.
 
 Capture runs at the exit of SDK `finish`, while the span lock still protects
 its data. It includes field updates after trace bookkeeping and later SDK

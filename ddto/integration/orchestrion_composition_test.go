@@ -112,6 +112,10 @@ func TestMiniOrchestrionComposition(t *testing.T) {
 			}
 			caseTC.Env = []string{"POC_EXPECT_APM_WEAVING=true"}
 			got, composed := runParityCase(t, dir, bin, caseTC)
+			if variant.name == "sdk-wrapper" {
+				// This side is the SDK too, so it sends no suite or module status.
+				got.events = withSpecHierarchyStatus(got.events)
+			}
 			assertParityCase(t, caseTC, baselineReceiver, got, baselineExecution, composed)
 			if variant.name != "sdk-wrapper" {
 				assertComposedAPMDelivery(t, dir, bin)
