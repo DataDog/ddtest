@@ -249,7 +249,9 @@ func (p *PyTest) SupportsTestFilter(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	output, err := p.executor.CombinedOutput(ctx, command, append(slices.Clone(args), "--help", "--noconftest", "--no-ddtrace"), env)
+	// The flags go before an end of options in a command override, such as
+	// "pytest -- tests/", which would make them file names.
+	output, err := p.executor.CombinedOutput(ctx, command, WithFrameworkOptions(command, args, "pytest", "--help", "--noconftest", "--no-ddtrace"), env)
 	if err != nil {
 		return false, fmt.Errorf("run pytest --help: %w", err)
 	}

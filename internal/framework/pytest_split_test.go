@@ -225,6 +225,12 @@ func TestPyTest_SupportsTestFilter(t *testing.T) {
 			want:     true,
 			wantCall: []string{"poetry", "run", "pytest", "--help", "--noconftest", "--no-ddtrace"},
 		},
+		"command override with an end of options": {
+			override: []string{"python", "-m", "pytest", "--", "tests/test_long.py"},
+			output:   "--ddtrace-test-filter=PATH",
+			want:     true,
+			wantCall: []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace", "--", "tests/test_long.py"},
+		},
 		"pytest failed": {
 			err:      errors.New("exit status 4"),
 			wantErr:  true,
