@@ -231,6 +231,12 @@ func TestPyTest_SupportsTestFilter(t *testing.T) {
 			want:     true,
 			wantCall: []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace", "--", "tests/test_long.py"},
 		},
+		"wrapper forwarding its arguments to pytest": {
+			override: []string{"tox", "-e", "py", "--"},
+			output:   "--ddtrace-test-filter=PATH",
+			want:     true,
+			wantCall: []string{"tox", "-e", "py", "--", "--help", "--noconftest", "--no-ddtrace"},
+		},
 		"pytest failed": {
 			err:      errors.New("exit status 4"),
 			wantErr:  true,

@@ -249,13 +249,28 @@ func (p *PyTest) SupportsTestFilter(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// The flags go before an end of options in a command override, such as
-	// "pytest -- tests/", which would make them file names.
-	output, err := p.executor.CombinedOutput(ctx, command, WithFrameworkOptions(command, args, "pytest", "--help", "--noconftest", "--no-ddtrace"), env)
+	output, err := p.executor.CombinedOutput(ctx, command, testFilterProbeArgs(command, args), env)
 	if err != nil {
 		return false, fmt.Errorf("run pytest --help: %w", err)
 	}
 	return strings.Contains(string(output), testFilterOption), nil
+}
+
+// testFilterProbeArgs adds pytest's help flags to a command's arguments. When
+// the command visibly runs pytest, the flags go before pytest's end of
+// options, as in "python -m pytest -- tests/", which would make them file
+// names. Otherwise the command is a wrapper that forwards its arguments to
+// pytest, such as "tox -e py --", and the flags go last, after the wrapper's
+// own end of options.
+func testFilterProbeArgs(command string, args []string) []string {
+	flags := []string{"--help", "--noconftest", "--no-ddtrace"}
+	runsPytest := frameworkExecutableName(command) == "pytest" || slices.ContainsFunc(args, func(arg string) bool {
+		return frameworkExecutableName(arg) == "pytest" || arg == "-mpytest"
+	})
+	if runsPytest {
+		return WithFrameworkOptions(command, args, "pytest", flags...)
+	}
+	return append(slices.Clone(args), flags...)
 }
 
 // exitCode is the exit code of a command that exited with one, or -1.
