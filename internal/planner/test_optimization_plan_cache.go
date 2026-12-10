@@ -14,17 +14,22 @@ type testOptimizationPlanCache struct {
 	SuitesBySourceFile      map[string][]testSuiteKey                       `json:"suitesBySourceFile"`
 	TestFileWeights         map[string]int                                  `json:"testFileWeights"`
 	TestFileDurationSources map[string]testFileDurationSource               `json:"testFileDurationSources"`
-	RunInfo                 runmetadata.RunInfo                             `json:"runInfo"`
-	PlanMetadata            PlanMetadata                                    `json:"planMetadata"`
+	// SplitParts are the parts of the files the plan split by test: TestFileWeights keeps whole files.
+	SplitParts   map[string]splitPart `json:"splitParts,omitempty"`
+	RunInfo      runmetadata.RunInfo  `json:"runInfo"`
+	PlanMetadata PlanMetadata         `json:"planMetadata"`
 }
 
-func (tp *TestPlanner) storeTestOptimizationPlanCache() error {
+// storeTestOptimizationPlanCache stores the plan cache with testFileWeights,
+// the weights of whole files, and the parts of the files the plan split.
+func (tp *TestPlanner) storeTestOptimizationPlanCache(testFileWeights map[string]int) error {
 	cache := testOptimizationPlanCache{
 		TestSuiteDurations:      tp.testSuiteDurations,
 		SuiteAggregates:         tp.suiteAggregates,
 		SuitesBySourceFile:      tp.suitesBySourceFile,
-		TestFileWeights:         tp.testFileWeights,
+		TestFileWeights:         testFileWeights,
 		TestFileDurationSources: tp.testFileDurationSources,
+		SplitParts:              tp.splitParts,
 		RunInfo:                 tp.runInfo,
 		PlanMetadata:            tp.planMetadata,
 	}
@@ -57,6 +62,7 @@ func (tp *TestPlanner) restoreTestOptimizationPlanCache() error {
 	tp.suitesBySourceFile = cache.SuitesBySourceFile
 	tp.testFileWeights = cache.TestFileWeights
 	tp.testFileDurationSources = cache.TestFileDurationSources
+	tp.splitParts = cache.SplitParts
 	tp.runInfo = cache.RunInfo
 	tp.planMetadata = cache.PlanMetadata
 	tp.planLoaded = true

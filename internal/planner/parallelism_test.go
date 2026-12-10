@@ -399,3 +399,20 @@ func TestCalculateParallelRunnerSplit_BasenameAffinityScoresSplitCreation(t *tes
 		}
 	}
 }
+
+func TestCountTestFilesCountsASplitFileOnce(t *testing.T) {
+	units := map[string]int{"tests/test_a.py[1/2]": 1, "tests/test_a.py[2/2]": 1, "tests/test_b.py": 1}
+	if got := countTestFiles(units); got != 2 {
+		t.Errorf("countTestFiles = %d, want 2", got)
+	}
+}
+
+func TestFullySkippedTestFilesCountsASplitFileAsRun(t *testing.T) {
+	tp := &TestPlanner{
+		testFiles:       map[string]struct{}{"tests/test_a.py": {}, "tests/test_b.py": {}, "tests/test_skipped.py": {}},
+		testFileWeights: map[string]int{"tests/test_a.py[1/2]": 1, "tests/test_a.py[2/2]": 1, "tests/test_b.py": 1},
+	}
+	if got := tp.fullySkippedTestFiles(); got != 1 {
+		t.Errorf("fullySkippedTestFiles = %d, want 1", got)
+	}
+}

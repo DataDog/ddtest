@@ -39,6 +39,17 @@ func TestReadDurationsFile(t *testing.T) {
 	}}}, file.TestSuites)
 }
 
+func TestReadDurationsFileReadsTheFilesSection(t *testing.T) {
+	path := writeDurationsFile(t, `{"files":{"tests/test_a.py":{"test_x":1500000000,"TestC::test_m":200000000}}}`)
+
+	file, err := readDurationsFile(path)
+
+	require.NoError(t, err)
+	require.Nil(t, file.TestSuites)
+	require.Nil(t, file.suiteDurations(), "a file with only files must leave suite durations to Datadog")
+	require.Equal(t, map[string]map[string]int64{"tests/test_a.py": {"test_x": 1500000000, "TestC::test_m": 200000000}}, file.testDurations())
+}
+
 func TestReadDurationsFileRejectsUnusableFiles(t *testing.T) {
 	for name, content := range map[string]string{
 		"invalid JSON":       `{"test_suites":`,
@@ -50,6 +61,10 @@ func TestReadDurationsFileRejectsUnusableFiles(t *testing.T) {
 		"wrong suites shape": `{"test_suites":{"module":["suite"]}}`,
 		"null module":        `{"test_suites":{"module":null}}`,
 		"null suite":         `{"test_suites":{"module":{"suite":null}}}`,
+		"null files":         `{"files":null}`,
+		"wrong files shape":  `{"files":{"tests/test_a.py":["test_x"]}}`,
+		"null file":          `{"files":{"tests/test_a.py":null}}`,
+		"two granularities":  `{"files":{"tests/test_a.py":{"test_f":1,"test_f[1]":2}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := readDurationsFile(writeDurationsFile(t, content))
@@ -113,6 +128,34 @@ func TestTestPlanner_PreparePlanningData_UsesDurationsFile(t *testing.T) {
 	tags := []string{"platform:ruby", "framework:rspec", "test_skipping_mode:test", "discovery_mode:full", "tia_enabled:true"}
 	require.Equal(t, float64(1), telemetryClient.value("ddtest.planning.test_file_durations", append(tags, "source:file")...))
 	require.Zero(t, telemetryClient.value("ddtest.planning.test_file_durations", append(tags, "source:backend")...))
+}
+
+func TestTestPlanner_PreparePlanningData_FetchesSuiteDurationsWithOnlyFiles(t *testing.T) {
+	useDurationsFile(t, writeDurationsFile(t, `{"files":{"test/file1_test.rb":{"test1":7000000}}}`))
+	mockFramework := &MockFramework{
+		FrameworkName:    "rspec",
+		TestPatternValue: "test/**/*_test.rb",
+		TestFiles:        []string{"test/file1_test.rb"},
+		Tests: []testoptimization.Test{
+			{Module: "rspec", Suite: "TestSuite1", Name: "test1", SuiteSourceFile: "test/file1_test.rb"},
+		},
+	}
+	mockPlatform := &MockPlatform{PlatformName: "ruby", Tags: map[string]string{"platform": "ruby"}, Framework: mockFramework}
+	client := &MockTestOptimizationClient{
+		Settings: testOptimizationSettings(true, true, false),
+		Durations: map[string]map[string]api.TestSuiteDurationInfo{"rspec": {"TestSuite1": {
+			SourceFile: "test/file1_test.rb",
+			Duration:   api.DurationPercentiles{P50: "1000000000", P90: "1000000000"},
+		}}},
+	}
+	planner := NewWithDependencies(mockPlatform, mockFramework, client, newDefaultMockCIProviderDetector())
+
+	require.NoError(t, planner.PreparePlanningData(t.Context()))
+
+	require.True(t, client.DurationsCalled, "a durations file with only files must still fetch suite durations")
+	weight, ok := planner.testFileWeight("test/file1_test.rb")
+	require.True(t, ok)
+	require.Equal(t, 1000, weight, "file weight should come from Datadog's p50")
 }
 
 func TestSuiteSelectionDoesNotReadTheDurationsFile(t *testing.T) {

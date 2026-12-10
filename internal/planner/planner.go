@@ -97,6 +97,15 @@ type TestPlanner struct {
 	collected *CollectedTests
 	// durationsFile, when set, holds the durations planning uses instead of fetching them.
 	durationsFile *durationsFile
+	// splitLines maps the parts of long files split by test
+	// (--split-files-over) to the test IDs their runner gets.
+	splitLines map[string][]string
+	// splitListed maps each split pytest file to the test IDs of its parts
+	// but the last (see splitLongFiles).
+	splitListed map[string][]string
+	// splitParts are the parts of split files with their weights and lines,
+	// which the plan cache keeps for the local workers of a CI node.
+	splitParts map[string]splitPart
 }
 
 const (
@@ -223,11 +232,16 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 		return errcode.WithCode(errcode.PlanMetadataWriteFailed, err)
 	}
 
-	if err := tp.storeTestOptimizationPlanCache(); err != nil {
+	// The artifact and the plan cache keep whole files; the split and the
+	// report see the parts of long files, and the cache keeps the parts too.
+	wholeFileWeights := tp.testFileWeights
+	tp.splitLongTestFiles(ctx)
+
+	if err := tp.storeTestOptimizationPlanCache(wholeFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanCacheWriteFailed, fmt.Errorf("failed to store test optimization plan cache: %w", err))
 	}
 
-	if err := writeTestFilesArtifact(tp.testFileWeights); err != nil {
+	if err := writeTestFilesArtifact(wholeFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanTestFilesWriteFailed, err)
 	}
 
@@ -578,10 +592,7 @@ func (tp *TestPlanner) recordPlanningTelemetry(selection splitSelection) {
 		}
 	}
 
-	fullySkippedTestFiles := len(tp.testFiles) - len(tp.testFileWeights)
-	if fullySkippedTestFiles < 0 {
-		fullySkippedTestFiles = 0
-	}
+	fullySkippedTestFiles := tp.fullySkippedTestFiles()
 
 	telemetry.Planning(tp.telemetryClient, telemetry.PlanningMetrics{
 		Attributes: telemetry.PlanningAttributes{
@@ -591,10 +602,10 @@ func (tp *TestPlanner) recordPlanningTelemetry(selection splitSelection) {
 			DiscoveryMode:    telemetry.TestDiscoveryMode(tp.reportStats.discoveryMode),
 			TIAEnabled:       tp.tiaSkippingEnabled,
 		},
-		DecisionReason:            planningDecisionReason(selection, len(tp.testFileWeights)),
+		DecisionReason:            planningDecisionReason(selection, countTestFiles(tp.testFileWeights)),
 		TargetStatus:              planningTargetStatus(selection),
 		DiscoveredTestFiles:       len(tp.testFiles),
-		RunnableTestFiles:         len(tp.testFileWeights),
+		RunnableTestFiles:         countTestFiles(tp.testFileWeights),
 		FullySkippedTestFiles:     fullySkippedTestFiles,
 		BackendDurationTestFiles:  backendDurationTestFiles,
 		FileDurationTestFiles:     fileDurationTestFiles,
