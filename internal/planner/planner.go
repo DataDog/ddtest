@@ -369,6 +369,7 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	var skipMatcher skippableMatcher
 	var discoveredTestFiles []string
 	var discoveredTests []testoptimization.Test
+	var reportedUnskippableFiles []string
 	var fullDiscoverySucceeded bool
 	var fullDiscoveryErr error
 	var fastDiscoveryErr error
@@ -462,8 +463,8 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 			return nil
 		}
 
-		res, discoveryErr := discoverLocalTests(discoveryCtx, testFramework, resolvedTestFiles)
-		discoveredTests = res
+		report, discoveryErr := discoverLocalTests(discoveryCtx, testFramework, resolvedTestFiles)
+		discoveredTests, reportedUnskippableFiles = report.Tests, report.UnskippableFiles
 		fullDiscoveryDuration = time.Since(fullDiscoveryStartTime)
 		if discoveryErr != nil {
 			if discoveryCtx.Err() == nil {
@@ -510,6 +511,11 @@ func (tp *TestPlanner) PreparePlanningData(ctx context.Context) error {
 	// backend data cancels it, use it even when TIA has no skips: full discovery
 	// is more precise than fast file discovery.
 	if fullDiscoverySucceeded {
+		if reportedUnskippableFiles != nil {
+			// The SDK marked each discovered test after every collection hook added its markers, as it decides when
+			// the tests run. Without that report, as from a discovery cache, the source checks decide.
+			testFramework = WithUnskippableFiles(testFramework, reportedUnskippableFiles)
+		}
 		recordDiscoveryTelemetry(telemetry.TestDiscoveryModeFull, true, fullDiscoveryDuration, len(discoveredTests))
 		if err := tp.recordDiscoveredTests(discoveredTests, resolvedTestFiles, skipMatcher, testFramework); err != nil {
 			return errcode.WithCode(errcode.PlanFullDiscoveryResultsProcessingFailed, err)
@@ -658,27 +664,27 @@ func splitImbalancePercent(split splitScore) float64 {
 	return float64(split.imbalance) / float64(split.wallTime) * 100
 }
 
-func discoverLocalTests(ctx context.Context, testFramework framework.Framework, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func discoverLocalTests(ctx context.Context, testFramework framework.Framework, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	startTime := time.Now()
 	slog.Info("Discovering local tests...", "framework", testFramework.Name())
-	tests, err := testFramework.DiscoverTests(ctx, testFiles)
+	report, err := testFramework.DiscoverTests(ctx, testFiles)
 	if err != nil {
 		if ctx.Err() != nil {
 			slog.Debug("Full test discovery was cancelled")
 		} else {
 			slog.Warn("Full test discovery failed", "error", err)
 		}
-		return nil, err
+		return discovery.CommandReport{}, err
 	}
-	if err := ensureDiscoveredTests(tests); err != nil {
+	if err := ensureDiscoveredTests(report.Tests); err != nil {
 		slog.Warn("Full test discovery results could not be processed; using fast test file discovery fallback",
 			"duration", time.Since(startTime),
 			"error", err)
-		return nil, err
+		return discovery.CommandReport{}, err
 	}
 
-	slog.Info("Discovered local tests", "duration", time.Since(startTime), "count", len(tests))
-	return tests, nil
+	slog.Info("Discovered local tests", "duration", time.Since(startTime), "count", len(report.Tests))
+	return report, nil
 }
 
 // fetchSkippingData initializes the client and decides whether TIA skipping applies: the repository settings

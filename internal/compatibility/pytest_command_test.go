@@ -83,7 +83,8 @@ def test_case(setup_case):
 			if scenario.entryPoint {
 				argv = append([]string{filepath.Join(filepath.Dir(python), "pytest")}, scenario.args...)
 			}
-			tests, err := pytest.DiscoverCommand(ctx, argv, options)
+			report, err := pytest.DiscoverCommand(ctx, argv, options)
+			tests := report.Tests
 			require.NoFileExists(t, filepath.Join(root, "fixture-executed"))
 			require.NoFileExists(t, filepath.Join(root, "test-body-executed"))
 			switch {

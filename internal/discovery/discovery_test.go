@@ -381,12 +381,12 @@ func TestDiscoverTestsReturnsParseError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tests, err := DiscoverTests(context.Background(), successfulDiscoveryExecutor{}, "bundle", []string{"exec", "rspec"}, map[string]string{"APP_ENV": "test"})
+	report, err := DiscoverTests(context.Background(), successfulDiscoveryExecutor{}, "bundle", []string{"exec", "rspec"}, map[string]string{"APP_ENV": "test"})
 	if err == nil {
 		t.Fatal("expected parse error")
 	}
-	if tests != nil {
-		t.Fatalf("expected nil tests on parse error, got %+v", tests)
+	if report.Tests != nil {
+		t.Fatalf("expected nil tests on parse error, got %+v", report.Tests)
 	}
 	if !strings.Contains(logs.String(), "Error parsing JSON") {
 		t.Fatalf("expected parse error log, got: %s", logs.String())

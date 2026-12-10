@@ -114,7 +114,8 @@ func verifyRubyCommand(t *testing.T, root string, collector framework.CommandDis
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	for range 2 {
-		tests, err := collector.DiscoverCommand(ctx, argv, options)
+		report, err := collector.DiscoverCommand(ctx, argv, options)
+		tests := report.Tests
 		require.NoError(t, err, "command: %v", argv)
 		requireTestSources(t, tests, []string{source})
 		require.NotEmpty(t, tests[0].Module)

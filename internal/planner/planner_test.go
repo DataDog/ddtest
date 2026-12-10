@@ -131,7 +131,9 @@ type MockFramework struct {
 	TestFilterErr         error
 	SuiteSourceFiles      map[string]string
 	UnskippableFiles      map[string]bool
-	mu                    sync.Mutex
+	// ReportedUnskippableFiles are the files full discovery reports as unskippable, as an SDK's report does.
+	ReportedUnskippableFiles []string
+	mu                       sync.Mutex
 }
 
 type RunTestsCall struct {
@@ -314,23 +316,23 @@ func (m *MockFramework) DiscoverTestFiles(ctx context.Context, testFiles discove
 	return discovery.DiscoverTestFiles(testFiles.Pattern, settings.GetTestsExcludePattern())
 }
 
-func (m *MockFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (m *MockFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	m.mu.Lock()
 	m.DiscoverTestsFiles = append(m.DiscoverTestsFiles, testFiles)
 	m.mu.Unlock()
 	if m.FullDiscoveryUnsupported {
-		return nil, framework.ErrFullTestDiscoveryUnsupported
+		return discovery.CommandReport{}, framework.ErrFullTestDiscoveryUnsupported
 	}
 	if m.OnDiscoverTests != nil {
 		m.OnDiscoverTests()
 	}
 	if m.DiscoverTestsErr != nil {
-		return nil, m.DiscoverTestsErr
+		return discovery.CommandReport{}, m.DiscoverTestsErr
 	}
 	if m.Err != nil {
-		return nil, m.Err
+		return discovery.CommandReport{}, m.Err
 	}
-	return m.Tests, writeDiscoveryTests(m.Tests)
+	return discovery.CommandReport{Tests: m.Tests, UnskippableFiles: m.ReportedUnskippableFiles}, writeDiscoveryTests(m.Tests)
 }
 
 func writeDiscoveryTests(tests []testoptimization.Test) error {
@@ -401,9 +403,9 @@ type longRunningDiscoveryFramework struct {
 	MockFramework
 }
 
-func (m *longRunningDiscoveryFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (m *longRunningDiscoveryFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	<-ctx.Done()
-	return nil, ctx.Err()
+	return discovery.CommandReport{}, ctx.Err()
 }
 
 // MockTestOptimizationClient mocks the test optimization client
@@ -547,13 +549,13 @@ type settingsCheckedDiscoveryFramework struct {
 	settingsChecked <-chan struct{}
 }
 
-func (m *settingsCheckedDiscoveryFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (m *settingsCheckedDiscoveryFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	select {
 	case <-m.settingsChecked:
 	case <-ctx.Done():
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return discovery.CommandReport{}, err
 	}
 	return m.MockFramework.DiscoverTests(ctx, testFiles)
 }
@@ -1881,6 +1883,83 @@ func TestTestPlanner_PreparePlanningData_TestLevelFullDiscoveryKeepsUnskippableM
 	}
 	if got := telemetryClient.value("itr_forced_run", "event_type:test"); got != 0 {
 		t.Errorf("itr_forced_run test count = %v, want 0", got)
+	}
+}
+
+func TestTestPlanner_PreparePlanningData_FullDiscoveryUsesReportedUnskippableFiles(t *testing.T) {
+	hooked := testoptimization.Test{Module: "tests", Suite: "test_hooked.py", Name: "test_hooked", SuiteSourceFile: "tests/test_hooked.py"}
+	named := testoptimization.Test{Module: "tests", Suite: "test_named.py", Name: "test_named", SuiteSourceFile: "tests/test_named.py"}
+	for name, scenario := range map[string]struct {
+		reported []string
+		runnable string
+	}{
+		// The SDK marked the test a collection hook flagged; the file that only names the reason can skip.
+		"the SDK reports unskippable tests": {reported: []string{"tests/test_hooked.py"}, runnable: "tests/test_hooked.py"},
+		// An SDK that doesn't say for every test, as the Ruby libraries don't yet, leaves it to the source checks.
+		"the SDK doesn't report them": {runnable: "tests/test_named.py"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			mockFramework := &MockFramework{
+				FrameworkName: "pytest",
+				TestFiles:     []string{"tests/test_hooked.py", "tests/test_named.py"},
+				Tests:         []testoptimization.Test{hooked, named},
+				// The source checks find the reason only in the file that names it.
+				UnskippableFiles:         map[string]bool{"tests/test_named.py": true},
+				ReportedUnskippableFiles: scenario.reported,
+			}
+			mockPlatform := &MockPlatform{PlatformName: "python", Tags: map[string]string{"language": "python"}, Framework: mockFramework}
+			client := &MockTestOptimizationClient{
+				Settings:   testOptimizationSettings(true, true, false),
+				Skippables: testSkippables(map[string]bool{hooked.DatadogTestId(): true, named.DatadogTestId(): true}),
+			}
+			planner := NewWithDependencies(mockPlatform, mockFramework, client, newDefaultMockCIProviderDetector())
+
+			if err := planner.PreparePlanningData(context.Background()); err != nil {
+				t.Fatalf("PreparePlanningData() should not return error, got: %v", err)
+			}
+
+			if got := slices.Sorted(maps.Keys(planner.testFileWeights)); !slices.Equal(got, []string{scenario.runnable}) {
+				t.Fatalf("runnable files = %v, want [%s]", got, scenario.runnable)
+			}
+		})
+	}
+}
+
+func TestTestPlanner_PreparePlanningData_ReportedUnskippableFilesFromASubdirectory(t *testing.T) {
+	repoRoot := t.TempDir()
+	initGitRepo(t, repoRoot)
+	// The working directory has a directory of its own name, so stripping its prefix twice changes the path.
+	backendDir := filepath.Join(repoRoot, "backend")
+	if err := os.MkdirAll(filepath.Join(backendDir, "backend", "tests"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(backendDir)
+	ciUtils.ResetCwdSubdirPrefixForTesting()
+	t.Cleanup(ciUtils.ResetCwdSubdirPrefixForTesting)
+
+	marked := testoptimization.Test{Module: "backend.tests", Suite: "test_marked.py", Name: "test_marked", SuiteSourceFile: "backend/backend/tests/test_marked.py"}
+	plain := testoptimization.Test{Module: "backend.tests", Suite: "test_plain.py", Name: "test_plain", SuiteSourceFile: "backend/backend/tests/test_plain.py"}
+	mockFramework := &MockFramework{
+		FrameworkName:            "pytest",
+		TestFiles:                []string{"backend/tests/test_marked.py", "backend/tests/test_plain.py"},
+		Tests:                    []testoptimization.Test{marked, plain},
+		UnskippableFiles:         map[string]bool{},
+		ReportedUnskippableFiles: []string{"backend/backend/tests/test_marked.py"},
+	}
+	mockPlatform := &MockPlatform{PlatformName: "python", Tags: map[string]string{"language": "python"}, Framework: mockFramework}
+	client := &MockTestOptimizationClient{
+		Settings:   testOptimizationSettings(true, true, false),
+		Skippables: testSkippables(map[string]bool{marked.DatadogTestId(): true, plain.DatadogTestId(): true}),
+	}
+	planner := NewWithDependencies(mockPlatform, mockFramework, client, newDefaultMockCIProviderDetector())
+
+	if err := planner.PreparePlanningData(context.Background()); err != nil {
+		t.Fatalf("PreparePlanningData() should not return error, got: %v", err)
+	}
+
+	if got := slices.Sorted(maps.Keys(planner.testFileWeights)); !slices.Equal(got, []string{"backend/tests/test_marked.py"}) {
+		t.Fatalf("runnable files = %v, want [backend/tests/test_marked.py]", got)
 	}
 }
 

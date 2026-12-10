@@ -12,7 +12,6 @@ import (
 
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/gradle"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 )
 
 // ErrJVMPlanRun explains why plan and run reject Java: the Datadog Java agent
@@ -67,8 +66,8 @@ func (j *JVM) DiscoverTestFiles(context.Context, discovery.TestFileSet) ([]strin
 	return nil, ErrJVMPlanRun
 }
 
-func (j *JVM) DiscoverTests(context.Context, discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrJVMPlanRun
+func (j *JVM) DiscoverTests(context.Context, discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrJVMPlanRun
 }
 
 func (j *JVM) RunTests(context.Context, []string, map[string]string) error {

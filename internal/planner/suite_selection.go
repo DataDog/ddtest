@@ -16,6 +16,7 @@ import (
 	"github.com/DataDog/ddtest/internal/telemetry"
 	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/testoptimization/api"
+	"github.com/DataDog/ddtest/internal/utils"
 )
 
 // FileSelection reports runnable files without writing a worker plan.
@@ -37,7 +38,8 @@ func SelectDiscoveredTests(ctx context.Context, tests []testoptimization.Test, f
 }
 
 // WithUnskippableFiles answers unskippable-marker checks from files found at collection instead of reading sources.
-// A nil list means collection did not check, so every file counts as unskippable.
+// A nil list means collection did not check, so every file counts as unskippable. The files are relative to the
+// repository root; the checked files, as for the source checks, are already relative to the working directory.
 func WithUnskippableFiles(fw framework.Framework, files []string) framework.Framework {
 	marked := map[string]bool{}
 	for _, file := range files {
@@ -53,7 +55,7 @@ type collectedMarkers struct {
 }
 
 func (c collectedMarkers) HasUnskippableMarker(testFile string) bool {
-	return !c.checked || c.marked[normalizeSuiteSourceFile(testFile)]
+	return !c.checked || c.marked[utils.NormalizePath(testFile)]
 }
 
 func selectDiscoveredTests(ctx context.Context, tests []testoptimization.Test, fw framework.Framework, controls map[string]string, client testOptimizationClient) (FileSelection, error) {

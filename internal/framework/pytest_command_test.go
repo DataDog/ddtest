@@ -30,7 +30,8 @@ func TestPyTestDiscoverCommandPreservesSelectionAndEnvironment(t *testing.T) {
 		require.NoError(t, os.WriteFile(report, []byte(`{"module":"checks","suite":"case.py","name":"test_case","suiteSourceFile":"checks/case.py"}`), 0644))
 	}
 	pytest := &PyTest{platform: platform, executor: executor}
-	tests, err := pytest.DiscoverCommand(t.Context(), argv, options)
+	discovered, err := pytest.DiscoverCommand(t.Context(), argv, options)
+	tests := discovered.Tests
 	require.NoError(t, err)
 	require.Len(t, tests, 1)
 	require.Equal(t, "checks/case.py", tests[0].SuiteSourceFile)

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseTestsFile_MalformedJSON(t *testing.T) {
@@ -15,7 +17,7 @@ func TestParseTestsFile_MalformedJSON(t *testing.T) {
 		t.Fatalf("failed to write discovery file: %v", err)
 	}
 
-	if _, err := parseTestsFile(filePath); err == nil {
+	if _, err := parseTestsReport(filePath); err == nil {
 		t.Fatal("expected malformed JSON to fail")
 	}
 }
@@ -35,18 +37,18 @@ func BenchmarkParseTestsFile200000(b *testing.B) {
 			before := heapAllocAfterGC(b)
 
 			b.StartTimer()
-			tests, err := parseTestsFile(filePath)
+			report, err := parseTestsReport(filePath)
 			b.StopTimer()
 			if err != nil {
-				b.Fatalf("parseTestsFile() failed: %v", err)
+				b.Fatalf("parseTestsReport() failed: %v", err)
 			}
-			if len(tests) != testCount {
-				b.Fatalf("parsed %d tests, want %d", len(tests), testCount)
+			if len(report.Tests) != testCount {
+				b.Fatalf("parsed %d tests, want %d", len(report.Tests), testCount)
 			}
 
 			after := heapAllocAfterGC(b)
 			retainedBytes += heapDelta(before, after)
-			runtime.KeepAlive(tests)
+			runtime.KeepAlive(report)
 		}
 		b.ReportMetric(float64(retainedBytes)/float64(b.N)/(1024*1024), "MiB_retained/op")
 	})
@@ -99,4 +101,43 @@ func heapDelta(before, after uint64) uint64 {
 		return 0
 	}
 	return after - before
+}
+
+func TestParseTestsReportReadsUnskippableTests(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		lines       string
+		unskippable []string
+	}{
+		"every test says": {
+			lines: `{"name":"a","suiteSourceFile":"tests/test_b.py","unskippable":true}` + "\n" +
+				`{"name":"b","suiteSourceFile":"tests/test_a.py","unskippable":false}` + "\n" +
+				`{"name":"c","suiteSourceFile":"tests/test_b.py","unskippable":true}` + "\n",
+			unskippable: []string{"tests/test_b.py"},
+		},
+		"no test is unskippable": {
+			lines:       `{"name":"a","suiteSourceFile":"tests/test_a.py","unskippable":false}` + "\n",
+			unskippable: []string{},
+		},
+		"no test says": {
+			lines: `{"name":"a","suiteSourceFile":"tests/test_a.py"}` + "\n",
+		},
+		"some tests don't say": {
+			lines: `{"name":"a","suiteSourceFile":"tests/test_a.py","unskippable":true}` + "\n" +
+				`{"name":"b","suiteSourceFile":"tests/test_b.py"}` + "\n",
+		},
+		"a test says something else": {
+			lines: `{"name":"a","suiteSourceFile":"tests/test_a.py","unskippable":true}` + "\n" +
+				`{"name":"b","suiteSourceFile":"tests/test_b.py","unskippable":"false"}` + "\n" +
+				`{"name":"c","suiteSourceFile":"tests/test_c.py","unskippable":null}` + "\n",
+		},
+		"no tests": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tests.json")
+			require.NoError(t, os.WriteFile(path, []byte(scenario.lines), 0644))
+			report, err := parseTestsReport(path)
+			require.NoError(t, err)
+			require.Equal(t, scenario.unskippable, report.UnskippableFiles)
+		})
+	}
 }

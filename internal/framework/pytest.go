@@ -68,20 +68,20 @@ func (p *PyTest) TestPattern() string {
 }
 
 // DiscoverCommand lets pytest interpret the original arguments and configuration.
-func (p *PyTest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
+func (p *PyTest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) (discovery.CommandReport, error) {
 	return discoverCommand(ctx, p.platform, p.executor, argv, options)
 }
 
-func (p *PyTest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (p *PyTest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	discovery.Cleanup()
 
 	if testFiles.Empty() {
-		return []testoptimization.Test{}, nil
+		return discovery.CommandReport{Tests: []testoptimization.Test{}}, nil
 	}
 
 	envMap, err := p.platform.DiscoveryEnv(ctx, FullDiscovery, RuntimeOptions{})
 	if err != nil {
-		return nil, err
+		return discovery.CommandReport{}, err
 	}
 
 	command, args := p.Command()
@@ -92,10 +92,10 @@ func (p *PyTest) DiscoverTests(ctx context.Context, testFiles discovery.TestFile
 		// pytest has no --pattern flag; resolve the glob pattern to explicit files
 		files, err := discovery.DiscoverTestFiles(testFiles.Pattern, "")
 		if err != nil {
-			return nil, err
+			return discovery.CommandReport{}, err
 		}
 		if len(files) == 0 {
-			return []testoptimization.Test{}, nil
+			return discovery.CommandReport{Tests: []testoptimization.Test{}}, nil
 		}
 		slog.Info("Constraining pytest test discovery", "pattern", testFiles.Pattern, "fileCount", len(files))
 		args = withFrameworkFiles(command, args, "pytest", files)

@@ -243,24 +243,24 @@ func DiscoverTests(
 	executable string,
 	args []string,
 	envMap map[string]string,
-) ([]testoptimization.Test, error) {
+) (CommandReport, error) {
 	discoveryEnv := make(map[string]string)
 	maps.Copy(discoveryEnv, envMap)
 	maps.Copy(discoveryEnv, BaseEnv())
 
 	slog.Info("Discovering tests with command", "command", discoveryCommandLogValue(executable, args))
 	if err := executeCommand(ctx, executor, executable, args, discoveryEnv); err != nil {
-		return nil, err
+		return CommandReport{}, err
 	}
 
-	tests, err := parseTestsFile(TestsFilePath)
+	report, err := parseTestsReport(TestsFilePath)
 	if err != nil {
 		slog.Error("Error parsing JSON", "error", err)
-		return nil, err
+		return CommandReport{}, err
 	}
 
-	slog.Debug("Parsed test discovery report", "tests", len(tests))
-	return tests, nil
+	slog.Debug("Parsed test discovery report", "tests", len(report.Tests))
+	return report, nil
 }
 
 func discoveryCommandLogValue(executable string, args []string) string {
@@ -296,10 +296,27 @@ func executeCommand(ctx context.Context, executor ext.CommandExecutor, executabl
 	return nil
 }
 
-func parseTestsFile(filePath string) ([]testoptimization.Test, error) {
+// CommandReport is what a discovery report holds: the tests, and the files the SDK marks unskippable.
+type CommandReport struct {
+	Tests []testoptimization.Test
+	// UnskippableFiles are the sorted source files of the tests the SDK reports as unskippable, which it runs even
+	// when Test Impact Analysis lists them as skippable. It is nil unless the SDK says, for every test, whether it
+	// is unskippable, as SDKs that predate the field don't.
+	UnskippableFiles []string
+}
+
+// discoveryRecord is a line of a discovery report. Unskippable stays outside testoptimization.Test, which inventories
+// record and digest. It is kept raw, so a value other than a boolean counts as not reported instead of failing the
+// whole report.
+type discoveryRecord struct {
+	testoptimization.Test
+	Unskippable json.RawMessage `json:"unskippable"`
+}
+
+func parseTestsReport(filePath string) (CommandReport, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
-		return nil, err
+		return CommandReport{}, err
 	}
 	defer func() {
 		_ = file.Close()
@@ -307,16 +324,33 @@ func parseTestsFile(filePath string) ([]testoptimization.Test, error) {
 
 	decoder := json.NewDecoder(file)
 	tests := make([]testoptimization.Test, 0)
+	unskippable := []string{}
+	reported := true
 	for {
-		var test testoptimization.Test
-		if err := decoder.Decode(&test); err != nil {
+		var record discoveryRecord
+		if err := decoder.Decode(&record); err != nil {
 			if err == io.EOF {
-				return tests, nil
+				break
 			}
-			return nil, err
+			return CommandReport{}, err
 		}
-		tests = append(tests, test)
+		tests = append(tests, record.Test)
+		switch string(record.Unskippable) {
+		case "true":
+			if record.SuiteSourceFile != "" {
+				unskippable = append(unskippable, record.SuiteSourceFile)
+			}
+		case "false":
+		default:
+			reported = false
+		}
 	}
+	report := CommandReport{Tests: tests}
+	if reported && len(tests) > 0 {
+		slices.Sort(unskippable)
+		report.UnskippableFiles = slices.Compact(unskippable)
+	}
+	return report, nil
 }
 
 // BaseEnv returns environment variables required for all test discovery processes.

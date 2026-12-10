@@ -73,12 +73,13 @@ func resolveTestFilesForFramework(t *testing.T, pattern string) discovery.TestFi
 }
 
 type testDiscoverer interface {
-	DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error)
+	DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error)
 }
 
 func discoverAndParseTests(t *testing.T, discoverer testDiscoverer, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
 	t.Helper()
-	return discoverer.DiscoverTests(context.Background(), testFiles)
+	report, err := discoverer.DiscoverTests(context.Background(), testFiles)
+	return report.Tests, err
 }
 
 type mockCommandExecutor struct {

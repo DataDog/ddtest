@@ -46,7 +46,8 @@ func TestDiscoverCommandIsolatesReportsAndPreservesArguments(t *testing.T) {
 		return nil, nil
 	}}
 	for range 2 {
-		tests, err := DiscoverCommand(t.Context(), executor, "worker-python", args, provided)
+		report, err := DiscoverCommand(t.Context(), executor, "worker-python", args, provided)
+		tests := report.Tests
 		require.NoError(t, err)
 		require.Len(t, tests, 1)
 		require.Equal(t, "checks.test_case.py", tests[0].DatadogSuiteId())
@@ -92,7 +93,8 @@ func TestDiscoverCommandRejectsFailedMissingAndInvalidReports(t *testing.T) {
 				}
 				return nil, scenario.commandError
 			}}
-			tests, err := DiscoverCommand(ctx, executor, "python", []string{"-m", "pytest"}, nil)
+			discovered, err := DiscoverCommand(ctx, executor, "python", []string{"-m", "pytest"}, nil)
+			tests := discovered.Tests
 			require.Error(t, err)
 			require.Nil(t, tests)
 			if scenario.commandError != nil {

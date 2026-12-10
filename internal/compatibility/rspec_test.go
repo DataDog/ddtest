@@ -50,11 +50,11 @@ end
 	wantFiles := []string{"spec/selected_spec.rb", "spec/unselected_spec.rb"}
 	requireFiles(t, files, wantFiles)
 
-	tests, err := rspec.DiscoverTests(ctx, testFiles)
+	report, err := rspec.DiscoverTests(ctx, testFiles)
 	if err != nil {
 		t.Fatalf("full discovery failed: %v", err)
 	}
-	requireTestSources(t, tests, wantFiles)
+	requireTestSources(t, report.Tests, wantFiles)
 
 	if err := rspec.RunTests(ctx, []string{"spec/selected_spec.rb"}, nil); err != nil {
 		t.Fatalf("selected-file run failed: %v", err)

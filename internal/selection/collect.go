@@ -99,7 +99,8 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	if err != nil || target == nil {
 		return sealInventory(ctx, inventory, err)
 	}
-	collected, collectErr := target.collector.DiscoverCommand(ctx, command.Argv, framework.RuntimeOptions{})
+	report, collectErr := target.collector.DiscoverCommand(ctx, command.Argv, framework.RuntimeOptions{})
+	collected := report.Tests
 	// The command may install dependencies as it starts, as uv run does, so the packages are listed after it ran.
 	target.recordPackages(ctx, &inventory)
 	if collectErr != nil {
@@ -114,7 +115,14 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	if len(collected) == 0 {
 		inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
 	}
-	inventory.UnskippableFiles = unskippableFiles(s.framework, candidateTestFiles(collected))
+	if report.UnskippableFiles != nil {
+		// The SDK marked each collected test, after every collection hook added its markers, as it decides when the
+		// tests run.
+		inventory.UnskippableFiles = report.UnskippableFiles
+	} else {
+		slog.Info("Test discovery did not report unskippable tests; checking unskippable markers in sources")
+		inventory.UnskippableFiles = unskippableFiles(s.framework, candidateTestFiles(collected))
+	}
 	if settings.GetStrictDiscovery() && len(inventory.Errors) > 0 {
 		return Inventory{}, fmt.Errorf("%s", strings.Join(inventory.Errors, "; "))
 	}

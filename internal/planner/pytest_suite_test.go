@@ -12,7 +12,6 @@ import (
 	"github.com/DataDog/ddtest/internal/framework"
 	"github.com/DataDog/ddtest/internal/platform"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/testoptimization/api"
 	"github.com/stretchr/testify/require"
 )
@@ -22,9 +21,9 @@ type collectionCountingPytest struct {
 	collections atomic.Int32
 }
 
-func (p *collectionCountingPytest) DiscoverTests(context.Context, discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (p *collectionCountingPytest) DiscoverTests(context.Context, discovery.TestFileSet) (discovery.CommandReport, error) {
 	p.collections.Add(1)
-	return nil, fmt.Errorf("pytest collection must not run")
+	return discovery.CommandReport{}, fmt.Errorf("pytest collection must not run")
 }
 
 func TestPytestSuitePlanning(t *testing.T) {

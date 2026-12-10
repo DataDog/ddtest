@@ -55,10 +55,10 @@ func TestJest_Name(t *testing.T) {
 
 func TestJest_DiscoverTests_Unsupported(t *testing.T) {
 	jest := NewJest(&testPlatform{})
-	tests, err := jest.DiscoverTests(context.Background(), discovery.TestFileSet{})
+	report, err := jest.DiscoverTests(context.Background(), discovery.TestFileSet{})
 
-	if tests != nil {
-		t.Errorf("expected nil tests, got %v", tests)
+	if report.Tests != nil {
+		t.Errorf("expected nil tests, got %v", report.Tests)
 	}
 	if !errors.Is(err, ErrFullTestDiscoveryUnsupported) {
 		t.Fatalf("expected ErrFullTestDiscoveryUnsupported, got %v", err)

@@ -14,7 +14,6 @@ import (
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/ext"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
@@ -81,8 +80,8 @@ func (v *Vitest) TestPattern() string {
 	return filepath.ToSlash(filepath.Join("**", "*.{test,spec}."+utils.JoinGlobPatterns(vitestTestFileExtensions)))
 }
 
-func (v *Vitest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrFullTestDiscoveryUnsupported
+func (v *Vitest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrFullTestDiscoveryUnsupported
 }
 
 // DiscoverTestFiles uses the same config-aware Node adapter as execution.
