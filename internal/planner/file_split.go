@@ -85,15 +85,14 @@ func splitLongFiles(weights map[string]int, durations map[string]map[string]int6
 	listed = make(map[string][]string)
 	for file, weight := range weights {
 		tests := durations[file]
-		parts := min((weight+thresholdMillis-1)/thresholdMillis, len(tests))
+		parts := fewestParts(tests, weight, thresholdMillis)
 		if weight <= thresholdMillis || parts < 2 {
 			split[file] = weight
 			continue
 		}
 		// Balancing by duration can leave a part over the threshold, such as
 		// three tests of 6s in two parts of 12s and 6s under 10s: add parts
-		// until each is under it or has one test: a test longer than the
-		// threshold makes a part of its own.
+		// until each is under it or has one test.
 		overweight := func(partition []testPart) bool {
 			return slices.ContainsFunc(partition, func(p testPart) bool { return len(p.names) > 1 && p.weight(weight) > thresholdMillis })
 		}
@@ -126,6 +125,36 @@ func splitLongFiles(weights map[string]int, durations map[string]map[string]int6
 		}
 	}
 	return split, lines, listed
+}
+
+// fewestParts is the fewest parts a file of weight could split into with
+// each part under threshold, except a part of one test: a test over the
+// threshold takes a part of its own, and only the rest of the file's weight
+// needs parts under it. Like the choice of a runner count, it adds no part
+// that can't shorten the longest one. Balancing the tests may still need
+// more parts, which splitLongFiles searches for.
+func fewestParts(tests map[string]int64, weight, thresholdMillis int) int {
+	var total int64
+	for _, duration := range tests {
+		total += max(duration, 0)
+	}
+	// A test's weight is its share of the file's, as a part's is (see
+	// testPart.weight); without durations, tests share it by count.
+	testWeight := func(duration int64) float64 {
+		if total > 0 {
+			return float64(weight) * float64(max(duration, 0)) / float64(total)
+		}
+		return float64(weight) / float64(len(tests))
+	}
+	parts, rest := 0, 0.0
+	for _, duration := range tests {
+		if w := testWeight(duration); w > float64(thresholdMillis) {
+			parts++
+		} else {
+			rest += w
+		}
+	}
+	return min(parts+int(math.Ceil(rest/float64(thresholdMillis))), len(tests))
 }
 
 // splitPartName names part i of parts of a split file, such as

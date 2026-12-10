@@ -107,11 +107,30 @@ func TestSplitLongFilesLeavesALongTestAPartOfItsOwn(t *testing.T) {
 	durations := map[string]map[string]int64{"tests/test_big.py": tests}
 
 	// 70s under 30s: the 60s test can't go under it, and doesn't make every
-	// other test a part of its own either.
+	// other test a part of its own either. The other 10s fit in one part.
 	split, _, _ := splitLongFiles(map[string]int{"tests/test_big.py": 70_000}, durations, 30*time.Second)
 
-	if len(split) != 3 {
-		t.Errorf("split into %d parts, want 3: the long test alone and the rest in two", len(split))
+	if len(split) != 2 {
+		t.Errorf("split into %d parts, want 2: the long test alone and the rest together", len(split))
+	}
+}
+
+// A test over the threshold takes a part of its own, and only the rest of
+// the file's time sizes the other parts: its time must not add parts that
+// shorten nothing.
+func TestSplitLongFilesSizesTheOtherPartsWithoutTheLongTests(t *testing.T) {
+	second := int64(time.Second)
+	tests := map[string]int64{"test_long": 110 * second}
+	for i := range 10 {
+		tests[fmt.Sprintf("test_%02d", i)] = second
+	}
+	durations := map[string]map[string]int64{"tests/test_big.py": tests}
+
+	split, _, _ := splitLongFiles(map[string]int{"tests/test_big.py": 120_000}, durations, 10*time.Second)
+
+	want := map[string]int{"tests/test_big.py[1/2]": 110_000, "tests/test_big.py[2/2]": 10_000}
+	if !reflect.DeepEqual(split, want) {
+		t.Errorf("split = %v, want the long test alone and the ten short ones together: %v", split, want)
 	}
 }
 
