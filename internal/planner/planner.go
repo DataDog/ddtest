@@ -235,7 +235,7 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 	// The artifact and the plan cache keep whole files; the split and the
 	// report see the parts of long files, and the cache keeps the parts too.
 	wholeFileWeights := tp.testFileWeights
-	tp.splitLongTestFiles()
+	tp.splitLongTestFiles(ctx)
 
 	if err := tp.storeTestOptimizationPlanCache(wholeFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanCacheWriteFailed, fmt.Errorf("failed to store test optimization plan cache: %w", err))

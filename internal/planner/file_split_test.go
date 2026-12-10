@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -316,7 +317,7 @@ func TestCheckOneGranularity(t *testing.T) {
 
 // planPytestWithSplitFiles plans a pytest suite with a long file for runners
 // and returns their lines.
-func planPytestWithSplitFiles(t *testing.T, splitFilesOver string, runners int, durations string) ([]string, error) {
+func planPytestWithSplitFiles(t *testing.T, splitFilesOver string, runners int, durations string, options ...func(*MockFramework)) ([]string, error) {
 	t.Helper()
 	tempDir, err := os.Getwd()
 	if err != nil {
@@ -338,6 +339,9 @@ func planPytestWithSplitFiles(t *testing.T, splitFilesOver string, runners int, 
 		FrameworkName:            "pytest",
 		TestFiles:                []string{"tests/test_long.py", "tests/test_short.py"},
 		FullDiscoveryUnsupported: true,
+	}
+	for _, option := range options {
+		option(mockFramework)
 	}
 	mockPlatform := &MockPlatform{
 		PlatformName: "python",
@@ -423,6 +427,29 @@ func TestTestPlanner_Plan_StoresSplitPartsInThePlanCache(t *testing.T) {
 	wantWeights := map[string]int{"tests/test_long.py": 120_000, "tests/test_short.py": 1_000}
 	if !reflect.DeepEqual(restored.testFileWeights, wantWeights) {
 		t.Errorf("test file weights = %v, want the whole files %v", restored.testFileWeights, wantWeights)
+	}
+}
+
+func TestTestPlanner_Plan_PlansWholeFilesWithoutTheTestFilter(t *testing.T) {
+	for name, option := range map[string]func(*MockFramework){
+		"unsupported":  func(f *MockFramework) { f.TestFilterUnsupported = true },
+		"probe failed": func(f *MockFramework) { f.TestFilterErr = errors.New("pytest --help failed") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			lines, err := planPytestWithSplitFiles(t, "60s", 3, pytestLongFileDurations, option)
+			if err != nil {
+				t.Fatalf("Plan() error = %v", err)
+			}
+
+			if want := []string{"tests/test_long.py", "tests/test_short.py"}; !slices.Equal(lines, want) {
+				t.Errorf("runner lines = %v, want whole files: the runners can't filter the parts' tests", lines)
+			}
+			if _, err := os.Stat(constants.SplitFileTestsPath); !os.IsNotExist(err) {
+				t.Errorf("a plan of whole files has split file tests: %v", err)
+			}
+		})
 	}
 }
 

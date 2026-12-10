@@ -197,7 +197,7 @@ func (p *PyTest) RunTests(ctx context.Context, testFiles []string, envMap map[st
 	filter := ""
 	if len(selection.filters) > 0 {
 		var cleanup func()
-		filter, cleanup, err = writeSplitFilter(selection.filters, mergedEnv)
+		filter, cleanup, err = writeTestFilter(selection.filters, mergedEnv)
 		if err != nil {
 			return err
 		}
@@ -209,11 +209,12 @@ func (p *PyTest) RunTests(ctx context.Context, testFiles []string, envMap map[st
 
 	err = p.executor.Run(ctx, command, args, mergedEnv)
 	if filter != "" && ctx.Err() == nil && (err == nil || exitCode(err) == 1 || exitCode(err) == 5) {
-		// pytest collected the tests, so the plugin had its turn. Without
-		// it, the last part of a split file runs the tests of its other parts
-		// again: a wrapper that clears the environment drops the plugin.
+		// pytest collected the tests, so ddtrace had its turn to filter
+		// them. Without it, the last part of a split file runs the tests of
+		// its other parts again: a wrapper that clears PYTEST_ADDOPTS drops
+		// the filter.
 		if _, statErr := os.Stat(filter + ".applied"); statErr != nil {
-			return errors.Join(err, fmt.Errorf("pytest ran without ddtest's split filter plugin; does a wrapper clear %s or PYTHONPATH, or run pytest in another directory?", splitFilterEnvVar))
+			return errors.Join(err, fmt.Errorf("pytest ran without ddtrace's %s; does a wrapper clear %s, or run pytest in another directory?", testFilterOption, pytestAddOptsEnvVar))
 		}
 	}
 	if exitCode(err) == 5 && ctx.Err() == nil && selection.onlySplitFiles {
@@ -233,6 +234,26 @@ func (p *PyTest) RunTests(ctx context.Context, testFiles []string, envMap map[st
 		return nil
 	}
 	return err
+}
+
+// SupportsTestFilter reports whether the ddtrace that pytest loads in the run
+// environment has the --ddtrace-test-filter option, which runs the parts of
+// split test files. It asks pytest itself, through its help, so that any
+// ddtrace build that has the option counts, whatever its version. The
+// project's conftest files are left out, so that only installed plugins can
+// add options, and --no-ddtrace keeps Test Optimization from starting, as
+// the run environment's --ddtrace would make it.
+func (p *PyTest) SupportsTestFilter(ctx context.Context) (bool, error) {
+	command, args := p.Command()
+	env, err := p.platform.RunEnv(RuntimeOptions{})
+	if err != nil {
+		return false, err
+	}
+	output, err := p.executor.CombinedOutput(ctx, command, append(slices.Clone(args), "--help", "--noconftest", "--no-ddtrace"), env)
+	if err != nil {
+		return false, fmt.Errorf("run pytest --help: %w", err)
+	}
+	return strings.Contains(string(output), testFilterOption), nil
 }
 
 // exitCode is the exit code of a command that exited with one, or -1.

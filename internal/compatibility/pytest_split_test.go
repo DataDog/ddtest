@@ -80,7 +80,8 @@ def _record(request):
 `
 
 // TestPyTestSplitFilesRunEachTestOnce runs the parts of a file split by test
-// with real pytest after the file and a conftest.py changed: every test of a
+// with real pytest and ddtrace's test filter after the file and a conftest.py
+// changed: every test of a
 // full collection runs once, in the part that names it or a class or
 // function above it, and otherwise in the last part, the rest of the file.
 func TestPyTestSplitFilesRunEachTestOnce(t *testing.T) {
@@ -151,6 +152,10 @@ func TestPyTestSplitFilesRunEachTestOnce(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
 			pytest := framework.NewPytest(platform.NewPython())
+			// ddtrace runs the parts of split files with its --ddtrace-test-filter.
+			if supported, err := pytest.SupportsTestFilter(ctx); err != nil || !supported {
+				t.Skipf("the installed ddtrace has no --ddtrace-test-filter (error: %v)", err)
+			}
 			for _, runner := range []string{"runner-0", "runner-1", "runner-2", "runner-3"} {
 				if err := pytest.RunTests(ctx, runners[runner], map[string]string{
 					"PYTEST_ADDOPTS":       addopts,
@@ -204,113 +209,6 @@ func TestPyTestSplitFilesRunEachTestOnce(t *testing.T) {
 			slices.Sort(ran)
 			if !slices.Equal(ran, collected) {
 				t.Errorf("tests run = %v, want the full collection %v", ran, collected)
-			}
-		})
-	}
-}
-
-// TestPyTestSplitFilterRefusesFilesOutsideItsArguments runs the plugin with a
-// filter for a file pytest wasn't given: the run stops before collection
-// instead of running that file's tests unfiltered.
-func TestPyTestSplitFilterRefusesFilesOutsideItsArguments(t *testing.T) {
-	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
-	plugin, err := os.ReadFile(filepath.Join("..", "framework", "scripts", "pytest_split_filter.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	writeFixture(t, root, "plugin/ddtest_split_filter.py", string(plugin))
-	writeFixture(t, root, "tests/test_long.py", "def test_a(): pass\n")
-	writeFixture(t, root, "tests/test_other.py", "def test_o(): pass\n")
-	filters, err := json.Marshal(map[string]any{
-		"dir":   root,
-		"files": map[string]map[string][]string{filepath.Join(root, "tests/test_long.py"): {"keep": {"tests/test_long.py::test_a"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, root, "filters.json", string(filters))
-
-	cmd := exec.CommandContext(t.Context(), python, "-m", "pytest", "-p", "no:cacheprovider", "tests/test_other.py")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(),
-		"DDTEST_SPLIT_FILTER="+filepath.Join(root, "filters.json"),
-		"PYTEST_PLUGINS=ddtest_split_filter",
-		"PYTHONPATH="+filepath.Join(root, "plugin"),
-	)
-	output, err := cmd.CombinedOutput()
-
-	requirePytestExitCode(t, err, 4)
-	if !strings.Contains(string(output), "aren't among pytest's arguments") {
-		t.Errorf("output = %s, want the refused file", output)
-	}
-	if _, err := os.Stat(filepath.Join(root, "filters.json.applied")); !os.IsNotExist(err) {
-		t.Errorf("the refused run marked the filter applied: %v", err)
-	}
-}
-
-// TestPyTestSplitFilterIgnoresNestedPytestRuns runs a split file whose tests
-// start pytest themselves, through pytester, in the process and in a
-// subprocess. The plugin reaches those sessions through the environment, but
-// filters only the session started in the run's directory, with or without
-// xdist workers, so the nested sessions run as they would without it.
-func TestPyTestSplitFilterIgnoresNestedPytestRuns(t *testing.T) {
-	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
-	plugin, err := os.ReadFile(filepath.Join("..", "framework", "scripts", "pytest_split_filter.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{nil, {"-n", "2"}} {
-		t.Run(strings.Join(append([]string{"args"}, args...), " "), func(t *testing.T) {
-			root := t.TempDir()
-			writeFixture(t, root, "plugin/ddtest_split_filter.py", string(plugin))
-			writeFixture(t, root, "tests/test_outer.py", `pytest_plugins = ["pytester"]
-
-def test_in_process(pytester):
-    pytester.makepyfile("def test_x(): pass")
-    pytester.runpytest().assert_outcomes(passed=1)
-
-def test_in_subprocess(pytester):
-    pytester.makepyfile("def test_x(): pass")
-    pytester.runpytest_subprocess().assert_outcomes(passed=1)
-
-def test_other_part(): pass
-`)
-			filters, err := json.Marshal(map[string]any{
-				"dir":   root,
-				"files": map[string]map[string][]string{filepath.Join(root, "tests/test_outer.py"): {"drop": {"tests/test_outer.py::test_other_part"}}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFixture(t, root, "filters.json", string(filters))
-
-			cmd := exec.CommandContext(t.Context(), python, append([]string{"-m", "pytest", "-p", "no:cacheprovider", "-v", "tests/test_outer.py"}, args...)...)
-			cmd.Dir = root
-			cmd.Env = append(os.Environ(),
-				"DDTEST_SPLIT_FILTER="+filepath.Join(root, "filters.json"),
-				"PYTEST_PLUGINS=ddtest_split_filter",
-				"PYTHONPATH="+filepath.Join(root, "plugin"),
-			)
-			output, err := cmd.CombinedOutput()
-
-			if err != nil {
-				t.Fatalf("pytest failed: %v\n%s", err, output)
-			}
-			for _, test := range []string{"test_in_process", "test_in_subprocess"} {
-				// xdist prints a worker's result before the test's node ID.
-				passed := slices.ContainsFunc(strings.Split(string(output), "\n"), func(line string) bool {
-					return strings.Contains(line, "tests/test_outer.py::"+test) && strings.Contains(line, "PASSED")
-				})
-				if !passed {
-					t.Errorf("%s did not pass:\n%s", test, output)
-				}
-			}
-			if strings.Contains(string(output), "test_other_part") {
-				t.Errorf("the filter's dropped test ran:\n%s", output)
-			}
-			if _, err := os.Stat(filepath.Join(root, "filters.json.applied")); err != nil {
-				t.Errorf("the run did not mark the filter applied: %v", err)
 			}
 		})
 	}

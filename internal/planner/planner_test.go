@@ -125,9 +125,13 @@ type MockFramework struct {
 	RunTestsCalls            []RunTestsCall
 	DiscoverTestsFiles       []discovery.TestFileSet
 	FullDiscoveryUnsupported bool
-	SuiteSourceFiles         map[string]string
-	UnskippableFiles         map[string]bool
-	mu                       sync.Mutex
+	// TestFilterUnsupported and TestFilterErr are what SupportsTestFilter
+	// reports for the environment the framework runs tests in.
+	TestFilterUnsupported bool
+	TestFilterErr         error
+	SuiteSourceFiles      map[string]string
+	UnskippableFiles      map[string]bool
+	mu                    sync.Mutex
 }
 
 type RunTestsCall struct {
@@ -202,6 +206,10 @@ func setPlannerStrictDiscovery(t *testing.T, enabled bool) {
 
 func (m *MockFramework) Name() string {
 	return m.FrameworkName
+}
+
+func (m *MockFramework) SupportsTestFilter(ctx context.Context) (bool, error) {
+	return !m.TestFilterUnsupported, m.TestFilterErr
 }
 
 func (m *MockFramework) Detect(string) (bool, error) {

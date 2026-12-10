@@ -3,6 +3,7 @@ package planner
 import (
 	"cmp"
 	"container/heap"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -240,22 +241,34 @@ func partitionTests(tests map[string]int64, parts int) []testPart {
 	return split
 }
 
+// testFilterSupport is a framework whose runs can take the parts of split
+// files, which says whether the environment it runs tests in supports that.
+type testFilterSupport interface {
+	SupportsTestFilter(ctx context.Context) (bool, error)
+}
+
 // splitLongTestFiles splits the long files of the plan by test when
 // --split-files-over is set and --durations-file has a files section, which
 // readDurationsFile has already checked.
-func (tp *TestPlanner) splitLongTestFiles() {
+func (tp *TestPlanner) splitLongTestFiles(ctx context.Context) {
 	threshold, durations := settings.GetSplitFilesOver(), tp.durationsFile.testDurations()
 	if threshold <= 0 || len(durations) == 0 {
 		return
 	}
-	// Only pytest's runs take the parts of a split file (see the split filter
-	// plugin): other frameworks' runners would get test IDs as paths.
-	if tp.framework == nil || tp.framework.Name() != "pytest" {
+	// Only pytest's runs take the parts of a split file, through ddtrace's
+	// --ddtrace-test-filter: other frameworks' runners would get test IDs as
+	// paths.
+	support, ok := tp.framework.(testFilterSupport)
+	if tp.framework == nil || tp.framework.Name() != "pytest" || !ok {
 		framework := ""
 		if tp.framework != nil {
 			framework = tp.framework.Name()
 		}
 		slog.Warn("Only pytest runs parts of split test files; planning whole files", "framework", framework)
+		return
+	}
+	if supported, err := support.SupportsTestFilter(ctx); err != nil || !supported {
+		slog.Warn("The installed ddtrace has no --ddtrace-test-filter pytest option, which runs the parts of split test files; planning whole files", "error", err)
 		return
 	}
 	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold)
