@@ -239,38 +239,22 @@ func (p *PyTest) RunTests(ctx context.Context, testFiles []string, envMap map[st
 // SupportsTestFilter reports whether the ddtrace that pytest loads in the run
 // environment has the --ddtrace-test-filter option, which runs the parts of
 // split test files. It asks pytest itself, through its help, so that any
-// ddtrace build that has the option counts, whatever its version. The
-// project's conftest files are left out, so that only installed plugins can
-// add options, and --no-ddtrace keeps Test Optimization from starting, as
-// the run environment's --ddtrace would make it.
+// ddtrace build that has the option counts, whatever its version. Like the
+// ddtrace check of the platform, it runs the Python on PATH rather than a
+// command override, whose arguments a wrapper may place or forward in any
+// way. The project's conftest files are left out, so that only installed
+// plugins can add options, and --no-ddtrace keeps Test Optimization from
+// starting, as the run environment's --ddtrace would make it.
 func (p *PyTest) SupportsTestFilter(ctx context.Context) (bool, error) {
-	command, args := p.Command()
 	env, err := p.platform.RunEnv(RuntimeOptions{})
 	if err != nil {
 		return false, err
 	}
-	output, err := p.executor.CombinedOutput(ctx, command, testFilterProbeArgs(command, args), env)
+	output, err := p.executor.CombinedOutput(ctx, "python", []string{"-m", "pytest", "--help", "--noconftest", "--no-ddtrace"}, env)
 	if err != nil {
 		return false, fmt.Errorf("run pytest --help: %w", err)
 	}
 	return strings.Contains(string(output), testFilterOption), nil
-}
-
-// testFilterProbeArgs adds pytest's help flags to a command's arguments. When
-// the command visibly runs pytest, the flags go before pytest's end of
-// options, as in "python -m pytest -- tests/", which would make them file
-// names. Otherwise the command is a wrapper that forwards its arguments to
-// pytest, such as "tox -e py --", and the flags go last, after the wrapper's
-// own end of options.
-func testFilterProbeArgs(command string, args []string) []string {
-	flags := []string{"--help", "--noconftest", "--no-ddtrace"}
-	runsPytest := frameworkExecutableName(command) == "pytest" || slices.ContainsFunc(args, func(arg string) bool {
-		return frameworkExecutableName(arg) == "pytest" || arg == "-mpytest"
-	})
-	if runsPytest {
-		return WithFrameworkOptions(command, args, "pytest", flags...)
-	}
-	return append(slices.Clone(args), flags...)
 }
 
 // exitCode is the exit code of a command that exited with one, or -1.

@@ -202,46 +202,20 @@ func TestPyTest_RunTests_FailsWhenTheSplitFilterDidNotLoad(t *testing.T) {
 }
 
 func TestPyTest_SupportsTestFilter(t *testing.T) {
+	probe := []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace"}
 	for name, tt := range map[string]struct {
 		override []string
 		output   string
 		err      error
 		want     bool
 		wantErr  bool
-		wantCall []string
 	}{
-		"option listed": {
-			output:   "ddtrace:\n  --ddtrace-test-filter=PATH\n",
-			want:     true,
-			wantCall: []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace"},
-		},
-		"option missing": {
-			output:   "ddtrace:\n  --ddtrace  Enable Datadog Test Optimization\n",
-			wantCall: []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace"},
-		},
-		"command override": {
-			override: []string{"poetry", "run", "pytest"},
-			output:   "--ddtrace-test-filter=PATH",
-			want:     true,
-			wantCall: []string{"poetry", "run", "pytest", "--help", "--noconftest", "--no-ddtrace"},
-		},
-		"command override with an end of options": {
-			override: []string{"python", "-m", "pytest", "--", "tests/test_long.py"},
-			output:   "--ddtrace-test-filter=PATH",
-			want:     true,
-			wantCall: []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace", "--", "tests/test_long.py"},
-		},
-		"wrapper forwarding its arguments to pytest": {
-			override: []string{"tox", "-e", "py", "--"},
-			output:   "--ddtrace-test-filter=PATH",
-			want:     true,
-			wantCall: []string{"tox", "-e", "py", "--", "--help", "--noconftest", "--no-ddtrace"},
-		},
-		"pytest failed": {
-			err:      errors.New("exit status 4"),
-			wantErr:  true,
-			wantCall: []string{"python", "-m", "pytest", "--help", "--noconftest", "--no-ddtrace"},
-		},
+		"option listed":  {output: "ddtrace:\n  --ddtrace-test-filter=PATH\n", want: true},
+		"option missing": {output: "ddtrace:\n  --ddtrace  Enable Datadog Test Optimization\n"},
+		// The probe doesn't run a command override, whose arguments a wrapper
+		// such as tox may place or forward in any way.
+		"command override": {override: []string{"tox", "-e", "py", "--"}, output: "--ddtrace-test-filter=PATH", want: true},
+		"pytest failed":    {err: errors.New("exit status 4"), wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var call []string
@@ -254,7 +228,7 @@ func TestPyTest_SupportsTestFilter(t *testing.T) {
 
 			require.Equal(t, tt.wantErr, err != nil, "error = %v", err)
 			require.Equal(t, tt.want, got)
-			require.Equal(t, tt.wantCall, call)
+			require.Equal(t, probe, call)
 		})
 	}
 }

@@ -153,7 +153,8 @@ func TestPyTestSplitFilesRunEachTestOnce(t *testing.T) {
 			defer cancel()
 			pytest := framework.NewPytest(platform.NewPython())
 			// ddtrace runs the parts of split files with its --ddtrace-test-filter.
-			if supported, err := pytest.SupportsTestFilter(ctx); err != nil || !supported {
+			help, err := exec.CommandContext(ctx, python, "-m", "pytest", "--help", "--noconftest", "--no-ddtrace").CombinedOutput()
+			if err != nil || !strings.Contains(string(help), "--ddtrace-test-filter") {
 				t.Skipf("the installed ddtrace has no --ddtrace-test-filter (error: %v)", err)
 			}
 			for _, runner := range []string{"runner-0", "runner-1", "runner-2", "runner-3"} {
