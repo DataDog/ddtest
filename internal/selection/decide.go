@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,16 +148,41 @@ func requestGit(inventories []Inventory, commit string) map[string]string {
 }
 
 // collectionChange returns the first changed path that can change what an inventory's command collects: its
-// configuration or lock files, or a file its framework names. Without the changes, it returns "".
+// configuration or lock files, a file its framework names, or a file like the inventory's other test files (see
+// otherTestFileExtensions). Without the changes, it returns "".
 func collectionChange(inventory Inventory, changed []string) string {
 	detector, known := decisionFramework(inventory.Datadog.Framework)
 	affects, detects := detector.(interface{ AffectsCollection(path string) bool })
+	var others map[string]bool
+	if len(changed) > 0 {
+		others = otherTestFileExtensions(detector, inventory.Tests)
+	}
 	for _, path := range changed {
-		if !known || !detects || path == inventory.Identity.PytestConfig.File || slices.Contains(inventory.Inputs.LockFiles, path) || affects.AffectsCollection(path) {
+		if !known || !detects || path == inventory.Identity.PytestConfig.File || slices.Contains(inventory.Inputs.LockFiles, path) ||
+			affects.AffectsCollection(path) || others[filepath.Ext(path)] {
 			return path
 		}
 	}
 	return ""
+}
+
+// otherTestFileExtensions are the extensions of the test files the framework's default names don't find, such as
+// modules whose doctests pytest's --doctest-modules collects, or files a custom python_files pattern names. Any file
+// with one of them can then hold tests: an edited module can gain doctests, and a new file can match the pattern.
+// The changed paths don't tell an added file from an edited one, so each such file counts, the test files
+// themselves among them.
+func otherTestFileExtensions(detector framework.Framework, tests []testoptimization.Test) map[string]bool {
+	defaults, names := detector.(interface{ IsDefaultTestFile(path string) bool })
+	if !names {
+		return nil
+	}
+	extensions := map[string]bool{}
+	for _, file := range candidateTestFiles(tests) {
+		if !defaults.IsDefaultTestFile(file) {
+			extensions[filepath.Ext(file)] = true
+		}
+	}
+	return extensions
 }
 
 // commandIDs name a job's commands in the selection: the caller's names when it named each command differently,

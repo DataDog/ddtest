@@ -180,5 +180,13 @@ func (p *PyTest) AffectsCollection(path string) bool {
 	if name == "conftest.py" || name == "__init__.py" || slices.Contains(pytestConfigFileNames, name) {
 		return true
 	}
+	return p.IsDefaultTestFile(path)
+}
+
+// IsDefaultTestFile reports whether pytest's default python_files names, test_*.py and *_test.py, find path.
+// Collection can take tests from other files too: modules whose doctests --doctest-modules collects, text files
+// --doctest-glob names, and files a custom python_files pattern names.
+func (p *PyTest) IsDefaultTestFile(path string) bool {
+	name := filepath.Base(filepath.FromSlash(path))
 	return strings.HasSuffix(name, ".py") && (strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test.py"))
 }
