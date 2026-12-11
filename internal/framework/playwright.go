@@ -16,7 +16,6 @@ import (
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/ext"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
@@ -102,8 +101,8 @@ func (p *Playwright) TestPattern() string {
 	return playwrightDefaultPattern
 }
 
-func (p *Playwright) DiscoverTests(context.Context, discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrFullTestDiscoveryUnsupported
+func (p *Playwright) DiscoverTests(context.Context, discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrFullTestDiscoveryUnsupported
 }
 
 func (p *Playwright) DiscoverTestFiles(ctx context.Context, selectedFiles discovery.TestFileSet) ([]string, error) {

@@ -64,8 +64,8 @@ func TestPlaywrightFrameworkMetadata(t *testing.T) {
 	if _, ok := playwright.SourceFileForSuite(" "); ok {
 		t.Fatal("blank suite should not resolve to a source file")
 	}
-	if tests, err := playwright.DiscoverTests(context.Background(), discovery.TestFileSet{}); tests != nil || !errors.Is(err, ErrFullTestDiscoveryUnsupported) {
-		t.Fatalf("DiscoverTests() = %v, %v; want unsupported", tests, err)
+	if report, err := playwright.DiscoverTests(context.Background(), discovery.TestFileSet{}); report.Tests != nil || !errors.Is(err, ErrFullTestDiscoveryUnsupported) {
+		t.Fatalf("DiscoverTests() = %v, %v; want unsupported", report.Tests, err)
 	}
 }
 

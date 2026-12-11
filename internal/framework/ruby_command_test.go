@@ -49,7 +49,8 @@ func TestRubyCommandDiscovery(t *testing.T) {
 					}
 					collector, ok := scenario.build(p, executor).(CommandDiscoverer)
 					require.True(t, ok, "framework must support command discovery")
-					tests, err := collector.DiscoverCommand(t.Context(), scenario.argv, options)
+					discovered, err := collector.DiscoverCommand(t.Context(), scenario.argv, options)
+					tests := discovered.Tests
 					if mode.err != nil {
 						require.ErrorIs(t, err, mode.err)
 						require.Empty(t, tests)

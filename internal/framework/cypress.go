@@ -15,7 +15,6 @@ import (
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/ext"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
@@ -102,8 +101,8 @@ func (c *Cypress) TestPattern() string {
 	return cypressDefaultE2EPattern
 }
 
-func (c *Cypress) DiscoverTests(context.Context, discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrFullTestDiscoveryUnsupported
+func (c *Cypress) DiscoverTests(context.Context, discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrFullTestDiscoveryUnsupported
 }
 
 func (c *Cypress) DiscoverTestFiles(ctx context.Context, selectedFiles discovery.TestFileSet) ([]string, error) {

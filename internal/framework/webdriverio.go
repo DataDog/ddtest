@@ -14,7 +14,6 @@ import (
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/ext"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
@@ -84,8 +83,8 @@ func (w *WebdriverIO) Command() (string, []string) {
 	}
 	return filepath.Join("node_modules", ".bin", "wdio"), []string{"run", config}
 }
-func (w *WebdriverIO) DiscoverTests(context.Context, discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrFullTestDiscoveryUnsupported
+func (w *WebdriverIO) DiscoverTests(context.Context, discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrFullTestDiscoveryUnsupported
 }
 
 // PrepareWebdriverIOObserver adds a native reporter through the public config API.

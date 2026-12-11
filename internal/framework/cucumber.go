@@ -14,7 +14,6 @@ import (
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/ext"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
@@ -106,8 +105,8 @@ func (c *Cucumber) TestPattern() string {
 	return filepath.ToSlash(filepath.Join("features", "**", "*.{feature,feature.md}"))
 }
 
-func (c *Cucumber) DiscoverTests(context.Context, discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrFullTestDiscoveryUnsupported
+func (c *Cucumber) DiscoverTests(context.Context, discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrFullTestDiscoveryUnsupported
 }
 
 // DiscoverTestFiles asks Cucumber to build a dry-run test plan and writes its

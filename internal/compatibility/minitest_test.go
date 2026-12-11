@@ -65,11 +65,11 @@ end
 	wantFiles := []string{"test/selected_test.rb", "test/unselected_test.rb"}
 	requireFiles(t, files, wantFiles)
 
-	tests, err := minitest.DiscoverTests(ctx, testFiles)
+	report, err := minitest.DiscoverTests(ctx, testFiles)
 	if err != nil {
 		t.Fatalf("full discovery failed: %v", err)
 	}
-	requireTestSources(t, tests, wantFiles)
+	requireTestSources(t, report.Tests, wantFiles)
 
 	if err := minitest.RunTests(ctx, []string{"test/selected_test.rb"}, nil); err != nil {
 		t.Fatalf("selected-file run failed: %v", err)

@@ -49,11 +49,11 @@ def test_preserves_worker_environment():
 	wantFiles := []string{"checks/check_selected.py", "checks/check_unselected.py"}
 	requireFiles(t, files, wantFiles)
 
-	tests, err := pytest.DiscoverTests(ctx, testFiles)
+	report, err := pytest.DiscoverTests(ctx, testFiles)
 	if err != nil {
 		t.Fatalf("full discovery failed: %v", err)
 	}
-	requireTestSources(t, tests, wantFiles)
+	requireTestSources(t, report.Tests, wantFiles)
 
 	if err := pytest.RunTests(ctx, []string{"checks/check_selected.py"}, map[string]string{
 		"DDTEST_PYTEST_WORKER": "selected", "DDTEST_EXPECTED_SUITE_MODE": "false",
@@ -71,11 +71,11 @@ def test_preserves_worker_environment():
 		}
 		requireFiles(t, files, wantFiles)
 		// Explicit full discovery must still work when suite mode is selected.
-		tests, err := suitePytest.DiscoverTests(ctx, testFiles)
+		report, err := suitePytest.DiscoverTests(ctx, testFiles)
 		if err != nil {
 			t.Fatal(err)
 		}
-		requireTestSources(t, tests, wantFiles)
+		requireTestSources(t, report.Tests, wantFiles)
 		if err := suitePytest.RunTests(ctx, []string{"checks/check_selected.py"}, map[string]string{
 			"DDTEST_PYTEST_WORKER": "selected", "DDTEST_EXPECTED_SUITE_MODE": "true",
 			"_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING": "false",

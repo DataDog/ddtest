@@ -41,20 +41,20 @@ func (m *Minitest) Name() string {
 }
 
 // DiscoverCommand returns the SDK discovery records for the supplied Ruby command.
-func (m *Minitest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) ([]testoptimization.Test, error) {
+func (m *Minitest) DiscoverCommand(ctx context.Context, argv []string, options RuntimeOptions) (discovery.CommandReport, error) {
 	return discoverCommand(ctx, m.platform, m.executor, argv, options)
 }
 
-func (m *Minitest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (m *Minitest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	discovery.Cleanup()
 
 	if testFiles.Empty() {
-		return []testoptimization.Test{}, nil
+		return discovery.CommandReport{Tests: []testoptimization.Test{}}, nil
 	}
 
 	envMap, err := m.platform.DiscoveryEnv(ctx, FullDiscovery, RuntimeOptions{})
 	if err != nil {
-		return nil, err
+		return discovery.CommandReport{}, err
 	}
 
 	executable, args, isRails := m.getMinitestCommand(ctx)

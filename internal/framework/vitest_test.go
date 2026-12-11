@@ -73,8 +73,8 @@ func TestVitest_FrameworkMetadata(t *testing.T) {
 	if vitest.SupportsFullTestDiscovery() {
 		t.Fatal("Vitest should use suite-level discovery")
 	}
-	if tests, err := vitest.DiscoverTests(context.Background(), discovery.TestFileSet{}); tests != nil || !errors.Is(err, ErrFullTestDiscoveryUnsupported) {
-		t.Fatalf("DiscoverTests() = %v, %v; want unsupported", tests, err)
+	if report, err := vitest.DiscoverTests(context.Background(), discovery.TestFileSet{}); report.Tests != nil || !errors.Is(err, ErrFullTestDiscoveryUnsupported) {
+		t.Fatalf("DiscoverTests() = %v, %v; want unsupported", report.Tests, err)
 	}
 	if sourceFile, ok := vitest.SourceFileForSuite("src/example.test.ts"); !ok || sourceFile != "src/example.test.ts" {
 		t.Fatalf("SourceFileForSuite() = %q, %v", sourceFile, ok)

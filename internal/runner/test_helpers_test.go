@@ -110,11 +110,11 @@ func (m *MockFramework) DiscoverTestFiles(ctx context.Context, testFiles discove
 	return discovery.DiscoverTestFiles(testFiles.Pattern, settings.GetTestsExcludePattern())
 }
 
-func (m *MockFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
+func (m *MockFramework) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
 	if m.DiscoverTestsErr != nil {
-		return nil, m.DiscoverTestsErr
+		return discovery.CommandReport{}, m.DiscoverTestsErr
 	}
-	return m.Tests, m.Err
+	return discovery.CommandReport{Tests: m.Tests}, m.Err
 }
 
 func (m *MockFramework) RunTests(ctx context.Context, testFiles []string, envMap map[string]string) error {

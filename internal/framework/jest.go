@@ -15,7 +15,6 @@ import (
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/ext"
 	"github.com/DataDog/ddtest/internal/settings"
-	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/DataDog/ddtest/internal/utils"
 )
 
@@ -75,8 +74,8 @@ func (j *Jest) TestPattern() string {
 	})
 }
 
-func (j *Jest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) ([]testoptimization.Test, error) {
-	return nil, ErrFullTestDiscoveryUnsupported
+func (j *Jest) DiscoverTests(ctx context.Context, testFiles discovery.TestFileSet) (discovery.CommandReport, error) {
+	return discovery.CommandReport{}, ErrFullTestDiscoveryUnsupported
 }
 
 func (j *Jest) DiscoverTestFiles(ctx context.Context, testFiles discovery.TestFileSet) ([]string, error) {

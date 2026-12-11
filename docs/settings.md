@@ -76,13 +76,24 @@ backend suite is skippable and the backend suite metadata maps it to the same
 selected source file. Missing or stale mappings
 keep the collected file runnable. This mapping requirement holds in
 both discovery modes: forcing full test discovery restores collection and
-the discovery cache but never changes which files suite mode may skip.
+the discovery cache but never changes which files suite mode can match to a
+skippable suite.
 New files and suites without source metadata remain runnable; a dotted module
 name or matching filename alone is not enough to skip a file. Source metadata
 is obtained with suite durations, but a valid duration value is not required
 to apply the skip.
 
-Files containing `datadog_itr_unskippable`, or having an ancestor `conftest.py`
+When full test discovery runs, in test mode or with
+`--force-full-test-discovery`, and ddtrace reports for every test whether it is
+unskippable, the files of the tests it reports as unskippable remain runnable.
+ddtrace decides this after every collection hook has run, as it does when the
+tests run, so markers that a `conftest.py` hook adds count, and a file that only
+mentions the reason doesn't. Suite mode's file discovery doesn't run pytest, so
+it, a discovery cache hit, and a ddtrace that predates this report use the text
+check below. For the precise result in suite mode, force full test discovery or
+plan from an inventory that `ddtest collect` wrote.
+
+Otherwise, files containing `datadog_itr_unskippable`, or having an ancestor `conftest.py`
 containing it, remain runnable. This is a conservative text check: comments also
 keep files runnable, and read errors prevent skipping. Markers constructed
 dynamically or imported from other helpers cannot be detected by this check;

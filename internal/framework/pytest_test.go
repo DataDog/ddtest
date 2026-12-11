@@ -160,13 +160,13 @@ func TestPyTest_DiscoverTests_EmptyFileSet(t *testing.T) {
 	}
 
 	pytest := &PyTest{executor: mockExecutor, platform: &testPlatform{env: map[string]string{}}}
-	tests, err := pytest.DiscoverTests(context.Background(), discovery.TestFileSet{ExplicitFiles: []string{}})
+	report, err := pytest.DiscoverTests(context.Background(), discovery.TestFileSet{ExplicitFiles: []string{}})
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(tests) != 0 {
-		t.Errorf("expected no tests, got %d", len(tests))
+	if len(report.Tests) != 0 {
+		t.Errorf("expected no tests, got %d", len(report.Tests))
 	}
 	if executorCalled {
 		t.Error("executor should not be called for an empty file set")
@@ -215,10 +215,11 @@ func TestPyTest_DiscoverTests_Success(t *testing.T) {
 
 	pytest := &PyTest{executor: mockExecutor, platform: &testPlatform{env: map[string]string{}}}
 	testFiles := discovery.TestFileSet{ExplicitFiles: []string{"tests/test_user.py", "tests/test_auth.py"}}
-	tests, err := pytest.DiscoverTests(context.Background(), testFiles)
+	report, err := pytest.DiscoverTests(context.Background(), testFiles)
 	if err != nil {
 		t.Fatalf("DiscoverTests failed: %v", err)
 	}
+	tests := report.Tests
 
 	if len(tests) != len(testData) {
 		t.Fatalf("expected %d tests, got %d", len(testData), len(tests))
@@ -394,6 +395,36 @@ func TestPyTest_RunTests_WithCommandOverride(t *testing.T) {
 	expectedArgs := []string{"tests/test_user.py"}
 	if !slices.Equal(capturedArgs, expectedArgs) {
 		t.Fatalf("expected args %v (no -m pytest), got %v", expectedArgs, capturedArgs)
+	}
+}
+
+func TestPyTest_DiscoverTests_ReadsUnskippableTests(t *testing.T) {
+	if err := os.MkdirAll(filepath.Dir(discovery.TestsFilePath), 0755); err != nil {
+		t.Fatalf("failed to create discovery directory: %v", err)
+	}
+	defer cleanupDiscoveryDir()
+
+	mockExecutor := &mockCommandExecutor{
+		onExecution: func(name string, args []string) {
+			lines := `{"name":"test_hooked","suite":"test_hooked.py","module":"tests","suiteSourceFile":"tests/test_hooked.py","unskippable":true}` + "\n" +
+				`{"name":"test_plain","suite":"test_plain.py","module":"tests","suiteSourceFile":"tests/test_plain.py","unskippable":false}` + "\n"
+			if err := os.WriteFile(discovery.TestsFilePath, []byte(lines), 0644); err != nil {
+				t.Fatalf("mock failed to write discovery file: %v", err)
+			}
+		},
+	}
+
+	pytest := &PyTest{executor: mockExecutor, platform: &testPlatform{env: map[string]string{}}}
+	testFiles := discovery.TestFileSet{ExplicitFiles: []string{"tests/test_hooked.py", "tests/test_plain.py"}}
+	report, err := pytest.DiscoverTests(context.Background(), testFiles)
+	if err != nil {
+		t.Fatalf("DiscoverTests failed: %v", err)
+	}
+	if len(report.Tests) != 2 {
+		t.Fatalf("expected 2 tests, got %d", len(report.Tests))
+	}
+	if !slices.Equal(report.UnskippableFiles, []string{"tests/test_hooked.py"}) {
+		t.Fatalf("unskippable files = %v, want [tests/test_hooked.py]", report.UnskippableFiles)
 	}
 }
 

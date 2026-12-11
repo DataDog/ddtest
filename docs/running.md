@@ -959,7 +959,9 @@ Runtime configuration uses the selected Python interpreter or explicit `--runtim
 Runtime tags come from the Python the command runs: the interpreter itself, `uv run` with its environment options or `poetry run`, or the environment of a pytest entry point such as `.venv/bin/pytest` or the `pytest` found on `PATH`.
 For other launchers, and for `uv run` options that can select another environment, such as `--with`, provide complete runtime tags.
 With `--runtime-tags`, a command whose Python is known is still probed; a different major or minor version keeps the command runnable.
-Collection runs the existing source checks for unskippable markers and records the marked files as `unskippable_files`.
+Collection records as `unskippable_files` the files of the collected tests that the SDK's discovery reports as unskippable.
+For pytest, ddtrace reports a test as unskippable when it carries `skipif(False, reason="datadog_itr_unskippable")` once every collection hook has run, so markers that a `conftest.py` hook adds count, and a file that only mentions the reason doesn't.
+When the discovery doesn't say for every test whether it is unskippable, as with a ddtrace that predates this report and with the other frameworks, collection runs the source checks instead: a file is unskippable when it, or a `conftest.py` above it, contains the reason.
 The decision reads that list instead of reading the files again.
 
 The structured result includes the checkout identity, original command, collected tests, candidate source files, and execution configuration.
@@ -1104,7 +1106,7 @@ Without `DD_API_KEY`, `collect` sends nothing to Datadog; the commit's git metad
 | `keys` | `environment` and `exact`, described below. |
 | `complete`, `errors` | Whether collection succeeded, and why not. |
 | `tests` | The collected tests, as ddtrace's test discovery reports them. |
-| `unskippable_files` | The test files that carry an unskippable marker, or whose `conftest.py` files do. |
+| `unskippable_files` | The test files with a test the discovery reports as unskippable, or, without that report, the files that carry an unskippable marker or whose `conftest.py` files do. |
 | `counts`, `cases_sha256` | The number of test files and tests, and the sha256 of the canonical JSON of `tests` and `unskippable_files`. |
 
 `env` leaves out two kinds of variables:
