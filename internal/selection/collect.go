@@ -112,6 +112,15 @@ func (s *Selector) collectCommand(ctx context.Context, options Options, command 
 	}
 	target.recordConfigurations(ctx, &inventory)
 	inventory.Tests = collected
+	if summary := report.Collection; summary != nil {
+		// The SDK's summary of the collection, beside the tests: it stays out of the keys and the digest, and select
+		// reads only the errors, which keep the inventory incomplete while a planner may still read its tests.
+		inventory.CollectedFiles, inventory.StaticSkips = summary.CollectedFiles, summary.StaticSkips
+		if len(summary.Errors) > 0 {
+			inventory.CollectionErrors = inventoryCollectionErrors(summary.Errors)
+			inventory.Errors = append(inventory.Errors, collectionErrorsSummary(inventory.CollectionErrors))
+		}
+	}
 	if len(collected) == 0 {
 		inventory.Errors = append(inventory.Errors, "full discovery returned no tests")
 	}
@@ -231,6 +240,33 @@ func (s *Selector) newCommandInventory(ctx context.Context, options Options, com
 		probed = []string{command.Interpreter}
 	}
 	return inventory, &commandTarget{platform: commandPlatform, collector: collector, framework: fw.Name(), probed: probed}, nil
+}
+
+// inventoryCollectionErrors are the files the SDK's collection summary names as failed to collect.
+func inventoryCollectionErrors(collectionErrors []discovery.CollectionError) []InventoryCollectionError {
+	failed := make([]InventoryCollectionError, 0, len(collectionErrors))
+	for _, collectionError := range collectionErrors {
+		failed = append(failed, InventoryCollectionError{File: collectionError.File, Message: collectionError.Message})
+	}
+	return failed
+}
+
+// collectionErrorsSummary names the files that failed to collect for the inventory's errors, the first few in full.
+func collectionErrorsSummary(failed []InventoryCollectionError) string {
+	const named = 5
+	files := make([]string, 0, min(len(failed), named))
+	for _, collectionError := range failed[:min(len(failed), named)] {
+		files = append(files, collectionError.File)
+	}
+	noun := "files"
+	if len(failed) == 1 {
+		noun = "file"
+	}
+	summary := fmt.Sprintf("%d %s failed to collect: %s", len(failed), noun, strings.Join(files, ", "))
+	if len(failed) > named {
+		summary += fmt.Sprintf(" and %d more", len(failed)-named)
+	}
+	return summary
 }
 
 // recordPackages records the packages installed for the probed interpreter in the inventory's inputs.

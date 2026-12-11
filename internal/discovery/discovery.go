@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -296,13 +297,58 @@ func executeCommand(ctx context.Context, executor ext.CommandExecutor, executabl
 	return nil
 }
 
-// CommandReport is what a discovery report holds: the tests, and the files the SDK marks unskippable.
+// CommandReport is what a discovery report holds: the tests, the files the SDK marks unskippable, and its summary
+// of the collection.
 type CommandReport struct {
 	Tests []testoptimization.Test
 	// UnskippableFiles are the sorted source files of the tests the SDK reports as unskippable, which it runs even
 	// when Test Impact Analysis lists them as skippable. It is nil unless the SDK says, for every test, whether it
 	// is unskippable, as SDKs that predate the field don't.
 	UnskippableFiles []string
+	// Collection is the SDK's summary of the collection, or nil when it wrote none, as SDKs that predate the summary
+	// don't. When it names files that failed to collect, Tests holds the tests of the other files only.
+	Collection *CollectionSummary
+}
+
+// collectionSummarySuffix names the file the SDK writes its collection summary to, next to the tests file.
+const collectionSummarySuffix = ".collection.json"
+
+// CollectionSummary is what the SDK saw while it collected, beside the tests it reports. Paths are relative to the
+// repository root, as the tests' source files are.
+type CollectionSummary struct {
+	// Errors are the files that failed to collect, each with the framework's message.
+	Errors []CollectionError `json:"errors"`
+	// CollectedFiles are the sorted files the framework collected at least one test from, including files whose
+	// tests are all skipped or deselected, which Tests leaves out.
+	CollectedFiles []string `json:"collectedFiles"`
+	// StaticSkips are the tests left out of Tests because they are skipped whatever runs, in the same records.
+	StaticSkips []testoptimization.Test `json:"staticSkips"`
+}
+
+// CollectionError is a file that failed to collect, and the framework's message for it.
+type CollectionError struct {
+	File    string `json:"file"`
+	Message string `json:"message"`
+}
+
+func collectionSummaryPath(testsFile string) string {
+	return testsFile + collectionSummarySuffix
+}
+
+// parseCollectionSummary reads the collection summary at filePath, or returns nil when there is none.
+func parseCollectionSummary(filePath string) (*CollectionSummary, error) {
+	data, err := os.ReadFile(filePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var summary CollectionSummary
+	if err := json.Unmarshal(data, &summary); err != nil {
+		return nil, fmt.Errorf("decode collection summary %s: %w", filePath, err)
+	}
+	return &summary, nil
 }
 
 // discoveryRecord is a line of a discovery report. Unskippable stays outside testoptimization.Test, which inventories

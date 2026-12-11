@@ -64,6 +64,25 @@ type Inventory struct {
 	// CommandID is the caller's name for the command, from a commands file. The keys don't cover it: two commands
 	// that differ only in their names are the same command.
 	CommandID string `json:"command_id,omitempty"`
+	// CollectionErrors are the files that failed to collect, each with the framework's message, from the SDK's
+	// collection summary. Tests then holds the tests of the other files, and Errors makes the inventory incomplete,
+	// so select still runs the command; a planner may read the tests. The keys and the digest don't cover it.
+	CollectionErrors []InventoryCollectionError `json:"collection_errors,omitempty"`
+	// CollectedFiles are the files the framework collected at least one test from, relative to the repository root
+	// and sorted, including files whose tests are all skipped or deselected, which Tests leaves out. Left out when
+	// the SDK wrote no collection summary, and empty when it collected nothing.
+	CollectedFiles []string `json:"collected_files,omitzero"`
+	// StaticSkips are the tests the SDK's discovery leaves out of Tests because they are skipped whatever runs, in
+	// Tests' records. Left out when the SDK wrote no collection summary, and empty when there are none. Select
+	// doesn't read them or CollectedFiles; like CollectionErrors, the keys and the digest don't cover them.
+	StaticSkips []testoptimization.Test `json:"static_skips,omitzero"`
+}
+
+// InventoryCollectionError is a file that failed to collect, relative to the repository root, and the framework's
+// message for it.
+type InventoryCollectionError struct {
+	File    string `json:"file"`
+	Message string `json:"message"`
 }
 
 // InventoryIdentity is the command as CI runs it: the repository, the commit, the CI job and its environment hash,
