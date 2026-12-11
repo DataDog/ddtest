@@ -217,7 +217,7 @@ type InventoryOptions struct {
 	// Output is the file that receives the decisions.
 	Output string
 	// ChangedFiles is a file that lists the paths changed between the inventories' commits and the selected
-	// commit, one per line, or empty when the changes are unknown.
+	// commit, one per line, or empty when the changes are unknown; an earlier commit's inventory then can't skip.
 	ChangedFiles string
 }
 

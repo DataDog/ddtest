@@ -34,7 +34,7 @@ var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TES
 // values and identities are the ones Datadog is asked about. Datadog is always asked about the commit select decides
 // for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
 // or is nil when the changes are unknown; an earlier commit's inventory can't skip when one of them can change what
-// its command collects.
+// its command collects, or when they are unknown, since its tests may then be out of date unseen.
 //
 // unknownJobs are the jobs with an inventory this ddtest can't read; they run, whatever their other commands decide.
 func decideInventories(ctx context.Context, inventories []Inventory, checkout bool, changed []string, unknownJobs []string, telemetryClient telemetry.Client) (catalogSelection, error) {
@@ -84,6 +84,8 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 				// repository runner's definitions, so their changes can't be told apart.
 				if inventory.Identity.Interpreter != "" {
 					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and a command that names its interpreter can read files that change what it collects"
+				} else if changed == nil {
+					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and the paths changed since are unknown without --changed-files"
 				} else if file := collectionChange(inventory, changed); file != "" {
 					command.Unresolved = "inventory is for commit " + inventory.Identity.Commit + ", and " + file + " changed since, which can change the collected tests"
 					stale = true
@@ -147,7 +149,7 @@ func requestGit(inventories []Inventory, commit string) map[string]string {
 }
 
 // collectionChange returns the first changed path that can change what an inventory's command collects: its
-// configuration or lock files, or a file its framework names. Without the changes, it returns "".
+// configuration or lock files, or a file its framework names, and "" when none can.
 func collectionChange(inventory Inventory, changed []string) string {
 	detector, known := decisionFramework(inventory.Datadog.Framework)
 	affects, detects := detector.(interface{ AffectsCollection(path string) bool })

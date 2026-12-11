@@ -544,7 +544,14 @@ func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
 	backend.skippable = nil
 	selection := selectWithChangedFiles(t, nil, path)
 	require.Equal(t, selected, selection.SHA)
-	require.Equal(t, "skip", selection.Jobs[0].Decision, "without the changes, Datadog's answer for the selected commit decides")
+	require.Equal(t, "run", selection.Jobs[0].Decision, "without the changes, a test added since couldn't be seen")
+	require.Contains(t, selection.Commands[0].Reason, "the paths changed since are unknown without --changed-files")
+	require.Empty(t, selection.Commands[0].Inventory, "unknown changes don't make the inventory stale")
+	require.Empty(t, backend.skippable, "Datadog isn't asked")
+
+	selection = selectWithChangedFiles(t, []string{}, path)
+	require.Equal(t, selected, selection.SHA)
+	require.Equal(t, "skip", selection.Jobs[0].Decision, "when nothing changed, Datadog's answer for the selected commit decides")
 	require.Len(t, backend.skippable, 1)
 	attributes := backend.skippable[0]["data"].(map[string]any)["attributes"].(map[string]any)
 	require.Equal(t, selected, attributes["sha"], "Datadog is asked about the selected commit, not the inventory's")
@@ -657,7 +664,7 @@ func TestSelectSeesAChangeToAnAttachedConfigFile(t *testing.T) {
 
 	leaveCheckout(t)
 	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
-	require.Equal(t, "skip", selectWithChangedFiles(t, nil, inventory).Jobs[0].Decision)
+	require.Equal(t, "skip", selectWithChangedFiles(t, []string{}, inventory).Jobs[0].Decision)
 	selection := selectWithChangedFiles(t, []string{"custom.ini"}, inventory)
 	require.Equal(t, "run", selection.Jobs[0].Decision, "a change to the config file the command names keeps it runnable")
 	require.Contains(t, selection.Commands[0].Reason, "custom.ini")

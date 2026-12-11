@@ -22,7 +22,7 @@ func addSelectFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "", "Write CI command decisions as JSON")
 	cmd.Flags().StringArray("inventory", nil, "Decide from an inventory that ddtest collect wrote, instead of collecting (repeat for inventories collected in different places)")
 	cmd.Flags().String("commands", "", "Collect and decide the commands that a JSON commands file lists for each CI job, instead of the project's test command")
-	cmd.Flags().String("changed-files", "", "With --inventory: a file listing the paths changed between the inventories' commits and the selected commit, one per line, such as git diff --name-only --no-renames writes (-z output works too); a change that can affect collection keeps an earlier commit's inventory from skipping")
+	cmd.Flags().String("changed-files", "", "With --inventory: a file listing the paths changed between the inventories' commits and the selected commit, one per line, such as git diff --name-only --no-renames writes (-z output works too); a change that can affect collection keeps an earlier commit's inventory from skipping, and so does leaving the flag out")
 	showOnlyCollectionRootFlags(cmd)
 }
 
