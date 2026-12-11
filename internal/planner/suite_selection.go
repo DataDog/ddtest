@@ -82,6 +82,13 @@ func selectDiscoveredTests(ctx context.Context, tests []testoptimization.Test, f
 	if err != nil {
 		return FileSelection{}, err
 	}
+	// Without Datadog's answers every file stays runnable, as when Datadog says that nothing is skippable; the
+	// caller tells the two apart by the error.
+	if answers, reports := client.(interface{ UnansweredError() error }); reports {
+		if err := answers.UnansweredError(); err != nil {
+			return FileSelection{}, fmt.Errorf("no answer from Datadog: %w", err)
+		}
+	}
 	if !tiaSkippingEnabled {
 		// Planning skips nothing when TIA skipping is off: it cancels full discovery, so no test, not even a
 		// disabled one, is matched. Selection keeps every file runnable the same way.
