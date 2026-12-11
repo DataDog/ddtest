@@ -1169,7 +1169,7 @@ Datadog is asked about the inventory's repository, commit and worker identity, n
 - `DD_CIVISIBILITY_ITR_ENABLED=false` and `_DD_CIVISIBILITY_ITR_PREVENT_TEST_SKIPPING=true` apply and keep every command runnable. The select process can turn skipping off, never on.
 - When `DD_GIT_REPOSITORY_URL` is set and differs from the inventories, select fails. Credentials in the URL are removed before the comparison.
 - Paths come from the inventory, relative to the collected repository's root, wherever select runs.
-- Select uploads no git metadata, since it has no checkout. Datadog gets the commit's git metadata from `collect` with `DD_API_KEY`, or from another upload from the checkout.
+- Run in a git repository whose `HEAD` is the selected commit, with `DD_API_KEY` set, select uploads that commit's git metadata from it before it asks Datadog, as live `select` does. Elsewhere, or without a key, it uploads nothing, and Datadog gets the commit's git metadata from `collect` with `DD_API_KEY`, or from another upload from a checkout. Select runs no repository code, so no repository code sees the key.
 
 An inventory is untrusted input, since repository code produced it.
 A command stays runnable when its inventory is incomplete, records collection errors, lacks its identity or unskippable files, or has keys, counts or a test digest that don't match its contents; a field the keys cover that this ddtest doesn't know is such a mismatch.

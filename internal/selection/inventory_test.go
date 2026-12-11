@@ -912,3 +912,38 @@ func TestSelectCombinesInventoriesOfJobs(t *testing.T) {
 	require.NotEqual(t, selection.Jobs[1].Commands[0], selection.Jobs[1].Commands[1])
 	require.Equal(t, "skip", selection.Jobs[1].Decision)
 }
+
+func TestSelectUploadsTheSelectedCommitFromARepositoryAtIt(t *testing.T) {
+	backend := newSkippableBackend(t)
+	path, sha := collectFixtureInventory(t)
+	// The working directory is the fixture's repository, at the inventory's commit.
+	uploaded := func(t *testing.T, changed []string) bool {
+		t.Helper()
+		backend.mu.Lock()
+		backend.paths = nil
+		backend.mu.Unlock()
+		selection := selectWithChangedFiles(t, changed, path)
+		require.NotEmpty(t, selection.Jobs)
+		return backend.requested(constants.SearchCommitsURLPath)
+	}
+
+	t.Run("HEAD is the selected commit", func(t *testing.T) {
+		require.True(t, uploaded(t, nil), "select uploads the commit's git metadata before it asks Datadog")
+	})
+	t.Run("the selected commit named in another case", func(t *testing.T) {
+		t.Setenv("DD_GIT_COMMIT_SHA", strings.ToUpper(sha))
+		require.True(t, uploaded(t, nil))
+	})
+	t.Run("HEAD is another commit", func(t *testing.T) {
+		t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+		require.False(t, uploaded(t, []string{}), "this repository can't upload the selected commit")
+	})
+	t.Run("without a key", func(t *testing.T) {
+		t.Setenv("DD_API_KEY", "")
+		require.False(t, uploaded(t, nil))
+	})
+	t.Run("outside a repository", func(t *testing.T) {
+		leaveCheckout(t)
+		require.False(t, uploaded(t, nil))
+	})
+}

@@ -172,6 +172,16 @@ func CheckAvailable() error {
 	return nil
 }
 
+// HeadCommit returns the lowercase SHA of the commit HEAD names in the working directory's repository, or "" outside a
+// repository or without a commit.
+func HeadCommit() string {
+	sha, err := execGitString("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(sha)
+}
+
 // getSafeDirectoryConfig returns the repository root path to be used with git's safe.directory config.
 // This is cached to avoid repeated filesystem lookups.
 // Using -c safe.directory=<path> instead of modifying global config avoids config pollution
