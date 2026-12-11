@@ -407,10 +407,13 @@ func (d *doctor) run() {
 			if message := f.firstCompletenessError(union(f.identifiedLabels, expectedSet)); message != "" {
 				d.out.fail(message)
 			}
-			if shard, missing := missingTestShards(f.executions, proven, union(f.identifiedLabels, expectedSet), empty); missing {
-				d.out.fail("fresh shard produced no test-result evidence: " + shard.label + " configuration=" +
-					pyformat.String(shard.configuration) + " run=" + strconv.FormatInt(shard.run, 10) + " shard=" +
-					strconv.FormatInt(shard.shard, 10) + " invocation=" + shard.invocation)
+			missing, failed := classifyTestShards(f.executions, proven, union(f.identifiedLabels, expectedSet), empty)
+			if len(missing) > 0 {
+				d.out.fail("fresh shard produced no test-result evidence: " + shardDescription(missing[0]))
+			}
+			for _, shard := range failed {
+				d.out.warn("failed shard produced no test-result evidence: " + shardDescription(shard) +
+					"; its test process wrote no Test Optimization results")
 			}
 		}
 	}
