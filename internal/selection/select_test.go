@@ -64,7 +64,9 @@ func installCommandCollector(t *testing.T, status string) {
 	planTestFile(t, "identities.json", `{"module":"actual.module","suite":"actual-suite","name":"actual-test","suiteSourceFile":"tests/test_actual.py"}`+"\n")
 	planTestFile(t, "runtime.json", planRuntimeTags)
 	planTestFile(t, "packages.json", fixturePackages)
-	planTestFile(t, "collector/python", "#!/bin/sh\nif [ \"$1\" = -c ]; then case \"$2\" in *distributions*) cat packages.json > \"$3\";; *) cat runtime.json > \"$3\";; esac; exit 0; fi\nprintf '%s\\n' \"$@\" > arguments.txt\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\nexit "+status+"\n")
+	// Like ddtrace's discovery, the collector writes collection-summary.json, when a test provides one, next to the
+	// tests file.
+	planTestFile(t, "collector/python", "#!/bin/sh\nif [ \"$1\" = -c ]; then case \"$2\" in *distributions*) cat packages.json > \"$3\";; *) cat runtime.json > \"$3\";; esac; exit 0; fi\nprintf '%s\\n' \"$@\" > arguments.txt\ncat identities.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE\"\nif [ -f collection-summary.json ]; then cat collection-summary.json > \"$DD_TEST_OPTIMIZATION_DISCOVERY_FILE.collection.json\"; fi\nexit "+status+"\n")
 	require.NoError(t, os.Chmod("collector/python", 0755))
 	viper.Set("command", "./collector/python -m pytest --maxfail=1 -c alternate.ini tests/test_actual.py::actual-test")
 	settings.Init()

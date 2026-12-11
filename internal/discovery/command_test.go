@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/DataDog/ddtest/internal/testoptimization"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,4 +120,63 @@ func TestDiscoverCommandCancellationBeforeStartup(t *testing.T) {
 	_, err := DiscoverCommand(ctx, executor, "python", nil, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoDirExists(t, ".testoptimization")
+}
+
+// collectedTest and brokenFileSummary are what ddtrace's pytest discovery writes when checks/check_broken.py fails
+// to import and checks/check_case.py holds a test and a static skip.
+const (
+	collectedTest     = `{"module":"checks","suite":"check_case.py","name":"test_case","parameters":"","suiteSourceFile":"checks/check_case.py","unskippable":false}`
+	brokenFileSummary = `{"errors": [{"file": "checks/check_broken.py", "message": "ModuleNotFoundError: No module named 'missing'"}], "collectedFiles": ["checks/check_case.py"], "staticSkips": [{"module": "checks", "suite": "check_case.py", "name": "test_skipped", "parameters": "", "suiteSourceFile": "checks/check_case.py", "unskippable": false}]}`
+)
+
+func TestDiscoverCommandReadsTheCollectionSummary(t *testing.T) {
+	failure := errors.New("exit status 2")
+	brokenFile := &CollectionSummary{
+		Errors:         []CollectionError{{File: "checks/check_broken.py", Message: "ModuleNotFoundError: No module named 'missing'"}},
+		CollectedFiles: []string{"checks/check_case.py"},
+		StaticSkips:    []testoptimization.Test{{Module: "checks", Suite: "check_case.py", Name: "test_skipped", SuiteSourceFile: "checks/check_case.py"}},
+	}
+	for _, scenario := range []struct {
+		name, tests, summary string
+		commandError         error
+		// wantError is whether discovery fails, and want the summary it returns otherwise.
+		wantError bool
+		want      *CollectionSummary
+	}{
+		{name: "files failed to collect", tests: collectedTest, summary: brokenFileSummary, commandError: failure, want: brokenFile},
+		{name: "files failed to collect, and the command continued", tests: collectedTest, summary: brokenFileSummary, want: brokenFile},
+		{name: "every file collected", tests: collectedTest, summary: `{"errors": [], "collectedFiles": ["checks/check_case.py"], "staticSkips": []}`,
+			want: &CollectionSummary{Errors: []CollectionError{}, CollectedFiles: []string{"checks/check_case.py"}, StaticSkips: []testoptimization.Test{}}},
+		{name: "an SDK that writes no summary", tests: collectedTest},
+		{name: "a corrupt summary after a discovery that succeeded", tests: collectedTest, summary: `{"errors": [`},
+		{name: "failure the summary doesn't explain", tests: collectedTest, summary: `{"errors": [], "collectedFiles": [], "staticSkips": []}`, commandError: failure, wantError: true},
+		{name: "failure without a summary", tests: collectedTest, commandError: failure, wantError: true},
+		{name: "failure with a corrupt summary", tests: collectedTest, summary: `{"errors": [`, commandError: failure, wantError: true},
+		{name: "failure with an invalid tests file", tests: `{invalid`, summary: brokenFileSummary, commandError: failure, wantError: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var report string
+			executor := commandDiscoveryExecutor{collect: func(_ context.Context, _ string, _ []string, env map[string]string) ([]byte, error) {
+				report = env["DD_TEST_OPTIMIZATION_DISCOVERY_FILE"]
+				require.NoError(t, os.WriteFile(report, []byte(scenario.tests+"\n"), 0644))
+				if scenario.summary != "" {
+					require.NoError(t, os.WriteFile(report+".collection.json", []byte(scenario.summary), 0644))
+				}
+				return nil, scenario.commandError
+			}}
+			discovered, err := DiscoverCommand(t.Context(), executor, "python", []string{"-m", "pytest"}, nil)
+			require.NoDirExists(t, filepath.Dir(report), "the summary goes with the report's directory")
+			if scenario.wantError {
+				require.ErrorIs(t, err, failure)
+				require.Nil(t, discovered.Tests)
+				require.Nil(t, discovered.Collection)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []testoptimization.Test{{Module: "checks", Suite: "check_case.py", Name: "test_case", SuiteSourceFile: "checks/check_case.py"}}, discovered.Tests)
+			require.Equal(t, []string{}, discovered.UnskippableFiles)
+			require.Equal(t, scenario.want, discovered.Collection)
+		})
+	}
 }

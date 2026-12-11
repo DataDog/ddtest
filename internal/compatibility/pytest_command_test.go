@@ -88,6 +88,13 @@ def test_case(setup_case):
 			require.NoFileExists(t, filepath.Join(root, "fixture-executed"))
 			require.NoFileExists(t, filepath.Join(root, "test-body-executed"))
 			switch {
+			case scenario.collectionErrors && report.Collection != nil:
+				// ddtrace's collection summary names the file that failed, so the other file keeps its tests.
+				require.NoError(t, err)
+				requireTestSources(t, tests, []string{"checks/check_case.py"})
+				require.Len(t, report.Collection.Errors, 1)
+				require.Equal(t, "checks/check_broken.py", report.Collection.Errors[0].File)
+				require.Contains(t, report.Collection.Errors[0].Message, "missing_package_for_collection")
 			case scenario.collectionErrors:
 				requirePytestExitCode(t, err, 2)
 				require.Nil(t, tests)
@@ -118,6 +125,51 @@ def test_case(setup_case):
 				require.NoError(t, globErr)
 				require.Empty(t, files)
 			}
+		})
+	}
+}
+
+// TestPyTestCommandDiscoveryCollectionSummary collects with real pytest and a ddtrace that writes a collection
+// summary a project in which a file fails to import and another holds only a skipped test: the summary names the
+// broken file, lists the files pytest collected from and the skipped test, and the tests of the other files stay.
+func TestPyTestCommandDiscoveryCollectionSummary(t *testing.T) {
+	python := requireEnv(t, "DDTEST_PYTHON_BINARY")
+	resetSettingsAfterTest(t)
+	for _, scenario := range []struct {
+		name string
+		args []string
+	}{
+		{name: "a file fails to collect", args: []string{"checks"}},
+		{name: "continue on collection errors", args: []string{"--continue-on-collection-errors", "checks"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, "checks/check_case.py", "def test_case():\n    raise AssertionError('test body executed')\n")
+			writeFixture(t, root, "checks/check_skipped.py", "import pytest\n\n@pytest.mark.skip(reason='always')\ndef test_skipped():\n    raise AssertionError('test body executed')\n")
+			writeFixture(t, root, "checks/check_broken.py", "import missing_package_for_collection\n")
+			writeFixture(t, root, "pytest.ini", "[pytest]\npython_files=check_*.py\n")
+			t.Chdir(root)
+			pytest := framework.NewPytest(platform.NewPython())
+			options := framework.RuntimeOptions{Env: map[string]string{
+				"PYTEST_ADDOPTS":                       "--ddtrace --import-mode=importlib",
+				"PYTEST_PLUGINS":                       "",
+				"DD_INSTRUMENTATION_TELEMETRY_ENABLED": "false",
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			report, err := pytest.DiscoverCommand(ctx, append([]string{python, "-m", "pytest"}, scenario.args...), options)
+			if report.Collection == nil {
+				t.Skip("the installed ddtrace writes no collection summary")
+			}
+			require.NoError(t, err)
+			require.NotNil(t, report.Collection)
+			requireTestSources(t, report.Tests, []string{"checks/check_case.py"})
+			require.Len(t, report.Collection.Errors, 1)
+			require.Equal(t, "checks/check_broken.py", report.Collection.Errors[0].File)
+			require.Contains(t, report.Collection.Errors[0].Message, "missing_package_for_collection")
+			require.Equal(t, []string{"checks/check_case.py", "checks/check_skipped.py"}, report.Collection.CollectedFiles)
+			requireTestSources(t, report.Collection.StaticSkips, []string{"checks/check_skipped.py"})
+			require.Equal(t, "test_skipped", report.Collection.StaticSkips[0].Name)
 		})
 	}
 }
