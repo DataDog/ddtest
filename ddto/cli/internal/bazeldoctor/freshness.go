@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/ddtest/ddto/cli/internal/bazelinspect"
+	"github.com/DataDog/ddtest/ddto/cli/internal/pyformat"
 )
 
 type pair struct{ label, key string }
@@ -361,11 +362,18 @@ type shardKey struct {
 	run, shard                       int64
 }
 
-var retryableStatuses = map[string]bool{"TIMEOUT": true, "FAILED": true, "INCOMPLETE": true, "REMOTE_FAILURE": true,
+// failedTestStatuses is FAILED_TEST_STATUSES: Bazel's explicitly failed or
+// aborted attempts. Only such an attempt may be satisfied by a later populated
+// retry, and only such an attempt may end without test results: a test process
+// that dies or never runs a test writes none, and Bazel already reports that
+// failure.
+var failedTestStatuses = map[string]bool{"TIMEOUT": true, "FAILED": true, "INCOMPLETE": true, "REMOTE_FAILURE": true,
 	"FAILED_TO_BUILD": true, "TOOL_HALTED_BEFORE_TESTING": true}
 
-// missingTestShards is missing_test_shards: the first unproven fresh shard.
-func missingTestShards(executions []execution, proven map[pair]bool, selected map[string]bool, empty map[pair]bool) (shardKey, bool) {
+// classifyTestShards is classify_test_shards: the unproven fresh shards, those
+// missing results their attempts' statuses require and those whose failed
+// attempts wrote none, which callers warn about.
+func classifyTestShards(executions []execution, proven map[pair]bool, selected map[string]bool, empty map[pair]bool) (missing, failed []shardKey) {
 	shards := map[shardKey][]execution{}
 	for _, e := range executions {
 		if selected[e.label] {
@@ -408,6 +416,7 @@ func missingTestShards(executions []execution, proven map[pair]bool, selected ma
 				}
 			}
 		}
+		withoutResults, lost := false, false
 		for _, attempt := range fresh {
 			if provenAttempts[attempt.attempt] {
 				continue
@@ -416,13 +425,37 @@ func missingTestShards(executions []execution, proven map[pair]bool, selected ma
 			for number := range provenAttempts {
 				later = later || number > attempt.attempt
 			}
-			if retryableStatuses[attempt.status] && later {
+			if failedTestStatuses[attempt.status] {
+				withoutResults = withoutResults || !later
 				continue
 			}
-			return key, true
+			lost = true
+			break
+		}
+		switch {
+		case lost:
+			missing = append(missing, key)
+		case withoutResults:
+			failed = append(failed, key)
 		}
 	}
-	return shardKey{}, false
+	return missing, failed
+}
+
+// shardDescription names a shard as the doctor's messages do.
+func shardDescription(shard shardKey) string {
+	return shard.label + " configuration=" + pyformat.String(shard.configuration) + " run=" +
+		strconv.FormatInt(shard.run, 10) + " shard=" + strconv.FormatInt(shard.shard, 10) + " invocation=" + shard.invocation
+}
+
+// missingTestShards is missing_test_shards: the first fresh shard that lacks
+// results its attempts' statuses require.
+func missingTestShards(executions []execution, proven map[pair]bool, selected map[string]bool, empty map[pair]bool) (shardKey, bool) {
+	missing, _ := classifyTestShards(executions, proven, selected, empty)
+	if len(missing) == 0 {
+		return shardKey{}, false
+	}
+	return missing[0], true
 }
 
 // carrierIdentity is _bep_carrier_identity.

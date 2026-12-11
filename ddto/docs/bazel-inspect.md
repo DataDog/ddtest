@@ -143,7 +143,11 @@ freshness, stages BEP artifacts, inspects the outputs and validates them, and
 writes the doctor's report and support bundle. An output without test
 payloads, from a test process that died or ran no test, is that test's
 outcome: it warns `missing test payloads under <output>`, and only an
-invocation without any JSON payload fails, as the doctor does. The doctor still parses its
+invocation without any JSON payload fails, as the doctor does. A required BEP
+applies the same rule to each fresh shard: one that Bazel reports as failed,
+such as a timeout, may end without test results and the doctor warns `failed
+shard produced no test-result evidence`, and its target still counts as
+fresh; a passed shard without results still fails. The doctor still parses its
 arguments, loads its configuration and resolves the paths that only it can
 find through Bazel's runfiles, and writes the request:
 
