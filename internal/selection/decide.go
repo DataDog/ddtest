@@ -33,8 +33,8 @@ var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TES
 // decideInventories decides the command of every inventory, grouped by job in the order the inventories name
 // them. checkout reports whether this process collected them in its own checkout; otherwise the inventories' git
 // values and identities are the ones Datadog is asked about, and the selected commit's git metadata is uploaded only
-// from a repository at that commit (see uploadsSelectedCommit). Datadog is always asked about the commit select decides
-// for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
+// from a repository at that commit, before any command asks (see uploadsSelectedCommit). Datadog is always asked
+// about the commit select decides for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
 // or is nil when the changes are unknown; an earlier commit's inventory can't skip when one of them can change what
 // its command collects.
 //
@@ -48,7 +48,6 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 		return catalogSelection{}, err
 	}
 	result := catalogSelection{SchemaVersion: 1, SHA: commit, Commands: []commandSelection{}, Jobs: []jobSelection{}}
-	uploadGit := checkout || uploadsSelectedCommit(commit)
 	jobs, byJob := []string{}, map[string][]Inventory{}
 	for _, inventory := range inventories {
 		if _, seen := byJob[inventory.Identity.Job]; !seen {
@@ -62,6 +61,12 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 		if !checkout {
 			environment.AddCITagsMap(git)
 		}
+	}
+	if !checkout && uploadsSelectedCommit(commit) {
+		// Once, before any command asks Datadog, so that every answer can use the commit's metadata.
+		uploaded, restore := startGitMetadataUpload()
+		waitGitMetadataUpload(uploaded)
+		restore()
 	}
 	// The select process can only turn skipping off. With live collection its controls are the inventory's.
 	selectControls := disablingSkippingControls()
@@ -95,7 +100,7 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 			if command.Unresolved == "" && !checkout {
 				command.Unresolved = suitePlanningPolicy(selectControls)
 			}
-			decision, err := decideCommand(ctx, job, command, collected.Identity, selectControls, result.RepositoryURL, uploadGit, telemetryClient)
+			decision, err := decideCommand(ctx, job, command, collected.Identity, selectControls, result.RepositoryURL, checkout, telemetryClient)
 			if err != nil {
 				return catalogSelection{}, err
 			}
@@ -128,11 +133,15 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 }
 
 // uploadsSelectedCommit reports whether select, deciding from inventories, uploads the selected commit's git metadata
-// before it asks Datadog, as live selection does: in a git repository whose HEAD is that commit, with DD_API_KEY set.
-// Datadog can then answer about a commit no collection uploaded, such as one whose every job skips. Elsewhere this
-// process has no repository of the commit to upload from.
+// before it asks Datadog: in a git repository whose HEAD is that commit, with DD_API_KEY set. Datadog can then answer
+// about a commit no collection uploaded, such as one whose every job skips. Elsewhere this process has no repository
+// of the commit to upload from. The upload runs as collect's does, so its git commands never see DD_API_KEY.
 func uploadsSelectedCommit(commit string) bool {
-	return os.Getenv("DD_API_KEY") != "" && commit != "" && git.HeadCommit() == strings.ToLower(commit)
+	if os.Getenv("DD_API_KEY") == "" || commit == "" {
+		return false
+	}
+	defer withoutAPIKey()()
+	return git.HeadCommit() == strings.ToLower(commit)
 }
 
 // requestGit are the git values Datadog is asked about: those of an inventory of the selected commit, or else the
@@ -242,9 +251,7 @@ func collectedCommandOf(inventory Inventory, id string) collectedCommand {
 		UnskippableFiles: inventory.UnskippableFiles, Unusable: inventory.usableReason()}
 }
 
-// decideCommand decides one command; uploadGit reports whether its selection client uploads the selected commit's git
-// metadata from the working directory's repository first.
-func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, identity, selectControls map[string]string, repositoryURL string, uploadGit bool, telemetryClient telemetry.Client) (commandSelection, error) {
+func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, identity, selectControls map[string]string, repositoryURL string, checkout bool, telemetryClient telemetry.Client) (commandSelection, error) {
 	plannerEnv := map[string]string{}
 	for _, key := range plannerVariables {
 		if value, exists := identity[key]; exists {
@@ -266,7 +273,7 @@ func decideCommand(ctx context.Context, job CatalogJob, command CatalogCommand, 
 	// commands file's command its job's. Each command asks Datadog at the level its workers' tracer skips at.
 	err := withRequestIdentity(identity, true, func() error {
 		var err error
-		selected, err = planner.SelectDiscoveredTests(ctx, command.DiscoveredTests, fw, level, command.Configurations, plannerEnv, uploadGit, telemetryClient)
+		selected, err = planner.SelectDiscoveredTests(ctx, command.DiscoveredTests, fw, level, command.Configurations, plannerEnv, checkout, telemetryClient)
 		return err
 	})
 	switch {
