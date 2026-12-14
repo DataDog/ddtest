@@ -136,6 +136,8 @@ type Config struct {
 	ReportEnabled          bool              `mapstructure:"report_enabled"`
 	DurationsFile          string            `mapstructure:"durations_file"`
 	SplitFilesOver         time.Duration     `mapstructure:"split_files_over"`
+	RecordPayloads         string            `mapstructure:"record_payloads"`
+	RecordPayloadsUpstream string            `mapstructure:"record_payloads_upstream"`
 }
 
 var (
@@ -248,6 +250,8 @@ func setDefaults() {
 	viper.SetDefault("report_enabled", true)
 	viper.SetDefault("durations_file", "")
 	viper.SetDefault("split_files_over", "0s")
+	viper.SetDefault("record_payloads", "")
+	viper.SetDefault("record_payloads_upstream", "")
 }
 
 // NormalizeTestSkippingLevel accepts only the backend-supported TIA skipping modes.
@@ -402,6 +406,24 @@ func GetDurationsFile() string {
 // 0 to never split.
 func GetSplitFilesOver() time.Duration {
 	return Get().SplitFilesOver
+}
+
+// GetRecordPayloads is the directory where ddtest run saves the workers' Test
+// Optimization payloads as files, or empty when the workers send them to
+// Datadog as usual.
+func GetRecordPayloads() string {
+	return Get().RecordPayloads
+}
+
+// RecordPayloadsNoUpstream is the record_payloads_upstream that forwards
+// nothing, whatever agent the workers' environment names.
+const RecordPayloadsNoUpstream = "none"
+
+// GetRecordPayloadsUpstream is the agent ddtest run's recorder forwards the
+// workers' other requests to: empty for the one their environment names,
+// RecordPayloadsNoUpstream, or an agent's URL, which ddtest run checks.
+func GetRecordPayloadsUpstream() string {
+	return Get().RecordPayloadsUpstream
 }
 
 // GetRuntimeTagsMap parses the runtime_tags setting as JSON and returns it as a map.

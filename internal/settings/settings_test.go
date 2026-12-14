@@ -1131,3 +1131,18 @@ func TestGetWorkerEnvMap(t *testing.T) {
 		}
 	})
 }
+
+// TestInitKeepsAnInvalidRecordPayloadsUpstream: ddtest run checks the
+// upstream when it records, so that a bad value in a shared environment
+// doesn't stop the commands that never record.
+func TestInitKeepsAnInvalidRecordPayloadsUpstream(t *testing.T) {
+	config = nil
+	viper.Reset()
+	t.Setenv("DD_TEST_OPTIMIZATION_RUNNER_RECORD_PAYLOADS_UPSTREAM", "localhost:8126")
+
+	Init()
+
+	if got := GetRecordPayloadsUpstream(); got != "localhost:8126" {
+		t.Errorf("GetRecordPayloadsUpstream() = %q, want the value as set", got)
+	}
+}

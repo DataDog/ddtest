@@ -2,10 +2,12 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -99,6 +101,18 @@ func (tr *TestRunner) Run(ctx context.Context) error {
 
 	// Parse worker environment variables if provided in settings
 	workerEnvMap := settings.GetWorkerEnvMap()
+	var recorder *payloadRecorder
+	if payloadsDir := settings.GetRecordPayloads(); payloadsDir != "" {
+		upstream, err := payloadsUpstream(settings.GetRecordPayloadsUpstream(), workerEnvMap)
+		if err != nil {
+			return err
+		}
+		recorder, err = startPayloadRecorder(payloadsDir, upstream)
+		if err != nil {
+			return err
+		}
+		recorder.pointWorkers(workerEnvMap, runtime.GOOS)
+	}
 	slog.Info("Worker environment variables", "workerEnvKeys", workerEnvKeys(workerEnvMap))
 
 	detectedPlatform, framework := tr.platform, tr.framework
@@ -123,6 +137,9 @@ func (tr *TestRunner) Run(ctx context.Context) error {
 		executionResult = executor.runParallel()
 	} else {
 		executionResult = executor.runSequential()
+	}
+	if recorder != nil {
+		executionResult.err = errors.Join(executionResult.err, recorder.stop(ctx))
 	}
 
 	if settings.GetReportEnabled() {
