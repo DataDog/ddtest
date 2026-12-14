@@ -2,10 +2,12 @@ package testoptimization
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -711,5 +713,56 @@ func TestTestOptimizationClient_StoreCacheAndExit_NilTestManagementTests(t *test
 
 	if mockAPIClient.SettingsCalls != 1 {
 		t.Errorf("StoreCacheAndExit() should fetch settings once, got %d calls", mockAPIClient.SettingsCalls)
+	}
+}
+
+func TestUnansweredErrorNamesTheRequestsDatadogDidntAnswer(t *testing.T) {
+	answered := func() *api.SettingsResponseData {
+		repositorySettings := &api.SettingsResponseData{ItrEnabled: true, TestsSkipping: true, KnownTestsEnabled: true}
+		repositorySettings.TestManagement.Enabled = true
+		return repositorySettings
+	}
+	unavailable := errors.New("max retries exceeded")
+	for _, scenario := range []struct {
+		name   string
+		client *MockAPIClient
+		want   []string
+	}{
+		{name: "every request answered", client: &MockAPIClient{Settings: answered()}},
+		{name: "the settings", client: &MockAPIClient{SettingsErr: unavailable}, want: []string{"settings: max retries exceeded"}},
+		{name: "empty settings", client: &MockAPIClient{}, want: []string{"settings: empty answer"}},
+		{name: "the skippable tests", client: &MockAPIClient{Settings: answered(), SkippableErr: unavailable}, want: []string{"skippable tests: max retries exceeded"}},
+		{name: "the test management tests", client: &MockAPIClient{Settings: answered(), TestManagementTestsErr: unavailable}, want: []string{"test management tests: max retries exceeded"}},
+		{name: "both lists", client: &MockAPIClient{Settings: answered(), SkippableErr: unavailable, TestManagementTestsErr: unavailable},
+			want: []string{"skippable tests: max retries exceeded", "test management tests: max retries exceeded"}},
+		// Select decides nothing from the known tests.
+		{name: "the known tests", client: &MockAPIClient{Settings: answered(), KnownTestsErr: unavailable}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			client := newTestOptimizationClientForTest(t, scenario.client)
+			if err := client.Initialize(map[string]string{}); err != nil {
+				t.Fatalf("Initialize() failed: %v", err)
+			}
+			client.GetSkippables()
+			client.GetTestManagementTestsData()
+			err := client.UnansweredError()
+			if len(scenario.want) == 0 {
+				if err != nil {
+					t.Fatalf("UnansweredError() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("UnansweredError() = nil, want %q", scenario.want)
+			}
+			for _, want := range scenario.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("UnansweredError() = %q, want it to name %q", err, want)
+				}
+			}
+			if strings.HasSuffix(scenario.want[0], unavailable.Error()) && !errors.Is(err, unavailable) {
+				t.Errorf("UnansweredError() = %q doesn't wrap the request's error", err)
+			}
+		})
 	}
 }
