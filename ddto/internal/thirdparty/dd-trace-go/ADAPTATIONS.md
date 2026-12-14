@@ -3276,8 +3276,10 @@ variable. `ensureSettingsInitialization` in
 `integrations/civisibility_features.go` applies it with the other local
 overrides, after the settings load, and the constant is in
 `constants/env.go`. With the switch off, `gotesting/testing.go` does not start
-per-test coverage, and a binary built with Go's coverage flags still reports
-aggregate coverage. Test skipping, the skippable request and the coverage
-report upload keep their own settings. Checks:
-`TestEnsureSettingsInitializationCodeCoverageEnvironmentOverride` and
+per-test coverage, `internal/runner` skips `--experimental-file-coverage`
+(including `=context`'s toolchain edits and probes), and a binary built with
+Go's coverage flags still reports aggregate coverage. Test skipping, the
+skippable request and the coverage report upload keep their own settings.
+Checks: `TestEnsureSettingsInitializationCodeCoverageEnvironmentOverride`,
+`TestCodeCoverageEnvironmentDisablesFileCoverage` and
 `TestMiniCodeCoverageEnvironmentSwitch`.

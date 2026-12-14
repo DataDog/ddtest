@@ -1,6 +1,7 @@
 package integrations
 
 import (
+	"os"
 	"testing"
 
 	assert "github.com/DataDog/ddtest/ddto/internal/testassert"
@@ -32,8 +33,16 @@ func TestEnsureSettingsInitializationCodeCoverageEnvironmentOverride(t *testing.
 			resetCIVisibilityStateForTesting()
 			t.Cleanup(resetCIVisibilityStateForTesting)
 			t.Setenv(constants.CIVisibilityGitUploadEnabledEnvironmentVariable, "false")
+			t.Setenv(constants.CIVisibilityCodeCoverageReportUploadEnabledEnvironmentVariable, "true")
 			if tc.overrideSet {
 				t.Setenv(constants.CIVisibilityCodeCoverageEnabledEnvironmentVariable, tc.override)
+			} else {
+				// Register restoration via t.Setenv, then unset so an exported
+				// value from the caller's environment cannot leak into default cases.
+				t.Setenv(constants.CIVisibilityCodeCoverageEnabledEnvironmentVariable, "")
+				if err := os.Unsetenv(constants.CIVisibilityCodeCoverageEnabledEnvironmentVariable); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			newCIVisibilityClientWithServiceNameFunc = func(_ string) (civisibilitynet.Client, func()) {

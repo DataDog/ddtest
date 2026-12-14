@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "0f605958d66254b4d801f0ce8dcf3ce2667a73e6b0e0d1f5b54af464f21ba1ee",
+      "sha256": "087cb3226f668eeff3a6bd1912a8d568a1bc79fb2a37700bcc30bf392d8d5200",
       "role": "local"
     },
     {
@@ -264,7 +264,7 @@
     },
     {
       "path": "civisibility/integrations/code_coverage_switch_test.go",
-      "sha256": "bffe5d9f7361e35d4cfa4c9e15ecca21146daf301703f2e55a06dbd7e89c54f4",
+      "sha256": "5087c3ae4af270bcd02cf38b4a74a16790f749c2612f694b23f51b8492cde933",
       "role": "local"
     },
     {

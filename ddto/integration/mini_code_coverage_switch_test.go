@@ -90,4 +90,72 @@ func TestMiniCodeCoverageEnvironmentSwitch(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		flag string
+	}{
+		{name: "experimental file coverage disabled by env", flag: "--experimental-file-coverage"},
+		{name: "experimental context file coverage disabled by env", flag: "--experimental-file-coverage=context"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &codeCoverageSwitchCapture{}
+			c.profile = "itr"
+			server := newServer(http.HandlerFunc(c.handler))
+			defer server.Close()
+			scratch := t.TempDir()
+			env := testEnv(
+				"DD_CIVISIBILITY_ENABLED=true",
+				"DD_CIVISIBILITY_AGENTLESS_ENABLED=true",
+				"DD_CIVISIBILITY_AGENTLESS_URL="+server.URL,
+				"DD_TRACE_AGENT_URL="+server.URL,
+				"DD_API_KEY=x",
+				"DD_TRACE_DEBUG=true",
+				"DD_CIVISIBILITY_CODE_COVERAGE_ENABLED=false",
+				"XDG_CACHE_HOME="+scratch,
+				"TMPDIR="+scratch,
+			)
+			out, stderr, code := command(t, dir, env, driver, "test", "--runtime=mini", tc.flag, "-count=1", "-v", "-run=^Test(Pass|Managed)$", ".")
+			if code != 0 {
+				t.Fatalf("fixture: exit %d\n%s\n%s", code, out, stderr)
+			}
+			if want := `file coverage installed=false reason="DD_CIVISIBILITY_CODE_COVERAGE_ENABLED=false" context=false`; !strings.Contains(stderr, want) {
+				t.Fatalf("build log lacks %q:\n%s", want, stderr)
+			}
+			if strings.Contains(stderr, "file coverage installed=true") {
+				t.Fatalf("experimental file coverage was unexpectedly installed:\n%s", stderr)
+			}
+			if strings.Contains(stderr, "WARN: --experimental-file-coverage:") {
+				t.Fatalf("unexpected experimental file coverage refusal warning:\n%s", stderr)
+			}
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if len(c.failures) != 0 {
+				t.Fatal(c.failures)
+			}
+			statuses := map[string]string{}
+			skippedByITR := map[string]string{}
+			sessionCoverage := ""
+			for _, e := range c.events {
+				content, _ := e["content"].(map[string]any)
+				meta, _ := content["meta"].(map[string]any)
+				switch e["type"] {
+				case "test":
+					name := fmt.Sprint(meta["test.name"])
+					statuses[name] = fmt.Sprint(meta["test.status"])
+					skippedByITR[name] = fmt.Sprint(meta["test.skipped_by_itr"])
+				case "test_session_end":
+					sessionCoverage = fmt.Sprint(meta["test.code_coverage.enabled"])
+				}
+			}
+			if statuses["TestPass"] != "pass" || statuses["TestManaged"] != "skip" || skippedByITR["TestManaged"] != "true" {
+				t.Fatalf("Test Impact Analysis did not skip TestManaged: statuses %v skipped_by_itr %v", statuses, skippedByITR)
+			}
+			if sessionCoverage != "false" {
+				t.Fatalf("session test.code_coverage.enabled = %q, want %q", sessionCoverage, "false")
+			}
+			if len(c.coverages) != 0 {
+				t.Fatalf("per-test coverage rows %d, want 0", len(c.coverages))
+			}
+		})
+	}
 }
