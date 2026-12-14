@@ -9,6 +9,6 @@
     "build": "tsc"
   },
   "devDependencies": {
-    "vitest": "3.2.7"
+    "vitest": "5.1.2"
   }
 }
