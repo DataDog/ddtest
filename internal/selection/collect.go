@@ -215,7 +215,7 @@ func (s *Selector) newCommandInventory(ctx context.Context, options Options, com
 		inventory.Errors = append(inventory.Errors, reason)
 		return inventory, nil, nil
 	}
-	inventory.Identity.PytestConfig = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
+	inventory.Identity.ConfigFile = fileDigest(collector.CommandConfigFile(append(inheritedFrameworkArgs(), frameworkArgs...)))
 	// A command that names its interpreter, such as a repository's test runner, may run the framework itself:
 	// collection runs it unchanged, and probes the named interpreter instead of one in argv.
 	probed := argv

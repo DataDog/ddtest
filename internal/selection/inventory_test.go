@@ -221,7 +221,7 @@ func TestCollectWritesTheInventoryFormat(t *testing.T) {
 
 	require.Equal(t, InventoryIdentity{Repo: "example.com/org/repo", Commit: sha, Job: "pytest", EnvHash: "py312-default",
 		Argv: []string{"./collector/python", "-m", "pytest", "--maxfail=1", "-c", "alternate.ini", "tests/test_actual.py::actual-test"}, Cwd: ".",
-		PytestConfig: InventoryFileDigest{File: "alternate.ini", SHA256: sha256Hex([]byte("[pytest]\n"))}}, inventory.Identity)
+		ConfigFile: InventoryFileDigest{File: "alternate.ini", SHA256: sha256Hex([]byte("[pytest]\n"))}}, inventory.Identity)
 
 	inputs := inventory.Inputs
 	require.Equal(t, []string{"uv.lock"}, inputs.LockFiles)
@@ -279,7 +279,7 @@ func TestInventoryKeys(t *testing.T) {
 		"job":         func(i *Inventory) { i.Identity.Job = "other" },
 		"env hash":    func(i *Inventory) { i.Identity.EnvHash = "py313" },
 		"argv":        func(i *Inventory) { i.Identity.Argv = append(i.Identity.Argv, "-x") },
-		"config":      func(i *Inventory) { i.Identity.PytestConfig.SHA256 = "changed" },
+		"config":      func(i *Inventory) { i.Identity.ConfigFile.SHA256 = "changed" },
 		"lock":        func(i *Inventory) { i.Inputs.LockSHA256 = "changed" },
 		"venv":        func(i *Inventory) { i.Inputs.VenvSHA256 = "changed" },
 		"image":       func(i *Inventory) { i.Inputs.Image = "sha256:other" },
@@ -350,7 +350,7 @@ func TestCollectReadsTheConfigFilePYTEST_ADDOPTSNames(t *testing.T) {
 	planTestFile(t, "ci/pytest.ini", "[pytest]\n")
 	t.Setenv("PYTEST_ADDOPTS", "-c ci/pytest.ini")
 	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
-	require.Equal(t, "ci/pytest.ini", readFixtureInventory(t, "inventory.json.gz").Identity.PytestConfig.File)
+	require.Equal(t, "ci/pytest.ini", readFixtureInventory(t, "inventory.json.gz").Identity.ConfigFile.File)
 }
 
 func TestCollectWithoutAnAPIKeySendsNothing(t *testing.T) {
@@ -712,7 +712,7 @@ func TestSelectSeesAChangeToAnAttachedConfigFile(t *testing.T) {
 	settings.Init()
 	planTestFile(t, "custom.ini", "[pytest]\npython_files = test_*\n")
 	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
-	require.Equal(t, "custom.ini", readFixtureInventory(t, "inventory.json.gz").Identity.PytestConfig.File)
+	require.Equal(t, "custom.ini", readFixtureInventory(t, "inventory.json.gz").Identity.ConfigFile.File)
 	inventory, err := filepath.Abs("inventory.json.gz")
 	require.NoError(t, err)
 

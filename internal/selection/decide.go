@@ -159,7 +159,7 @@ func collectionChange(inventory Inventory, changed []string) string {
 		matcher = matching.TestFileMatcher(inventory.Tests)
 	}
 	for _, path := range changed {
-		if !known || !detects || path == inventory.Identity.PytestConfig.File || slices.Contains(inventory.Inputs.LockFiles, path) ||
+		if !known || !detects || path == inventory.Identity.ConfigFile.File || slices.Contains(inventory.Inputs.LockFiles, path) ||
 			affects.AffectsCollection(path) || (matcher != nil && matcher.MayHoldTests(path)) {
 			return path
 		}

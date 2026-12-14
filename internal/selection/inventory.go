@@ -69,13 +69,15 @@ type Inventory struct {
 // InventoryIdentity is the command as CI runs it: the repository, the commit, the CI job and its environment hash,
 // the unchanged command line and the framework configuration file it reads.
 type InventoryIdentity struct {
-	Repo         string              `json:"repo"`
-	Commit       string              `json:"commit"`
-	Job          string              `json:"job"`
-	EnvHash      string              `json:"env_hash"`
-	Argv         []string            `json:"argv"`
-	Cwd          string              `json:"cwd"`
-	PytestConfig InventoryFileDigest `json:"pytest_config"`
+	Repo    string   `json:"repo"`
+	Commit  string   `json:"commit"`
+	Job     string   `json:"job"`
+	EnvHash string   `json:"env_hash"`
+	Argv    []string `json:"argv"`
+	Cwd     string   `json:"cwd"`
+	// ConfigFile is the framework configuration file the command reads. Its JSON name stays pytest_config, since the
+	// keys hash it.
+	ConfigFile InventoryFileDigest `json:"pytest_config"`
 	// Interpreter is the interpreter the command runs, when the caller names it, or empty.
 	Interpreter string `json:"interpreter,omitempty"`
 }
