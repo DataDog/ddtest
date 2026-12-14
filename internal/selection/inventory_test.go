@@ -2,6 +2,7 @@ package selection
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -34,6 +35,8 @@ type skippableBackend struct {
 	paths     []string
 	skippable []map[string]any
 	byLevel   map[string]string
+	// sourceFile is the skippable suite's file in Datadog's suite durations, tests/test_actual.py when empty.
+	sourceFile string
 }
 
 func newSkippableBackend(t *testing.T) *skippableBackend {
@@ -63,7 +66,10 @@ func newSkippableBackend(t *testing.T) *skippableBackend {
 			backend.mu.Unlock()
 			_, _ = w.Write([]byte(response))
 		case "/api/v2/ci/ddtest/test_suite_durations":
-			_, _ = w.Write([]byte(`{"data":{"attributes":{"test_suites":{"actual.module":{"actual-suite":{"source_file":"tests/test_actual.py"}}}}}}`))
+			backend.mu.Lock()
+			sourceFile := cmp.Or(backend.sourceFile, "tests/test_actual.py")
+			backend.mu.Unlock()
+			_, _ = w.Write([]byte(`{"data":{"attributes":{"test_suites":{"actual.module":{"actual-suite":{"source_file":"` + sourceFile + `"}}}}}}`))
 		default:
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		}
@@ -217,7 +223,7 @@ func TestCollectWritesTheInventoryFormat(t *testing.T) {
 
 	require.Equal(t, InventoryIdentity{Repo: "example.com/org/repo", Commit: sha, Job: "pytest", EnvHash: "py312-default",
 		Argv: []string{"./collector/python", "-m", "pytest", "--maxfail=1", "-c", "alternate.ini", "tests/test_actual.py::actual-test"}, Cwd: ".",
-		PytestConfig: InventoryFileDigest{File: "alternate.ini", SHA256: sha256Hex([]byte("[pytest]\n"))}}, inventory.Identity)
+		ConfigFile: InventoryFileDigest{File: "alternate.ini", SHA256: sha256Hex([]byte("[pytest]\n"))}}, inventory.Identity)
 
 	inputs := inventory.Inputs
 	require.Equal(t, []string{"uv.lock"}, inputs.LockFiles)
@@ -275,7 +281,7 @@ func TestInventoryKeys(t *testing.T) {
 		"job":         func(i *Inventory) { i.Identity.Job = "other" },
 		"env hash":    func(i *Inventory) { i.Identity.EnvHash = "py313" },
 		"argv":        func(i *Inventory) { i.Identity.Argv = append(i.Identity.Argv, "-x") },
-		"config":      func(i *Inventory) { i.Identity.PytestConfig.SHA256 = "changed" },
+		"config":      func(i *Inventory) { i.Identity.ConfigFile.SHA256 = "changed" },
 		"lock":        func(i *Inventory) { i.Inputs.LockSHA256 = "changed" },
 		"venv":        func(i *Inventory) { i.Inputs.VenvSHA256 = "changed" },
 		"image":       func(i *Inventory) { i.Inputs.Image = "sha256:other" },
@@ -346,7 +352,7 @@ func TestCollectReadsTheConfigFilePYTEST_ADDOPTSNames(t *testing.T) {
 	planTestFile(t, "ci/pytest.ini", "[pytest]\n")
 	t.Setenv("PYTEST_ADDOPTS", "-c ci/pytest.ini")
 	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
-	require.Equal(t, "ci/pytest.ini", readFixtureInventory(t, "inventory.json.gz").Identity.PytestConfig.File)
+	require.Equal(t, "ci/pytest.ini", readFixtureInventory(t, "inventory.json.gz").Identity.ConfigFile.File)
 }
 
 func TestCollectWithoutAnAPIKeySendsNothing(t *testing.T) {
@@ -535,6 +541,61 @@ func selectWithChangedFiles(t *testing.T, changed []string, paths ...string) cat
 	return selection
 }
 
+func TestSelectCountsFilesLikeAnInventorysDoctestFiles(t *testing.T) {
+	backend := newSkippableBackend(t)
+	path, _ := collectFixtureInventory(t)
+	leaveCheckout(t)
+	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+	// The same test, found in a file pytest's default names don't find: a doctest of a module --doctest-modules
+	// collects, a doctest of a text file --doctest-glob names, and a test of a file a custom python_files pattern
+	// names.
+	inventoryIn := func(t *testing.T, name, file, test string) string {
+		t.Helper()
+		inventory := readFixtureInventory(t, path)
+		require.Len(t, inventory.Tests, 1)
+		inventory.Tests[0].SuiteSourceFile, inventory.Tests[0].Name = file, test
+		writeFixtureInventory(t, name, inventory)
+		return name
+	}
+	doctests := inventoryIn(t, "doctests.json", "src/shapes/area.py", "shapes.area.area")
+	guide := inventoryIn(t, "guide.json", "docs/guide.rst", "guide.rst")
+	custom := inventoryIn(t, "custom.json", "tests/check_area.py", "test_area")
+
+	sourceFiles := map[string]string{doctests: "src/shapes/area.py", guide: "docs/guide.rst", custom: "tests/check_area.py", path: "tests/test_actual.py"}
+	for _, scenario := range []struct {
+		name, inventory string
+		changed         []string
+		stale           bool
+	}{
+		{name: "the module with the doctests", inventory: doctests, changed: []string{"src/shapes/area.py"}, stale: true},
+		{name: "another module, which can gain doctests", inventory: doctests, changed: []string{"README.md", "src/shapes/volume.py"}, stale: true},
+		{name: "a new module", inventory: doctests, changed: []string{"src/solids/cube.py"}, stale: true},
+		{name: "no Python file", inventory: doctests, changed: []string{"README.md", "src/shapes/table.csv"}},
+		{name: "a new text file", inventory: guide, changed: []string{"docs/install.rst"}, stale: true},
+		{name: "a module, next to doctests in text files", inventory: guide, changed: []string{"src/shapes/area.py"}},
+		// Without doctests, the inventory's other test files don't widen the changes that count.
+		{name: "a file like a custom pattern's test files", inventory: custom, changed: []string{"tests/check_volume.py"}},
+		// The tests of the collected fixture are in a file of pytest's default names.
+		{name: "a module, next to default test files", inventory: path, changed: []string{"src/shapes/area.py"}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// Datadog's suite durations name the file the skippable suite is in.
+			backend.mu.Lock()
+			backend.sourceFile = sourceFiles[scenario.inventory]
+			backend.mu.Unlock()
+			selection := selectWithChangedFiles(t, scenario.changed, scenario.inventory)
+			if !scenario.stale {
+				require.Equal(t, "skip", selection.Jobs[0].Decision, selection.Commands[0].Reason)
+				require.Empty(t, selection.Commands[0].Inventory)
+				return
+			}
+			require.Equal(t, "run", selection.Jobs[0].Decision)
+			require.Contains(t, selection.Commands[0].Reason, "changed since, which can change the collected tests")
+			require.Equal(t, "stale", selection.Commands[0].Inventory)
+		})
+	}
+}
+
 func TestSelectReusesAnEarlierCommitsInventory(t *testing.T) {
 	backend := newSkippableBackend(t)
 	path, earlier := collectFixtureInventory(t)
@@ -653,7 +714,7 @@ func TestSelectSeesAChangeToAnAttachedConfigFile(t *testing.T) {
 	settings.Init()
 	planTestFile(t, "custom.ini", "[pytest]\npython_files = test_*\n")
 	require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Output: "inventory.json.gz"}, io.Discard))
-	require.Equal(t, "custom.ini", readFixtureInventory(t, "inventory.json.gz").Identity.PytestConfig.File)
+	require.Equal(t, "custom.ini", readFixtureInventory(t, "inventory.json.gz").Identity.ConfigFile.File)
 	inventory, err := filepath.Abs("inventory.json.gz")
 	require.NoError(t, err)
 

@@ -147,12 +147,20 @@ func requestGit(inventories []Inventory, commit string) map[string]string {
 }
 
 // collectionChange returns the first changed path that can change what an inventory's command collects: its
-// configuration or lock files, or a file its framework names. Without the changes, it returns "".
+// configuration or lock files, a file its framework names, or a file its framework's matcher says can hold tests
+// the inventory doesn't list. Without the changes, it returns "".
 func collectionChange(inventory Inventory, changed []string) string {
 	detector, known := decisionFramework(inventory.Datadog.Framework)
 	affects, detects := detector.(interface{ AffectsCollection(path string) bool })
+	var matcher framework.TestFileMatcher
+	if matching, matches := detector.(interface {
+		TestFileMatcher(tests []testoptimization.Test) framework.TestFileMatcher
+	}); matches && len(changed) > 0 {
+		matcher = matching.TestFileMatcher(inventory.Tests)
+	}
 	for _, path := range changed {
-		if !known || !detects || path == inventory.Identity.PytestConfig.File || slices.Contains(inventory.Inputs.LockFiles, path) || affects.AffectsCollection(path) {
+		if !known || !detects || path == inventory.Identity.ConfigFile.File || slices.Contains(inventory.Inputs.LockFiles, path) ||
+			affects.AffectsCollection(path) || (matcher != nil && matcher.MayHoldTests(path)) {
 			return path
 		}
 	}

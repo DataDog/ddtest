@@ -24,6 +24,14 @@ type Framework interface {
 	HasUnskippableMarker(testFile string) bool
 }
 
+// TestFileMatcher tells which changed files can add tests to an earlier collection, besides the ones a framework
+// says change the collection. A framework that can tell learns it from the tests the earlier collection found.
+type TestFileMatcher interface {
+	// MayHoldTests reports from its path, relative to the repository root, whether a file can hold tests the
+	// earlier collection doesn't list.
+	MayHoldTests(path string) bool
+}
+
 // CommandDiscoverer collects SDK discovery records for an unchanged framework command.
 type CommandDiscoverer interface {
 	DiscoverCommand(context.Context, []string, RuntimeOptions) (discovery.CommandReport, error)

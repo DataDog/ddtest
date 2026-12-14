@@ -106,7 +106,7 @@ func TestCollectCommandsAppliesEachCommandsEnvironment(t *testing.T) {
 	require.Equal(t, unit.Keys, collected[0].Keys)
 	require.Equal(t, "unit", unit.CommandID)
 	require.Equal(t, InventoryIdentity{Repo: unit.Identity.Repo, Commit: unit.Identity.Commit, Job: "test (3.12)", EnvHash: "py312",
-		Argv: strings.Fields(fixtureArgv), Cwd: ".", PytestConfig: unit.Identity.PytestConfig}, unit.Identity)
+		Argv: strings.Fields(fixtureArgv), Cwd: ".", ConfigFile: unit.Identity.ConfigFile}, unit.Identity)
 	require.True(t, unit.Complete, unit.Errors)
 	require.Equal(t, "staging", unit.Datadog.Env)
 	require.Equal(t, map[string]string{"DD_ENV": "staging"}, unit.Datadog.Variables)
@@ -274,7 +274,7 @@ func TestCollectCommandsRunsATestRunnerAndProbesItsInterpreter(t *testing.T) {
 	require.True(t, inventory.Complete, inventory.Errors)
 	require.Equal(t, []string{"scripts/run-tests", "--venv", "abc123"}, inventory.Identity.Argv, "the command runs unchanged")
 	require.Equal(t, "env/bin/python", inventory.Identity.Interpreter)
-	require.Equal(t, "pytest.ini", inventory.Identity.PytestConfig.File, "pytest reads the repository's configuration")
+	require.Equal(t, "pytest.ini", inventory.Identity.ConfigFile.File, "pytest reads the repository's configuration")
 	require.Len(t, inventory.Tests, 1)
 	require.Equal(t, "3.12.9", inventory.Inputs.Configurations["runtime.version"], "the named interpreter's runtime")
 	require.Equal(t, "4.16.1", inventory.Inputs.Plugins["ddtrace"], "the named interpreter's packages, listed once the runner created it")

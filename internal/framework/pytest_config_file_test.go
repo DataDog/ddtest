@@ -64,3 +64,13 @@ func TestPytestAffectsCollection(t *testing.T) {
 		require.False(t, pytest.AffectsCollection(path), path)
 	}
 }
+
+func TestPytestIsDefaultTestFile(t *testing.T) {
+	pytest := NewPytest(nil)
+	for _, path := range []string{"tests/test_new.py", "tests/unit/shapes_test.py", "test_root.py"} {
+		require.True(t, pytest.IsDefaultTestFile(path), path)
+	}
+	for _, path := range []string{"src/shapes/area.py", "tests/check_area.py", "docs/guide.rst", "tests/conftest.py", "tests/__init__.py", "docs/test_plan.md"} {
+		require.False(t, pytest.IsDefaultTestFile(path), path)
+	}
+}
