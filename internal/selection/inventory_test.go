@@ -539,25 +539,27 @@ func selectWithChangedFiles(t *testing.T, changed []string, paths ...string) cat
 	return selection
 }
 
-func TestSelectCountsFilesLikeAnInventorysOtherTestFiles(t *testing.T) {
+func TestSelectCountsFilesLikeAnInventorysDoctestFiles(t *testing.T) {
 	backend := newSkippableBackend(t)
 	path, _ := collectFixtureInventory(t)
 	leaveCheckout(t)
 	t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
-	// The same test, found in a file pytest's default names don't find: a module whose doctests --doctest-modules
-	// collects, and a text file --doctest-glob names.
-	inventoryIn := func(t *testing.T, name, file string) string {
+	// The same test, found in a file pytest's default names don't find: a doctest of a module --doctest-modules
+	// collects, a doctest of a text file --doctest-glob names, and a test of a file a custom python_files pattern
+	// names.
+	inventoryIn := func(t *testing.T, name, file, test string) string {
 		t.Helper()
 		inventory := readFixtureInventory(t, path)
 		require.Len(t, inventory.Tests, 1)
-		inventory.Tests[0].SuiteSourceFile = file
+		inventory.Tests[0].SuiteSourceFile, inventory.Tests[0].Name = file, test
 		writeFixtureInventory(t, name, inventory)
 		return name
 	}
-	doctests := inventoryIn(t, "doctests.json", "src/shapes/area.py")
-	guide := inventoryIn(t, "guide.json", "docs/guide.rst")
+	doctests := inventoryIn(t, "doctests.json", "src/shapes/area.py", "shapes.area.area")
+	guide := inventoryIn(t, "guide.json", "docs/guide.rst", "guide.rst")
+	custom := inventoryIn(t, "custom.json", "tests/check_area.py", "test_area")
 
-	sourceFiles := map[string]string{doctests: "src/shapes/area.py", guide: "docs/guide.rst", path: "tests/test_actual.py"}
+	sourceFiles := map[string]string{doctests: "src/shapes/area.py", guide: "docs/guide.rst", custom: "tests/check_area.py", path: "tests/test_actual.py"}
 	for _, scenario := range []struct {
 		name, inventory string
 		changed         []string
@@ -569,6 +571,8 @@ func TestSelectCountsFilesLikeAnInventorysOtherTestFiles(t *testing.T) {
 		{name: "no Python file", inventory: doctests, changed: []string{"README.md", "src/shapes/table.csv"}},
 		{name: "a new text file", inventory: guide, changed: []string{"docs/install.rst"}, stale: true},
 		{name: "a module, next to doctests in text files", inventory: guide, changed: []string{"src/shapes/area.py"}},
+		// Without doctests, the inventory's other test files don't widen the changes that count.
+		{name: "a file like a custom pattern's test files", inventory: custom, changed: []string{"tests/check_volume.py"}},
 		// The tests of the collected fixture are in a file of pytest's default names.
 		{name: "a module, next to default test files", inventory: path, changed: []string{"src/shapes/area.py"}},
 	} {
