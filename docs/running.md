@@ -1219,9 +1219,10 @@ On each change, the keys and the stale field keep inventories up to date, and ea
 1. Run `select --inventory --changed-files` with each job's latest inventory.
 2. Run only the jobs it doesn't skip.
 3. Each job that runs installs its environment, then runs `fingerprint` and looks up the environment key among the stored inventories.
-4. When no stored inventory has the key, or the selection marked the job's inventory stale, the job runs `collect` and stores the result as its latest inventory. Otherwise it fetches the stored inventory.
-5. The job runs `plan --inventory` with that inventory, which splits its tests without discovering them again.
+4. When no stored inventory has the key, the job runs `collect` and stores the result as its latest inventory. Otherwise it fetches the stored inventory.
+5. The job runs `plan --inventory` with that inventory, which splits its tests without discovering them again. When the selection marked the inventory stale, it adds `--changed-files` with the paths changed since the inventory's commit. If the plan fails with `plan_inventory_stale`, the job runs `collect`, stores the result as its latest inventory, and plans again from it.
 6. Each CI node runs `ddtest run --ci-node <N>` as after any plan.
+7. When a stale inventory was planned, the job runs `collect` beside its tests, in another step or job with the same environment, and stores the result as its latest inventory, so the next change starts from it. The collection is off the tests' path. If it fails, the old inventory stays, and the next change lists the paths changed since its commit.
 
 #### Selecting from inventories
 
@@ -1259,11 +1260,18 @@ A job whose tests are all skippable still gets an empty plan, as without `--inve
 
 - Repeat `--inventory` for each command of the job. They must name the same `identity.job`; the plan runs each test file once, whichever commands collected it.
 - The test level is the one the inventories record for the job's workers, `datadog.test_level`. At `suite` level the plan uses the inventory's test files as fast discovery would list them, and at `test` level its tests as full discovery would. `--test-skipping-mode`, when given, must match it. `ddtest run` starts the workers at the level saved in the plan, so they skip as the plan expects without a `--test-skipping-mode` of their own.
-- An inventory of an earlier commit is valid. Its tests are planned with the selected commit's durations and skippable tests, so the split can be uneven, and a log line names the inventory's commit. Tests added since are not in it: in the loop above, `select` marks such an inventory stale, and the job collects it again before planning.
+- An inventory of an earlier commit is valid. Its tests are planned with the selected commit's durations and skippable tests, so the split can be uneven, and a log line names the inventory's commit. Tests added since are not in it. Without `--changed-files`, the plan doesn't see them.
+- `--changed-files` lists the paths changed between the inventories' commits and the checkout's commit, in the format `select --changed-files` reads. For an inventory of an earlier commit, the plan then reads each changed path:
+  - A test file the inventory has tests in and the checkout still has runs in full: the plan never skips it, so tests added to it run too. When the file is split by test, its last part runs the tests the other parts don't name, so a new test runs once.
+  - A test file the inventory has tests in and the checkout doesn't have is left out, with its tests. A test file missing from the checkout and from the list is still an error.
+  - A change that can change what the command collects fails the plan with `plan_inventory_stale`, before any request to Datadog: the paths that make `select` mark an inventory stale, other than the test files the inventory already has. That is a `conftest.py` or `__init__.py`, a pytest configuration file, the inventory's own configuration or lock files, and, in the checkout, a test file by pytest's default names that the inventory has no tests in, such as a new one. When the inventory has doctests in files pytest's default names don't find, a file with their extension that the inventory has no tests in counts only when it contains a `>>>` prompt, since pytest finds no doctest without one. An inventory of a command that names its interpreter fails with any change, as `select` keeps it at `run`. Collect the job again, and plan from the new inventory.
+  - Other paths change nothing.
+  An inventory of the checkout's commit plans as without the flag.
 - `plan --inventory` takes no test patterns, and none of the flags or settings that choose or run discovery: `--command`, `--vitest-config`, `--tests-location`, `--tests-exclude-pattern`, `--test-discovery-cache`, `--force-full-test-discovery` and `--strict-discovery`. It takes the splitting flags, such as `--min-parallelism`, `--max-parallelism`, `--ci-job-overhead` and `--target-time`.
 - Same-basename Python files are kept on different CI nodes as without `--inventory`: the plan computes it from the inventory's paths.
 
 `plan --inventory` validates the inventories as `select --inventory` does, but an inventory it can't use is an error, never a reason to discover the tests.
 It fails with `plan_inventory_invalid`, and plans nothing, when an inventory doesn't decode, has an unknown schema version, is incomplete or records collection errors, has keys, counts or a test digest that don't match its contents, or lacks its unskippable files.
 It also fails when the inventories collected another framework, name different jobs or test levels or the same command twice, are for another repository than the checkout, or list a test file the checkout doesn't have, and when it runs outside the repository root.
+With `--changed-files`, a change only a new collection can plan fails with `plan_inventory_stale` instead.
 Run `plan` without `--inventory` to discover the tests instead.

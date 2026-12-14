@@ -313,7 +313,7 @@ func gitAvailabilityTelemetryContext(cmd *cobra.Command) (telemetry.CLICommandTy
 func runPlanCommand(cmd *cobra.Command, args []string) {
 	ctx := commandContext(cmd)
 	err := runWithTelemetry(ctx, telemetry.CLICommandPlan, func(telemetryClient telemetry.Client) error {
-		options := selection.PlanOptions{Inventories: planInventories(cmd)}
+		options := selection.PlanOptions{Inventories: planInventories(cmd), ChangedFiles: selectFlag(cmd, "changed-files")}
 		if cmd.Flags().Changed("test-skipping-mode") {
 			options.TestSkippingLevel = settings.GetTestSkippingLevel()
 		}
