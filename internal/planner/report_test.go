@@ -584,6 +584,8 @@ func TestPrintDDTestSettingsReport_AllSupportedSettings(t *testing.T) {
 	config.ReportEnabled = false
 	config.DurationsFile = "/tmp/durations.json"
 	config.SplitFilesOver = 30 * time.Second
+	config.RecordPayloads = "/tmp/payloads"
+	config.RecordPayloadsUpstream = "http://localhost:8126"
 
 	var output strings.Builder
 	printDDTestSettingsReport(&output, &config)
@@ -625,9 +627,31 @@ func TestPrintDDTestSettingsReport_AllSupportedSettings(t *testing.T) {
 		"Report enabled",
 		"Durations file",
 		"Split files over",
+		"Record payloads",
+		"Record payloads upstream",
 	}
 	if !reflect.DeepEqual(names, expectedNames) {
 		t.Fatalf("unexpected changed setting names:\ngot:  %v\nwant: %v", names, expectedNames)
+	}
+}
+
+func TestPrintDDTestSettingsReport_RecordPayloadsUpstreamHidesCredentials(t *testing.T) {
+	for value, want := range map[string]string{
+		"http://localhost:8126":            "http://localhost:8126",
+		"none":                             "none",
+		"http://user:secret@agent:8126":    "set, not an agent's URL",
+		"http:user:secret@agent:8126":      "set, not an agent's URL",
+		"unix:///var/run/datadog/apm.sock": "unix:///var/run/datadog/apm.sock",
+	} {
+		config := defaultDDTestSettings()
+		config.RecordPayloadsUpstream = value
+
+		var output strings.Builder
+		printDDTestSettingsReport(&output, &config)
+
+		if line := "  Record payloads upstream: " + want + "\n"; !strings.Contains(output.String(), line) || strings.Contains(output.String(), "secret") {
+			t.Errorf("upstream %q: want %q in the report, and no credential:\n%s", value, line, output.String())
+		}
 	}
 }
 

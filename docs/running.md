@@ -224,6 +224,62 @@ job retains its normal `ci.*` tags. Missing fields are omitted. If the file is
 missing, unreadable, or corrupt, supporting libraries still set the enabled tag
 and omit the planning identity. Older artifacts without this file are supported.
 
+### Recording payloads as files
+
+On a machine that can't reach Datadog, `--record-payloads <dir>` (or
+`DD_TEST_OPTIMIZATION_RUNNER_RECORD_PAYLOADS`) saves the workers' Test
+Optimization payloads as files instead of sending them:
+
+```bash
+ddtest run --ci-node 3 --record-payloads /tmp/payloads
+```
+
+DDTest serves a local stand-in for the Datadog Agent on a free `127.0.0.1`
+port. For every worker it sets `DD_TRACE_AGENT_URL` to it and
+`DD_CIVISIBILITY_AGENTLESS_ENABLED` to `false`, and it unsets
+`DD_TEST_OPTIMIZATION_PAYLOADS_IN_FILES`, overriding `--worker-env` and the
+environment. The tracing libraries keep their normal agent mode and send
+what they send in CI. DDTest writes the `citestcycle` and `citestcov` EVP
+payloads as JSON, and the libraries' telemetry as sent, under `tests/`,
+`coverage/` and `telemetry/`. This is the layout of the libraries' Bazel
+payload-files mode, so one uploader handles both. Configuration requests are
+answered from the plan's HTTP cache, or with every feature off when there is
+no cache. Git uploads are answered as if Datadog already had the commits.
+Nothing else is recorded, including coverage-report uploads.
+
+Every other request, such as the tests' own traces, stats, remote
+configuration, coverage-report uploads and other EVP requests, goes to the
+agent the workers would have reached without the recorder. That is the
+`DD_TRACE_AGENT_URL` from `--worker-env` or the environment, otherwise
+`DD_AGENT_HOST` and `DD_TRACE_AGENT_PORT` (`localhost` and `8126` for the
+one left out). `--record-payloads-upstream` (or
+`DD_TEST_OPTIMIZATION_RUNNER_RECORD_PAYLOADS_UPSTREAM`) names another agent,
+`http://host:port`, `https://host:port` or `unix:///path/to/socket`, or
+`none`.
+
+- The recorder's `/info` is the agent's, with `/evp_proxy/v2/` and
+  `/evp_proxy/v4/` added when the agent lists neither. The telemetry it
+  records is forwarded too.
+- An agent that doesn't answer, or doesn't start answering within 20
+  seconds, leaves forwarded requests with `502 Bad Gateway`, and the
+  payloads are still recorded.
+- Without an agent, the recorder answers the other requests with
+  `404 Not Found`.
+- When `--worker-env` gives each worker its own agent with an index
+  placeholder, or names an agent URL with credentials, a path or a query,
+  DDTest logs a warning and forwards nothing.
+- When the agent is at `http://localhost:<port>`, the workers get
+  `http://localhost` and the recorder's port. A test that derives another
+  endpoint from the agent's host then still sees `localhost`.
+
+After the workers finish, DDTest waits up to 30 seconds for the payloads in
+progress. These cases fail with `run_payload_recorder_failed`:
+
+- The directory can't be created, or `--record-payloads-upstream` isn't
+  `none` or an agent's URL. The run stops before any test.
+- A payload can't be saved, such as on a full disk. The run fails once the
+  workers finish, so it never passes with payloads missing.
+
 ## Custom Commands
 
 Use `--command` to override the framework's default base test command where

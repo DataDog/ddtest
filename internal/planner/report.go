@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DataDog/ddtest/internal/constants"
+	"github.com/DataDog/ddtest/internal/offlineagent"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
 )
@@ -106,8 +107,11 @@ func formatDDTestSettingName(field reflect.StructField) string {
 }
 
 func formatDDTestSettingValue(field reflect.StructField, value reflect.Value) string {
-	if configFieldKey(field) == "worker_env" {
+	switch configFieldKey(field) {
+	case "worker_env":
 		return formatWorkerEnvKeys(value.String())
+	case "record_payloads_upstream":
+		return formatRecordPayloadsUpstream(value.String())
 	}
 
 	switch value.Type() {
@@ -127,6 +131,20 @@ func formatDDTestSettingValue(field reflect.StructField, value reflect.Value) st
 	default:
 		return fmt.Sprint(value.Interface())
 	}
+}
+
+// formatRecordPayloadsUpstream shows the upstream agent's URL only when it is
+// one ddtest run takes, which has no credentials; any other value may hold
+// one, in a form url.URL.Redacted doesn't recognize.
+func formatRecordPayloadsUpstream(value string) string {
+	value = strings.TrimSpace(value)
+	if value == settings.RecordPayloadsNoUpstream {
+		return value
+	}
+	if upstream, err := offlineagent.ParseUpstream(value); err == nil {
+		return upstream.String()
+	}
+	return "set, not an agent's URL"
 }
 
 func configFieldKey(field reflect.StructField) string {

@@ -200,6 +200,12 @@ var rootPersistentFlagBindings = []persistentFlagBinding{
 	{configKey: "runtime_tags", flagName: "runtime-tags"},
 }
 
+// runPersistentFlagBindings are the flags only ddtest run has.
+var runPersistentFlagBindings = []persistentFlagBinding{
+	{configKey: "record_payloads", flagName: "record-payloads"},
+	{configKey: "record_payloads_upstream", flagName: "record-payloads-upstream"},
+}
+
 func init() {
 	rootCmd.SetVersionTemplate("{{ .Version }}\n")
 
@@ -229,6 +235,13 @@ func init() {
 	}
 
 	addPlanFlags(planCmd)
+	runCmd.PersistentFlags().String("record-payloads", "", "Save the workers' Test Optimization payloads as files in this directory instead of sending them to Datadog")
+	runCmd.PersistentFlags().String("record-payloads-upstream", "", "With --record-payloads, the agent that gets every request the recorder doesn't record: an agent's URL (http://host:port, https://host:port or unix:///path), or none; by default the one the workers' environment names, if any")
+	if err := bindPersistentFlags(runCmd, runPersistentFlagBindings); err != nil {
+		fmt.Fprintf(os.Stderr, "Error binding CLI flags: %v\n", err)
+		os.Exit(1)
+	}
+
 	addSelectFlags(selectCmd)
 	addCollectFlags(collectCmd)
 	addFingerprintFlags(fingerprintCmd)
