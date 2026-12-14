@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/ddtest/ddto/internal/bundle"
 	"github.com/DataDog/ddtest/ddto/internal/goenv"
 	"github.com/DataDog/ddtest/ddto/internal/instrument"
+	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/constants"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils"
 	"github.com/DataDog/ddtest/ddto/internal/toolwrap"
 	"github.com/DataDog/ddtest/ddto/internal/version"
@@ -984,6 +985,10 @@ func RunRuntime(ctx context.Context, args []string, cli CLIOptions, stdin io.Rea
 	cli, warning := cli.WithFileCoverageEnvironment(os.Getenv(FileCoverageEnv))
 	if warning != "" {
 		fmt.Fprintln(stderr, version.BuildLogPrefix+" WARN: "+warning)
+	}
+	cli, fileCoverageDisabled := cli.WithCodeCoverageEnvironment(os.Getenv(constants.CIVisibilityCodeCoverageEnabledEnvironmentVariable))
+	if fileCoverageDisabled {
+		debug.printf("file coverage installed=false reason=%q context=false", constants.CIVisibilityCodeCoverageEnabledEnvironmentVariable+"=false")
 	}
 	opts.fileCoverage, opts.fileCoverageContext = cli.FileCoverage, cli.FileCoverageContext
 	dir := workingDirectory(cwd, opts)

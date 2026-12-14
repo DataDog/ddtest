@@ -67,6 +67,23 @@ func (o CLIOptions) WithFileCoverageEnvironment(value string) (CLIOptions, strin
 	return o, ""
 }
 
+// WithCodeCoverageEnvironment turns off experimental file coverage when
+// DD_CIVISIBILITY_CODE_COVERAGE_ENABLED parses as false, so the CLI does not
+// rewrite the toolchain or inject file-coverage probes when per-test coverage
+// is disabled. Unset, true or non-boolean values leave the options unchanged,
+// matching internal.BoolEnv(..., true).
+func (o CLIOptions) WithCodeCoverageEnvironment(value string) (CLIOptions, bool) {
+	if !o.FileCoverage || value == "" {
+		return o, false
+	}
+	enabled, err := strconv.ParseBool(value)
+	if err != nil || enabled {
+		return o, false
+	}
+	o.FileCoverage, o.FileCoverageContext = false, false
+	return o, true
+}
+
 // DefaultCLIOptions are the options without any ddto flag.
 func DefaultCLIOptions() CLIOptions {
 	return CLIOptions{Runtime: Mini, GitUploadTimeout: defaultGitUploadTimeout}

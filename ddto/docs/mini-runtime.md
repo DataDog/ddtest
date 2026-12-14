@@ -548,7 +548,9 @@ statement of theirs:
 
 Rows name files without line bitmaps.
 
-**When it applies.** The flag applies only with Mini and without Go's coverage
+**When it applies.** The flag applies only with Mini, without
+`DD_CIVISIBILITY_CODE_COVERAGE_ENABLED=false` (which skips file-coverage
+instrumentation altogether, including `=context`'s toolchain edits), without Go's coverage
 flags, which would make cover count the marks, and without `-race`, where the
 marks' atomics would order goroutines for the race detector. It also needs a
 selected Mini that reads banks. Otherwise the CLI prints

@@ -169,3 +169,36 @@ func TestFileCoverageEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeCoverageEnvironmentDisablesFileCoverage(t *testing.T) {
+	flag := func(args ...string) CLIOptions {
+		t.Helper()
+		options, _, err := ParseCLIArgs(append(args, "."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return options
+	}
+	envContext, _ := flag().WithFileCoverageEnvironment("context")
+	for _, tc := range []struct {
+		name                  string
+		options               CLIOptions
+		value                 string
+		fileCoverage, context bool
+		disabled              bool
+	}{
+		{"context flag with false", flag("--experimental-file-coverage=context"), "false", false, false, true},
+		{"context flag with 0", flag("--experimental-file-coverage=context"), "0", false, false, true},
+		{"serial flag with false", flag("--experimental-file-coverage"), "false", false, false, true},
+		{"env context with false", envContext, "false", false, false, true},
+		{"context flag with unset", flag("--experimental-file-coverage=context"), "", true, true, false},
+		{"context flag with true", flag("--experimental-file-coverage=context"), "true", true, true, false},
+		{"context flag with invalid", flag("--experimental-file-coverage=context"), "invalid", true, true, false},
+		{"no file coverage with false", flag(), "false", false, false, false},
+	} {
+		got, disabled := tc.options.WithCodeCoverageEnvironment(tc.value)
+		if got.FileCoverage != tc.fileCoverage || got.FileCoverageContext != tc.context || disabled != tc.disabled {
+			t.Errorf("%s: file coverage %t, context %t, disabled %t", tc.name, got.FileCoverage, got.FileCoverageContext, disabled)
+		}
+	}
+}
