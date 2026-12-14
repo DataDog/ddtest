@@ -65,6 +65,29 @@ func TestCheckAvailableSuccess(t *testing.T) {
 	}
 }
 
+func TestHeadCommit(t *testing.T) {
+	repo := gittest.NewRepository(t)
+	t.Chdir(repo.Path)
+	resetGitPackageState(t)
+	if got := HeadCommit(); got != repo.Commits[1] {
+		t.Fatalf("HeadCommit() = %q, want %q", got, repo.Commits[1])
+	}
+
+	t.Chdir(t.TempDir())
+	resetGitPackageState(t)
+	if got := HeadCommit(); got != "" {
+		t.Fatalf("HeadCommit() outside a repository = %q, want empty", got)
+	}
+
+	empty := t.TempDir()
+	gittest.Run(t, empty, "init")
+	t.Chdir(empty)
+	resetGitPackageState(t)
+	if got := HeadCommit(); got != "" {
+		t.Fatalf("HeadCommit() without a commit = %q, want empty", got)
+	}
+}
+
 func TestCheckAvailableGitNotInstalled(t *testing.T) {
 	resetGitPackageState(t)
 

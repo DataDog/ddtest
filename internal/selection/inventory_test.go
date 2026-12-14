@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1244,5 +1245,76 @@ func TestSelectSaysWhenDatadogDidntAnswer(t *testing.T) {
 		selection := selectWithChangedFiles(t, nil, path)
 		require.Equal(t, "run", selection.Commands[0].Decision)
 		require.Equal(t, "runnable suites", selection.Commands[0].Reason)
+	})
+}
+
+func TestSelectUploadsTheSelectedCommitFromARepositoryAtIt(t *testing.T) {
+	backend := newSkippableBackend(t)
+	path, sha := collectFixtureInventory(t)
+	// The working directory is the fixture's repository, at the inventory's commit.
+	uploaded := func(t *testing.T, changed []string) bool {
+		t.Helper()
+		backend.mu.Lock()
+		backend.paths = nil
+		backend.mu.Unlock()
+		selection := selectWithChangedFiles(t, changed, path)
+		require.NotEmpty(t, selection.Jobs)
+		return backend.requested(constants.SearchCommitsURLPath)
+	}
+
+	t.Run("HEAD is the selected commit", func(t *testing.T) {
+		require.True(t, uploaded(t, nil), "select uploads the commit's git metadata before it asks Datadog")
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		searched := slices.Index(backend.paths, constants.SearchCommitsURLPath)
+		for _, asked := range []string{constants.SettingsURLPath, constants.SkippableTestsURLPath} {
+			require.Less(t, searched, slices.Index(backend.paths, asked), "the upload ends before %s", asked)
+		}
+	})
+	t.Run("git never sees the key", func(t *testing.T) {
+		realGit, err := exec.LookPath("git")
+		require.NoError(t, err)
+		bin, log := t.TempDir(), filepath.Join(t.TempDir(), "git-with-key.log")
+		script := "#!/bin/sh\n[ -n \"$DD_API_KEY\" ] && echo \"$*\" >> " + log + "\nexec " + realGit + " \"$@\"\n"
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		require.True(t, uploaded(t, nil))
+		ran, _ := os.ReadFile(log)
+		require.Empty(t, string(ran), "git ran with DD_API_KEY")
+		require.Equal(t, "fixture", os.Getenv("DD_API_KEY"), "select puts the key back")
+	})
+	t.Run("the selected commit named in another case", func(t *testing.T) {
+		t.Setenv("DD_GIT_COMMIT_SHA", strings.ToUpper(sha))
+		require.True(t, uploaded(t, nil))
+	})
+	t.Run("HEAD is another commit", func(t *testing.T) {
+		t.Setenv("DD_GIT_COMMIT_SHA", strings.Repeat("3", 40))
+		require.False(t, uploaded(t, []string{}), "this repository can't upload the selected commit")
+	})
+	t.Run("without a key", func(t *testing.T) {
+		t.Setenv("DD_API_KEY", "")
+		require.False(t, uploaded(t, nil))
+	})
+	t.Run("once for every command", func(t *testing.T) {
+		other := filepath.Join(t.TempDir(), "integration.json.gz")
+		require.NoError(t, newFixtureSelector(t).Collect(t.Context(), Options{Job: "integration", Output: other}, io.Discard))
+		backend.mu.Lock()
+		backend.paths = nil
+		backend.mu.Unlock()
+		selection := selectWithChangedFiles(t, nil, path, other)
+		require.Len(t, selection.Commands, 2)
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		searches := 0
+		for _, requested := range backend.paths {
+			if strings.HasPrefix(requested, constants.SearchCommitsURLPath) {
+				searches++
+			}
+		}
+		require.Equal(t, 1, searches, "the first command uploads the commit both ask about")
+	})
+	t.Run("outside a repository", func(t *testing.T) {
+		leaveCheckout(t)
+		require.False(t, uploaded(t, nil))
 	})
 }

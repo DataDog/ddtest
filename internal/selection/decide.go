@@ -12,6 +12,7 @@ import (
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/environment"
 	"github.com/DataDog/ddtest/internal/framework"
+	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/runmetadata"
 	"github.com/DataDog/ddtest/internal/settings"
@@ -31,8 +32,9 @@ var ignoredSelectVariables = []string{"DD_SERVICE", "DD_ENV", "DD_TAGS", "DD_TES
 
 // decideInventories decides the command of every inventory, grouped by job in the order the inventories name
 // them. checkout reports whether this process collected them in its own checkout; otherwise the inventories' git
-// values and identities are the ones Datadog is asked about. Datadog is always asked about the commit select decides
-// for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
+// values and identities are the ones Datadog is asked about, and the selected commit's git metadata is uploaded only
+// from a repository at that commit, before any command asks (see uploadsSelectedCommit). Datadog is always asked
+// about the commit select decides for, also for an inventory of an earlier commit. changed lists the paths changed since the inventories' commits,
 // or is nil when the changes are unknown; an earlier commit's inventory can't skip when one of them can change what
 // its command collects.
 //
@@ -59,6 +61,12 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 		if !checkout {
 			environment.AddCITagsMap(git)
 		}
+	}
+	if !checkout && uploadsSelectedCommit(commit) {
+		// Once, before any command asks Datadog, so that every answer can use the commit's metadata.
+		uploaded, restore := startGitMetadataUpload()
+		waitGitMetadataUpload(uploaded)
+		restore()
 	}
 	// The select process can only turn skipping off. With live collection its controls are the inventory's.
 	selectControls := disablingSkippingControls()
@@ -122,6 +130,18 @@ func decideInventories(ctx context.Context, inventories []Inventory, checkout bo
 	result.TestLevel = selectionTestLevel(result.Commands)
 	recordSelectedJobs(telemetryClient, result.Jobs)
 	return result, nil
+}
+
+// uploadsSelectedCommit reports whether select, deciding from inventories, uploads the selected commit's git metadata
+// before it asks Datadog: in a git repository whose HEAD is that commit, with DD_API_KEY set. Datadog can then answer
+// about a commit no collection uploaded, such as one whose every job skips. Elsewhere this process has no repository
+// of the commit to upload from. The upload runs as collect's does, so its git commands never see DD_API_KEY.
+func uploadsSelectedCommit(commit string) bool {
+	if os.Getenv("DD_API_KEY") == "" || commit == "" {
+		return false
+	}
+	defer withoutAPIKey()()
+	return git.HeadCommit() == strings.ToLower(commit)
 }
 
 // requestGit are the git values Datadog is asked about: those of an inventory of the selected commit, or else the
