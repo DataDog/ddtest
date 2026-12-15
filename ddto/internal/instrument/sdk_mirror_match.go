@@ -23,19 +23,29 @@ func rewriteSDKSpanStart(fn *ast.FuncDecl, insert func(token.Pos, string)) error
 	}
 	var anchor *ast.AssignStmt
 	var constructor *ast.CallExpr
+	spanIndex, argumentCount := 0, 2
 	count := 0
 	ast.Inspect(fn.Body, func(node ast.Node) bool {
-		if call, ok := node.(*ast.CallExpr); ok && sdkTypeName(call.Fun, "newSpanContext") {
+		if call, ok := node.(*ast.CallExpr); ok {
+			switch {
+			case sdkTypeName(call.Fun, "newSpanContext"):
+				spanIndex, argumentCount = 0, 2
+			case sdkTypeName(call.Fun, "initSpanContext"):
+				// The SDK passes preallocated context and trace storage first.
+				spanIndex, argumentCount = 2, 4
+			default:
+				return true
+			}
 			count++
 			constructor = call
 		}
 		return true
 	})
-	if count != 1 || len(constructor.Args) != 2 {
+	if count != 1 || len(constructor.Args) != argumentCount {
 		return sdkMirrorError("SDK span construction missing or ambiguous")
 	}
-	span, spanOK := constructor.Args[0].(*ast.Ident)
-	parent, parentOK := constructor.Args[1].(*ast.Ident)
+	span, spanOK := constructor.Args[spanIndex].(*ast.Ident)
+	parent, parentOK := constructor.Args[spanIndex+1].(*ast.Ident)
 	if !spanOK || !parentOK || span.Name == "_" || parent.Name == "nil" {
 		return sdkMirrorError("SDK context construction changed")
 	}

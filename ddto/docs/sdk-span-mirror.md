@@ -137,6 +137,11 @@ declarations and `var` declarations can construct the returned SDK context.
 Comments and strings containing `__ddto` are allowed; identifiers with that
 prefix are reserved for generated code.
 
+The span-start matcher accepts `newSpanContext(span, parent)` and
+`initSpanContext(storage, trace, span, parent)`. The second form uses
+preallocated storage. Both forms use the same span and parent to attach the
+mirror state after context initialization.
+
 Each operation needs one anchor. Duplicate constructors, snapshot builders or
 finish calls disable the optional mirror with a warning. The snapshot must come
 from the supplied span under its nil guard and be used with that span and the
