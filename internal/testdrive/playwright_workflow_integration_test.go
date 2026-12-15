@@ -2,6 +2,7 @@ package testdrive
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -27,6 +28,7 @@ func TestPublicPlaywrightTestdrive(t *testing.T) {
 	}
 	modules, err := filepath.Abs(modules)
 	require.NoError(t, err)
+	tracer := installedTracerVersion(t, modules)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	binary := testutil.DDTest(t)
@@ -54,9 +56,9 @@ func TestPublicPlaywrightTestdrive(t *testing.T) {
 			require.NoError(t, err)
 			address := listener.Addr().String()
 			require.NoError(t, listener.Close())
-			write("package.json", `{"scripts":{"test":"playwright test"},"devDependencies":{"@playwright/test":"1.55.1","dd-trace":"6.20.1"}}`)
+			write("package.json", `{"scripts":{"test":"playwright test"},"devDependencies":{"@playwright/test":"1.55.1","dd-trace":"`+tracer+`"}}`)
 			if mode == "sharded repeated alias" {
-				write("package.json", `{"scripts":{"test":"playwright test --project desktop mobile --repeat-each=2 --shard=1/2"},"devDependencies":{"@playwright/test":"1.55.1","dd-trace":"6.20.1"}}`)
+				write("package.json", `{"scripts":{"test":"playwright test --project desktop mobile --repeat-each=2 --shard=1/2"},"devDependencies":{"@playwright/test":"1.55.1","dd-trace":"`+tracer+`"}}`)
 			}
 			reporterLog := filepath.Join(t.TempDir(), "customer-reporter.jsonl")
 			nodeCheck := ""
@@ -95,7 +97,7 @@ func TestPublicPlaywrightTestdrive(t *testing.T) {
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
       - uses: datadog/test-visibility-github-action@v3
-        with: {languages: js, js-tracer-version: '6.20.1'}
+        with: {languages: js, js-tracer-version: '`+tracer+`'}
       - run: npm test
         env: {NODE_OPTIONS: '-r ${{ env.DD_TRACE_PACKAGE }} --import ${{ env.DD_TRACE_ESM_IMPORT }}'}
 `)
@@ -209,6 +211,20 @@ func TestPublicPlaywrightTestdrive(t *testing.T) {
 			require.Error(t, err, "owned web server must stop after every run")
 		})
 	}
+}
+
+// The fixtures declare the dd-trace version the CI job installed, so CI tracer
+// agreement checks the version under test instead of a pinned release.
+func installedTracerVersion(t *testing.T, modules string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(modules, "dd-trace", "package.json"))
+	require.NoError(t, err)
+	var manifest struct {
+		Version string `json:"version"`
+	}
+	require.NoError(t, json.Unmarshal(data, &manifest))
+	require.NotEmpty(t, manifest.Version)
+	return manifest.Version
 }
 
 func TestPlaywrightDiscoveryOwnsImportSideEffects(t *testing.T) {
