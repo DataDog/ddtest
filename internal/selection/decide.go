@@ -170,21 +170,57 @@ func requestGit(inventories []Inventory, commit string) map[string]string {
 // configuration or lock files, a file its framework names, or a file its framework's matcher says can hold tests
 // the inventory doesn't list. Without the changes, it returns "".
 func collectionChange(inventory Inventory, changed []string) string {
-	detector, known := decisionFramework(inventory.Datadog.Framework)
-	affects, detects := detector.(interface{ AffectsCollection(path string) bool })
-	var matcher framework.TestFileMatcher
-	if matching, matches := detector.(interface {
-		TestFileMatcher(tests []testoptimization.Test) framework.TestFileMatcher
-	}); matches && len(changed) > 0 {
-		matcher = matching.TestFileMatcher(inventory.Tests)
-	}
+	changes := newCollectionChanges(inventory, len(changed) > 0)
 	for _, path := range changed {
-		if !known || !detects || path == inventory.Identity.ConfigFile.File || slices.Contains(inventory.Inputs.LockFiles, path) ||
-			affects.AffectsCollection(path) || (matcher != nil && matcher.MayHoldTests(path)) {
+		if changes.collection(path) || changes.mayHoldTests(path) {
 			return path
 		}
 	}
 	return ""
+}
+
+// collectionChanges tell, for an inventory's command, which changed paths can change what it collects.
+type collectionChanges struct {
+	inventory Inventory
+	// known says whether ddtest knows the framework's files; for another framework any change counts.
+	known    bool
+	affects  interface{ AffectsCollection(path string) bool }
+	testFile interface{ IsDefaultTestFile(path string) bool }
+	matcher  framework.TestFileMatcher
+}
+
+// newCollectionChanges reads the inventory's framework and, when matching is set, its tests' files, which tell what
+// other files can hold tests.
+func newCollectionChanges(inventory Inventory, matching bool) collectionChanges {
+	detector, known := decisionFramework(inventory.Datadog.Framework)
+	changes := collectionChanges{inventory: inventory}
+	changes.affects, changes.known = detector.(interface{ AffectsCollection(path string) bool })
+	changes.known = changes.known && known
+	changes.testFile, _ = detector.(interface{ IsDefaultTestFile(path string) bool })
+	if matcher, matches := detector.(interface {
+		TestFileMatcher(tests []testoptimization.Test) framework.TestFileMatcher
+	}); matches && matching {
+		changes.matcher = matcher.TestFileMatcher(inventory.Tests)
+	}
+	return changes
+}
+
+// collection reports whether a change to path can change the tests of any file: the inventory's configuration or
+// lock files, or a file the framework reads to collect, such as a conftest.py, and any path of a framework ddtest
+// doesn't know.
+func (c collectionChanges) collection(path string) bool {
+	return !c.known || path == c.inventory.Identity.ConfigFile.File || slices.Contains(c.inventory.Inputs.LockFiles, path) ||
+		(c.affects.AffectsCollection(path) && !c.isDefaultTestFile(path))
+}
+
+// mayHoldTests reports whether path can hold tests itself: a test file by the framework's default names, or a file
+// the matcher says can hold tests the inventory doesn't list.
+func (c collectionChanges) mayHoldTests(path string) bool {
+	return c.isDefaultTestFile(path) || (c.matcher != nil && c.matcher.MayHoldTests(path))
+}
+
+func (c collectionChanges) isDefaultTestFile(path string) bool {
+	return c.known && c.testFile != nil && c.testFile.IsDefaultTestFile(path)
 }
 
 // commandIDs name a job's commands in the selection: the caller's names when it named each command differently,

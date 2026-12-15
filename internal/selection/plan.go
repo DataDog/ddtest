@@ -1,7 +1,9 @@
 package selection
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/environment"
+	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/settings"
 	"github.com/DataDog/ddtest/internal/testoptimization"
@@ -24,6 +27,9 @@ type PlanOptions struct {
 	Framework string
 	// TestSkippingLevel is an explicit skipping level, which must be the inventories', or empty to use theirs.
 	TestSkippingLevel settings.TestSkippingLevel
+	// ChangedFiles is a file that lists the paths changed between the inventories' commits and the checkout's, as
+	// select takes it, or empty when the changes are unknown.
+	ChangedFiles string
 }
 
 // PlanningTests reads the inventories of one job's commands, in the job's checkout, as the tests ddtest plan splits
@@ -68,12 +74,23 @@ func PlanningTests(options PlanOptions) (planner.CollectedTests, error) {
 	if err != nil {
 		return planner.CollectedTests{}, err
 	}
+	changed, err := readChangedFiles(options.ChangedFiles)
+	if err != nil {
+		return planner.CollectedTests{}, err
+	}
+	edited, deleted, err := staleInventoryChanges(inventories, changed, checkout[constants.GitCommitSHA])
+	if err != nil {
+		return planner.CollectedTests{}, errcode.WithCode(errcode.PlanInventoryStale, err)
+	}
 	collected := planner.CollectedTests{Tests: []testoptimization.Test{}, TestSkippingLevel: level}
 	seen, unskippable, commits := map[testoptimization.Test]bool{}, map[string]bool{}, map[string]bool{}
+	for file := range edited {
+		unskippable[file] = true
+	}
 	for _, inventory := range inventories {
 		// The job's commands may collect the same test; ddtest run runs each file once.
 		for _, test := range inventory.Tests {
-			if !seen[test] {
+			if !seen[test] && !deleted[test.SuiteSourceFile] {
 				seen[test] = true
 				collected.Tests = append(collected.Tests, test)
 			}
@@ -96,7 +113,68 @@ func PlanningTests(options PlanOptions) (planner.CollectedTests, error) {
 	if len(commits) > 1 || !commits[strings.ToLower(checkout[constants.GitCommitSHA])] {
 		slog.Info("An inventory is for another commit; its tests are planned with this commit's durations, so the split can be uneven")
 	}
+	if len(edited) > 0 || len(deleted) > 0 {
+		slog.Info("Planning an inventory older than its changed test files: edited files run in full, deleted ones are left out",
+			"edited", slices.Sorted(maps.Keys(edited)), "deleted", slices.Sorted(maps.Keys(deleted)))
+	}
 	return collected, nil
+}
+
+// staleInventoryChanges reads the paths changed since the commits of the inventories that are for another commit
+// than the checkout's, as select reads them to mark an inventory stale, and tells which of the inventories' test
+// files the changes edited and which they deleted. An edited file can hold tests the inventory doesn't list, so it
+// runs in full, and a deleted file's tests are gone. It fails when a change can make the inventory's tests wrong
+// some other way: a change to what the command collects, such as a conftest.py, or a file the inventory has no
+// tests in that can hold some now. Only a new collection can list those.
+func staleInventoryChanges(inventories []Inventory, changed []string, commit string) (edited, deleted map[string]bool, err error) {
+	edited, deleted = map[string]bool{}, map[string]bool{}
+	if changed == nil {
+		return edited, deleted, nil
+	}
+	for _, inventory := range inventories {
+		if strings.EqualFold(inventory.Identity.Commit, commit) {
+			continue
+		}
+		stale := func(reason string) error {
+			return fmt.Errorf("inventory is for commit %s, and %s; collect the job again", inventory.Identity.Commit, reason)
+		}
+		if inventory.Identity.Interpreter != "" {
+			return nil, nil, stale("a command that names its interpreter can read files that change what it collects")
+		}
+		changes := newCollectionChanges(inventory, true)
+		files := candidateTestFiles(inventory.Tests)
+		for _, path := range changed {
+			if changes.collection(path) {
+				return nil, nil, stale(path + " changed since, which can change the collected tests")
+			}
+			// Only a file that is gone is deleted. One this checkout can't stat, such as behind a directory it can't
+			// read, stays in the plan for the existence check to report, or, when the inventory has no tests in it,
+			// counts as holding tests.
+			_, statErr := os.Stat(path)
+			gone := errors.Is(statErr, fs.ErrNotExist)
+			switch {
+			case slices.Contains(files, path) && statErr == nil:
+				edited[path] = true
+			case slices.Contains(files, path) && gone:
+				deleted[path] = true
+			case slices.Contains(files, path):
+			case !gone && changes.mayHoldTests(path) && (statErr != nil || heldTests(changes, path)):
+				return nil, nil, stale(path + " changed since, and it can hold tests the inventory doesn't list")
+			}
+		}
+	}
+	return edited, deleted, nil
+}
+
+// heldTests reports whether path, which the inventory has no tests in, can hold tests now: a test file by the
+// framework's default names, or a file with doctests, which pytest finds only where a >>> prompt is. A file that
+// can't be read counts.
+func heldTests(changes collectionChanges, path string) bool {
+	if changes.isDefaultTestFile(path) {
+		return true
+	}
+	content, err := os.ReadFile(path)
+	return err != nil || strings.Contains(string(content), ">>>")
 }
 
 // inventoriesTestSkippingLevel is the level the job's workers skip at, which every inventory must record alike. An

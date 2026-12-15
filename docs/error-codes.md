@@ -41,6 +41,7 @@ or API cause. Existing codes must not be reused for a different condition.
 | `plan_parallel_runners_write_failed` | The parallel-runner-count artifact could not be written. |
 | `plan_test_splits_write_failed` | Test split artifacts could not be created or written. |
 | `plan_inventory_invalid` | `plan --inventory` could not plan from the given inventories: one doesn't decode, has an unknown schema version, is incomplete or inconsistent, collected another framework, job, repository or test level, or lists a test file the checkout doesn't have. |
+| `plan_inventory_stale` | `plan --inventory --changed-files` was given an inventory of an earlier commit, and a changed path can change its tests in a way only a new collection lists, such as a `conftest.py`, a pytest configuration file or a new test file. Collect the job again. |
 
 ## Run errors
 

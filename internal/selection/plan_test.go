@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/discovery"
 	"github.com/DataDog/ddtest/internal/environment"
+	"github.com/DataDog/ddtest/internal/errcode"
 	"github.com/DataDog/ddtest/internal/git"
 	"github.com/DataDog/ddtest/internal/planner"
 	"github.com/DataDog/ddtest/internal/platform"
@@ -303,4 +304,143 @@ func TestPlanningTestsCombinesTheJobsCommands(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, append(planFixtureTests(), extra), collected.Tests)
 	require.Equal(t, []string{extra.SuiteSourceFile}, collected.UnskippableFiles)
+}
+
+func TestPlanningTestsPlansAnEarlierCommitsInventoryFromTheChangedFiles(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installPlanCollector(t)
+	path := collectPlanFixture(t, "")
+	// A doctest of a module that pytest's default names don't find, as --doctest-modules collects it.
+	doctest := testoptimization.Test{Module: "pkg", Suite: "pkg/mod.py", Name: "pkg.mod.func", SuiteSourceFile: "pkg/mod.py"}
+	planTestFile(t, doctest.SuiteSourceFile, "def func():\n    \"\"\"\n    >>> func()\n    \"\"\"\n")
+	withDoctest := readFixtureInventory(t, path)
+	withDoctest.Tests = append(withDoctest.Tests, doctest)
+	doctests := filepath.Join(t.TempDir(), "doctests.json")
+	writeFixtureInventory(t, doctests, withDoctest)
+	named := readFixtureInventory(t, path)
+	named.Identity.Interpreter = "python3.12"
+	interpreter := filepath.Join(t.TempDir(), "interpreter.json")
+	writeFixtureInventory(t, interpreter, named)
+	inventoryCommit := readFixtureInventory(t, path).Identity.Commit
+	output, err := exec.Command("git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+		"-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "later").CombinedOutput()
+	require.NoError(t, err, string(output))
+	git.ResetCheckout()
+	environment.ResetCITags()
+
+	testsWithout := func(tests []testoptimization.Test, file string) []testoptimization.Test {
+		return slices.DeleteFunc(slices.Clone(tests), func(test testoptimization.Test) bool { return test.SuiteSourceFile == file })
+	}
+	for name, scenario := range map[string]struct {
+		inventory   string
+		changed     string
+		prepare     func(t *testing.T)
+		tests       []testoptimization.Test
+		unskippable []string
+		stale       string
+		invalid     string
+	}{
+		"an edited test file runs in full": {changed: "tests/test_db.py\nsrc/app.py\n",
+			tests: planFixtureTests(), unskippable: []string{"tests/test_db.py"}},
+		"a deleted test file is left out": {changed: "tests/test_db.py\n", prepare: removePlanFile("tests/test_db.py"),
+			tests: testsWithout(planFixtureTests(), "tests/test_db.py"), unskippable: []string{}},
+		"a deleted file the changes don't list is an error": {changed: "src/app.py\n", prepare: removePlanFile("tests/test_db.py"),
+			invalid: "inventory lists tests/test_db.py"},
+		"a deleted test file the inventory doesn't have": {changed: "tests/test_gone.py\n",
+			tests: planFixtureTests(), unskippable: []string{}},
+		"an edited test file the checkout can't read is an error": {changed: "tests/a/test_util.py\n", prepare: lockPlanDirectory("tests/a"),
+			invalid: "inventory lists tests/a/test_util.py"},
+		"a new test file the checkout can't read": {changed: "locked/test_new.py\n",
+			prepare: func(t *testing.T) {
+				addPlanFile("locked/test_new.py", "def test_new(): pass\n")(t)
+				lockPlanDirectory("locked")(t)
+			},
+			stale: "locked/test_new.py changed since, and it can hold tests the inventory doesn't list"},
+		"a new test file": {changed: "tests/test_new.py\n", prepare: addPlanFile("tests/test_new.py", "def test_new(): pass\n"),
+			stale: "tests/test_new.py changed since, and it can hold tests the inventory doesn't list"},
+		"a conftest.py": {changed: "tests/test_db.py\ntests/conftest.py\n",
+			stale: "tests/conftest.py changed since, which can change the collected tests"},
+		"the pytest configuration": {changed: "pytest.ini\n", stale: "pytest.ini changed since"},
+		"an edited doctest module runs in full": {inventory: doctests, changed: "pkg/mod.py\n",
+			tests: append(planFixtureTests(), doctest), unskippable: []string{"pkg/mod.py"}},
+		"a module that gains doctests": {inventory: doctests, changed: "pkg/other.py\n",
+			prepare: addPlanFile("pkg/other.py", "def other():\n    \"\"\"\n    >>> other()\n    \"\"\"\n"),
+			stale:   "pkg/other.py changed since, and it can hold tests"},
+		"a module without doctests": {inventory: doctests, changed: "pkg/other.py\n", prepare: addPlanFile("pkg/other.py", "def other(): pass\n"),
+			tests: append(planFixtureTests(), doctest), unskippable: []string{}},
+		"a command that names its interpreter": {inventory: interpreter, changed: "src/app.py\n", stale: "names its interpreter"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if scenario.prepare != nil {
+				scenario.prepare(t)
+			}
+			inventory := scenario.inventory
+			if inventory == "" {
+				inventory = path
+			}
+			changed := filepath.Join(t.TempDir(), "changed.txt")
+			require.NoError(t, os.WriteFile(changed, []byte(scenario.changed), 0644))
+			collected, err := PlanningTests(PlanOptions{Inventories: []string{inventory}, Framework: "pytest", ChangedFiles: changed})
+			switch {
+			case scenario.stale != "":
+				require.ErrorContains(t, err, "inventory is for commit "+inventoryCommit)
+				require.ErrorContains(t, err, scenario.stale)
+				require.Equal(t, errcode.PlanInventoryStale, errcode.CodeOf(err))
+			case scenario.invalid != "":
+				require.ErrorContains(t, err, scenario.invalid)
+				require.Equal(t, errcode.Unknown, errcode.CodeOf(err), "the plan command codes it plan_inventory_invalid")
+			default:
+				require.NoError(t, err)
+				require.Equal(t, scenario.tests, collected.Tests)
+				require.Equal(t, scenario.unskippable, collected.UnskippableFiles)
+			}
+		})
+	}
+}
+
+func TestPlanningTestsIgnoresTheChangesForTheCheckoutsCommit(t *testing.T) {
+	newSkippableBackend(t)
+	planRepositoryFixture(t)
+	planTestSettings(t)
+	installPlanCollector(t)
+	path := collectPlanFixture(t, "")
+	changed := filepath.Join(t.TempDir(), "changed.txt")
+	require.NoError(t, os.WriteFile(changed, []byte("tests/conftest.py\ntests/test_db.py\n"), 0644))
+
+	collected, err := PlanningTests(PlanOptions{Inventories: []string{path}, Framework: "pytest", ChangedFiles: changed})
+	require.NoError(t, err)
+	require.Equal(t, planFixtureTests(), collected.Tests)
+	require.Equal(t, []string{}, collected.UnskippableFiles)
+}
+
+// removePlanFile removes a file of the plan fixture for one test.
+func removePlanFile(name string) func(t *testing.T) {
+	return func(t *testing.T) {
+		data, err := os.ReadFile(name)
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(name))
+		t.Cleanup(func() { planTestFile(t, name, string(data)) })
+	}
+}
+
+// lockPlanDirectory makes a directory of the plan fixture unreadable for one test, so that the files in it can't be
+// statted.
+func lockPlanDirectory(name string) func(t *testing.T) {
+	return func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can read a directory without permissions")
+		}
+		require.NoError(t, os.Chmod(name, 0))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(name, 0o755)) })
+	}
+}
+
+// addPlanFile adds a file to the plan fixture for one test.
+func addPlanFile(name, contents string) func(t *testing.T) {
+	return func(t *testing.T) {
+		planTestFile(t, name, contents)
+		t.Cleanup(func() { require.NoError(t, os.Remove(name)) })
+	}
 }

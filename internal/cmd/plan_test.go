@@ -98,7 +98,8 @@ func TestRunPlanCommandPassesTheInventories(t *testing.T) {
 		planned = append(planned, options)
 		return nil
 	}
-	for _, args := range [][]string{{"--inventory", "inventory.json.gz"}, {"--inventory", "inventory.json.gz", "--test-skipping-mode", "test"}} {
+	for _, args := range [][]string{{"--inventory", "inventory.json.gz"}, {"--inventory", "inventory.json.gz", "--test-skipping-mode", "test"},
+		{"--inventory", "inventory.json.gz", "--changed-files", "changed.txt"}} {
 		root := &cobra.Command{Use: "ddtest"}
 		root.PersistentFlags().String("test-skipping-mode", "test", "")
 		require.NoError(t, viper.BindPFlag("test_skipping_mode", root.PersistentFlags().Lookup("test-skipping-mode")))
@@ -111,7 +112,15 @@ func TestRunPlanCommandPassesTheInventories(t *testing.T) {
 	require.Equal(t, []selection.PlanOptions{
 		{Inventories: []string{"inventory.json.gz"}},
 		{Inventories: []string{"inventory.json.gz"}, TestSkippingLevel: settings.TestSkippingLevelTest},
+		{Inventories: []string{"inventory.json.gz"}, ChangedFiles: "changed.txt"},
 	}, planned)
+}
+
+func TestPlanChangedFilesRequiresAnInventory(t *testing.T) {
+	var planned selection.PlanOptions
+	root := planTestRoot(&planned)
+	root.SetArgs([]string{"plan", "--changed-files", "changed.txt"})
+	require.ErrorContains(t, root.Execute(), "plan --changed-files requires --inventory")
 }
 
 func TestPlanCommandFailsOnAnUnusableInventory(t *testing.T) {

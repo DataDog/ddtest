@@ -40,6 +40,7 @@ const (
 	PlanParallelRunnersWriteFailed             Code = "plan_parallel_runners_write_failed"
 	PlanTestSplitsWriteFailed                  Code = "plan_test_splits_write_failed"
 	PlanInventoryInvalid                       Code = "plan_inventory_invalid"
+	PlanInventoryStale                         Code = "plan_inventory_stale"
 	RunGitUnavailable                          Code = "run_git_unavailable"
 	RunPlanningFailed                          Code = "run_planning_failed"
 	RunPlanStatusCheckFailed                   Code = "run_plan_status_check_failed"
