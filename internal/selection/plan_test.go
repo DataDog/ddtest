@@ -350,6 +350,14 @@ func TestPlanningTestsPlansAnEarlierCommitsInventoryFromTheChangedFiles(t *testi
 			invalid: "inventory lists tests/test_db.py"},
 		"a deleted test file the inventory doesn't have": {changed: "tests/test_gone.py\n",
 			tests: planFixtureTests(), unskippable: []string{}},
+		"an edited test file the checkout can't read is an error": {changed: "tests/a/test_util.py\n", prepare: lockPlanDirectory("tests/a"),
+			invalid: "inventory lists tests/a/test_util.py"},
+		"a new test file the checkout can't read": {changed: "locked/test_new.py\n",
+			prepare: func(t *testing.T) {
+				addPlanFile("locked/test_new.py", "def test_new(): pass\n")(t)
+				lockPlanDirectory("locked")(t)
+			},
+			stale: "locked/test_new.py changed since, and it can hold tests the inventory doesn't list"},
 		"a new test file": {changed: "tests/test_new.py\n", prepare: addPlanFile("tests/test_new.py", "def test_new(): pass\n"),
 			stale: "tests/test_new.py changed since, and it can hold tests the inventory doesn't list"},
 		"a conftest.py": {changed: "tests/test_db.py\ntests/conftest.py\n",
@@ -414,6 +422,18 @@ func removePlanFile(name string) func(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.Remove(name))
 		t.Cleanup(func() { planTestFile(t, name, string(data)) })
+	}
+}
+
+// lockPlanDirectory makes a directory of the plan fixture unreadable for one test, so that the files in it can't be
+// statted.
+func lockPlanDirectory(name string) func(t *testing.T) {
+	return func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can read a directory without permissions")
+		}
+		require.NoError(t, os.Chmod(name, 0))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(name, 0o755)) })
 	}
 }
 

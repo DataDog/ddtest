@@ -1,7 +1,9 @@
 package selection
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -145,13 +147,18 @@ func staleInventoryChanges(inventories []Inventory, changed []string, commit str
 			if changes.collection(path) {
 				return nil, nil, stale(path + " changed since, which can change the collected tests")
 			}
+			// Only a file that is gone is deleted. One this checkout can't stat, such as behind a directory it can't
+			// read, stays in the plan for the existence check to report, or, when the inventory has no tests in it,
+			// counts as holding tests.
 			_, statErr := os.Stat(path)
+			gone := errors.Is(statErr, fs.ErrNotExist)
 			switch {
 			case slices.Contains(files, path) && statErr == nil:
 				edited[path] = true
-			case slices.Contains(files, path):
+			case slices.Contains(files, path) && gone:
 				deleted[path] = true
-			case statErr == nil && changes.mayHoldTests(path) && heldTests(changes, path):
+			case slices.Contains(files, path):
+			case !gone && changes.mayHoldTests(path) && (statErr != nil || heldTests(changes, path)):
 				return nil, nil, stale(path + " changed since, and it can hold tests the inventory doesn't list")
 			}
 		}
