@@ -253,6 +253,17 @@ func (d *doctor) validateExpectedFreshness(dirs []string, expected map[string]bo
 	for _, c := range candidates {
 		files := d.outputFilesOf(c.dir)
 		if len(files.json) == 0 && len(files.msgpack) == 0 {
+			// A test process that dies writes no payloads: its target is still
+			// fresh, and the shard check decides whether that is allowed.
+			for _, file := range files.metadata {
+				label := metadataTargetLabel(d.loadMetadata(file), "")
+				if explicit, ok := labelByDir[d.resolved(c.dir)]; ok {
+					label = explicit
+				}
+				if label != "" && c.labels[label] {
+					matchedLabels[label] = true
+				}
+			}
 			continue
 		}
 		label := ""
