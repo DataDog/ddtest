@@ -11,10 +11,10 @@ import (
 
 func TestWritePlanMetadata_EmptyCIReplacesPreviousIdentity(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := writePlanMetadata(map[string]string{constants.CIJobID: "previous-plan"}); err != nil {
+	if err := writePlanMetadata(map[string]string{constants.CIJobID: "previous-plan"}, &fileSplit{Over: "30s", Applied: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePlanMetadata(map[string]string{}); err != nil {
+	if err := writePlanMetadata(map[string]string{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(constants.PlanMetadataPath)
@@ -23,6 +23,21 @@ func TestWritePlanMetadata_EmptyCIReplacesPreviousIdentity(t *testing.T) {
 	}
 	if got := string(data); got != `{"tags":{}}` {
 		t.Fatalf("plan metadata = %s, want empty tags", got)
+	}
+}
+
+func TestWritePlanMetadata_WritesTheFileSplitDecision(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := writePlanMetadata(map[string]string{}, &fileSplit{Over: "30s", Reason: fileSplitTestFilterMissing}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(constants.PlanMetadataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"tags":{},"file_split":{"over":"30s","applied":false,"reason":"test_filter_missing"}}`
+	if got := string(data); got != want {
+		t.Fatalf("plan metadata = %s, want %s", got, want)
 	}
 }
 
@@ -42,7 +57,7 @@ func TestWritePlanMetadata_WritesFinalTracerTags(t *testing.T) {
 		"DD_API_KEY":                    "must-not-be-stored",
 		"ci.workspace_path":             "/private/workspace",
 	}
-	if err := writePlanMetadata(ciTags); err != nil {
+	if err := writePlanMetadata(ciTags, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(constants.PlanMetadataPath)
@@ -70,7 +85,7 @@ func TestWritePlanMetadata_WritesFinalTracerTags(t *testing.T) {
 	}
 
 	ciTags[constants.CIJobID] = ""
-	if err := writePlanMetadata(ciTags); err != nil {
+	if err := writePlanMetadata(ciTags, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err = os.ReadFile(constants.PlanMetadataPath)

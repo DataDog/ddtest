@@ -228,14 +228,14 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 		return errcode.WithCode(errcode.PlanManifestWriteFailed, fmt.Errorf("failed to write test optimization manifest: %w", err))
 	}
 
-	if err := writePlanMetadata(tp.planMetadata.CITags); err != nil {
-		return errcode.WithCode(errcode.PlanMetadataWriteFailed, err)
-	}
-
 	// The artifact and the plan cache keep whole files; the split and the
 	// report see the parts of long files, and the cache keeps the parts too.
 	wholeFileWeights := tp.testFileWeights
-	tp.splitLongTestFiles(ctx)
+	fileSplit := tp.splitLongTestFiles(ctx)
+
+	if err := writePlanMetadata(tp.planMetadata.CITags, fileSplit); err != nil {
+		return errcode.WithCode(errcode.PlanMetadataWriteFailed, err)
+	}
 
 	if err := tp.storeTestOptimizationPlanCache(wholeFileWeights); err != nil {
 		return errcode.WithCode(errcode.PlanCacheWriteFailed, fmt.Errorf("failed to store test optimization plan cache: %w", err))

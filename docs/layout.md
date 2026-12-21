@@ -74,9 +74,19 @@ All values are strings; when no planning CI fields are available, `tags` is `{}`
     "test.parallelization.plan.provider.name": "gitlab",
     "test.parallelization.plan.job.id": "101",
     "test.parallelization.plan.job.url": "https://gitlab.example.com/project/-/jobs/101"
-  }
+  },
+  "file_split": {"over": "30s", "applied": false, "reason": "test_filter_missing"}
 }
 ```
+
+`file_split` is present only with `--split-files-over`. `applied: true` means
+long files were split (there may have been none). `applied: false` comes with a
+`reason`:
+
+- `no_test_durations`: `--durations-file` has no `files` section.
+- `not_pytest`: the framework is not pytest.
+- `test_filter_missing`: ddtrace has no `--ddtrace-test-filter` option.
+- `test_filter_check_failed`: `pytest --help` failed.
 
 `ddtest run` passes this file's absolute path through the private
 `_DD_TEST_PARALLELIZATION_METADATA_FILE` runtime parameter. This locator is

@@ -247,13 +247,43 @@ type testFilterSupport interface {
 	SupportsTestFilter(ctx context.Context) (bool, error)
 }
 
+// fileSplit is the plan's decision on --split-files-over, which
+// plan-metadata.json keeps as file_split: Over is the threshold, Applied
+// says whether planning split the long files, which it may do without
+// finding one, and Reason says why it planned whole files instead.
+type fileSplit struct {
+	Over    string `json:"over"`
+	Applied bool   `json:"applied"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// The reasons for planning whole files with --split-files-over set.
+const (
+	// fileSplitNoTestDurations: --durations-file has no files section.
+	fileSplitNoTestDurations = "no_test_durations"
+	// fileSplitNotPytest: only pytest's runs take the parts of a file.
+	fileSplitNotPytest = "not_pytest"
+	// fileSplitTestFilterMissing: pytest's help has no --ddtrace-test-filter.
+	fileSplitTestFilterMissing = "test_filter_missing"
+	// fileSplitTestFilterCheckFailed: pytest --help failed.
+	fileSplitTestFilterCheckFailed = "test_filter_check_failed"
+)
+
 // splitLongTestFiles splits the long files of the plan by test when
 // --split-files-over is set and --durations-file has a files section, which
-// readDurationsFile has already checked.
-func (tp *TestPlanner) splitLongTestFiles(ctx context.Context) {
+// readDurationsFile has already checked. It returns its decision, nil when
+// --split-files-over is not set.
+func (tp *TestPlanner) splitLongTestFiles(ctx context.Context) *fileSplit {
 	threshold, durations := settings.GetSplitFilesOver(), tp.durationsFile.testDurations()
-	if threshold <= 0 || len(durations) == 0 {
-		return
+	if threshold <= 0 {
+		return nil
+	}
+	refused := func(reason string) *fileSplit {
+		return &fileSplit{Over: threshold.String(), Reason: reason}
+	}
+	if len(durations) == 0 {
+		slog.Warn("The durations file has no files section, which lists the tests of split test files; planning whole files")
+		return refused(fileSplitNoTestDurations)
 	}
 	// Only pytest's runs take the parts of a split file, through ddtrace's
 	// --ddtrace-test-filter: other frameworks' runners would get test IDs as
@@ -265,11 +295,14 @@ func (tp *TestPlanner) splitLongTestFiles(ctx context.Context) {
 			framework = tp.framework.Name()
 		}
 		slog.Warn("Only pytest runs parts of split test files; planning whole files", "framework", framework)
-		return
+		return refused(fileSplitNotPytest)
 	}
-	if supported, err := support.SupportsTestFilter(ctx); err != nil || !supported {
-		slog.Warn("The installed ddtrace has no --ddtrace-test-filter pytest option, which runs the parts of split test files; planning whole files", "error", err)
-		return
+	if supported, err := support.SupportsTestFilter(ctx); err != nil {
+		slog.Warn("Could not check that the installed ddtrace has the --ddtrace-test-filter pytest option, which runs the parts of split test files; planning whole files", "error", err)
+		return refused(fileSplitTestFilterCheckFailed)
+	} else if !supported {
+		slog.Warn("The installed ddtrace has no --ddtrace-test-filter pytest option, which runs the parts of split test files; planning whole files")
+		return refused(fileSplitTestFilterMissing)
 	}
 	tp.testFileWeights, tp.splitLines, tp.splitListed = splitLongFiles(tp.testFileWeights, durations, threshold)
 	tp.splitParts = make(map[string]splitPart, len(tp.splitLines))
@@ -277,6 +310,7 @@ func (tp *TestPlanner) splitLongTestFiles(ctx context.Context) {
 		tp.splitParts[unit] = splitPart{Weight: tp.testFileWeights[unit], Lines: ids}
 		slog.Info("Split a long test file by test", "part", unit, "tests", len(ids), "estimatedRuntime", time.Duration(tp.testFileWeights[unit])*time.Millisecond)
 	}
+	return &fileSplit{Over: threshold.String(), Applied: true}
 }
 
 // expandSplitUnits replaces the parts of split files in each runner's list
