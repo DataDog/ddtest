@@ -105,7 +105,7 @@ it is not stored in the file. Missing or corrupt data leaves only the enabled ta
 
 Newline-delimited list of runnable test files. Paths are relative to the
 directory where `ddtest plan` ran. The file has a trailing newline when it is not
-empty.
+empty. Files are in collection order, the order in which discovery found them.
 
 ```text
 spec/models/user_spec.rb
@@ -139,7 +139,9 @@ formatted with two decimal places and no `%` suffix.
 
 Newline-delimited list of runnable test files assigned to index `N`, where `N`
 is zero-indexed. DDTest writes one file for each planned CI node or worker from
-`runner-0` through `runner-(parallelism - 1)`.
+`runner-0` through `runner-(parallelism - 1)`. Files are assigned by weight,
+then listed in collection order, like `test-files.txt`. The parts of a split
+file stay in their file's place.
 
 ```text
 spec/models/user_spec.rb

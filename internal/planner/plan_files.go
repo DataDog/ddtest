@@ -30,12 +30,15 @@ func writePlanMetadata(ciTags map[string]string, split *fileSplit) error {
 	return writePlanFile(constants.PlanMetadataPath, data)
 }
 
-func writeTestFilesArtifact(testFileWeights map[string]int) error {
+// writeTestFilesArtifact lists the test files in collection order (see
+// inCollectionOrder), which a single runner gets.
+func writeTestFilesArtifact(testFileWeights map[string]int, order map[string]int) error {
 	testFileNames := make([]string, 0, len(testFileWeights))
 	for testFile := range testFileWeights {
 		testFileNames = append(testFileNames, testFile)
 	}
 	slices.Sort(testFileNames)
+	testFileNames = inCollectionOrder(testFileNames, order)
 
 	content := strings.Join(testFileNames, "\n")
 	if len(testFileNames) > 0 {

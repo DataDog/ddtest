@@ -21,6 +21,7 @@ func (tp *TestPlanner) resetDiscoveryResults() {
 	tp.suiteAggregates = make(map[testSuiteKey]testSuiteAggregate)
 	tp.suitesBySourceFile = make(map[string][]testSuiteKey)
 	tp.reportStats = newPlanningReportStats()
+	tp.collectionOrder = make(map[string]int)
 }
 
 // warnFastFilesMissingFromFullDiscovery logs files that fast (pattern)
@@ -110,6 +111,7 @@ func (tp *TestPlanner) recordFullDiscoveryResults(
 		}
 		if normalizedSourceFile != "" {
 			tp.testFiles[normalizedSourceFile] = struct{}{}
+			tp.recordCollectionOrder(normalizedSourceFile)
 		}
 
 		match := skippableMatcher.Match(test)
@@ -311,6 +313,7 @@ func (tp *TestPlanner) recordFastDiscoveryFallbackFiles(discoveredTestFiles []st
 		if normalizedTestFile != "" && testFileMatcher.MatchNormalizedPath(normalizedTestFile) &&
 			(selection.Empty() || selection.MatchNormalizedPath(normalizedTestFile)) {
 			tp.testFiles[normalizedTestFile] = struct{}{}
+			tp.recordCollectionOrder(normalizedTestFile)
 		}
 	}
 	return nil

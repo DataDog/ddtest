@@ -33,7 +33,14 @@ func (tp *TestPlanner) DistributeTestFiles(testFiles []string, parallelRunners i
 	for unit := range lines {
 		testFileWeights[unit] = max(tp.splitParts[unit].Weight, 1)
 	}
-	return expandSplitUnits(tp.DistributeWeightedTestFiles(testFileWeights, parallelRunners), lines)
+	// Each worker runs its units in the order of the runner's list, which
+	// the plan wrote in collection order.
+	distribution := tp.DistributeWeightedTestFiles(testFileWeights, parallelRunners)
+	order := inputOrder(units)
+	for i := range distribution {
+		distribution[i] = inCollectionOrder(distribution[i], order)
+	}
+	return expandSplitUnits(distribution, lines)
 }
 
 // DistributeWeightedTestFiles distributes test files across parallel runners using weighted list scheduling.
@@ -154,6 +161,7 @@ func testFileWeightsForFiles(cacheWeights map[string]int, testFiles []string) ma
 // CreateTestSplits creates test split files for parallel runners
 // For multiple runners: distributes files using weighted list scheduling and writes to separate runner files
 // For single runner: copies test-files.txt content to runner-0
+// Each runner's files are in collection order (see inCollectionOrder).
 func (tp *TestPlanner) CreateTestSplits(testFiles map[string]int, parallelRunners int, testFilesOutputPath string) error {
 	if tp.planMetadata.Platform == "python" && parallelRunners <= 1 && hasDuplicateBasenames(testFiles) {
 		// Single-runner distribution copies files without separating them, so
@@ -169,8 +177,14 @@ func (tp *TestPlanner) CreateTestSplits(testFiles map[string]int, parallelRunner
 		}
 	}
 	if parallelRunners > 1 {
-		// Distribute test files across parallel runners using weighted list scheduling.
-		distribution := expandSplitUnits(tp.DistributeWeightedTestFiles(testFiles, parallelRunners), tp.splitLines)
+		// Distribute test files across parallel runners using weighted list
+		// scheduling, and list each runner's in collection order, which
+		// pytest runs them in.
+		distribution := tp.DistributeWeightedTestFiles(testFiles, parallelRunners)
+		for i := range distribution {
+			distribution[i] = inCollectionOrder(distribution[i], tp.collectionOrder)
+		}
+		distribution = expandSplitUnits(distribution, tp.splitLines)
 		if err := writeDistributedTestSplits(distribution, constants.TestsSplitDir); err != nil {
 			return err
 		}

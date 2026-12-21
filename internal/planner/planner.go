@@ -106,6 +106,9 @@ type TestPlanner struct {
 	// splitParts are the parts of split files with their weights and lines,
 	// which the plan cache keeps for the local workers of a CI node.
 	splitParts map[string]splitPart
+	// collectionOrder maps each test file to its place in the order
+	// discovery listed the tests (see recordCollectionOrder).
+	collectionOrder map[string]int
 }
 
 const (
@@ -241,7 +244,7 @@ func (tp *TestPlanner) Plan(ctx context.Context) error {
 		return errcode.WithCode(errcode.PlanCacheWriteFailed, fmt.Errorf("failed to store test optimization plan cache: %w", err))
 	}
 
-	if err := writeTestFilesArtifact(wholeFileWeights); err != nil {
+	if err := writeTestFilesArtifact(wholeFileWeights, tp.collectionOrder); err != nil {
 		return errcode.WithCode(errcode.PlanTestFilesWriteFailed, err)
 	}
 
