@@ -97,6 +97,10 @@ func localTestlogsRoot(outputs []any) string {
 			continue
 		}
 		path = strings.ReplaceAll(path, `\`, "/")
+		// file:///C:/... names C:/... on Windows, as localArtifactPath reads it.
+		if windowsDriveURIPath(path) {
+			path = path[1:]
+		}
 		if index := strings.LastIndex(path, "/testlogs/"); index >= 0 {
 			return path[:index] + "/testlogs"
 		}
@@ -120,4 +124,11 @@ func testOutputKeys(output any) []string {
 		}
 	}
 	return keys
+}
+
+// windowsDriveURIPath reports whether a file URI's path starts with a drive,
+// such as /C:/.
+func windowsDriveURIPath(path string) bool {
+	return len(path) >= 4 && path[0] == '/' && path[2] == ':' && path[3] == '/' &&
+		(path[1] >= 'A' && path[1] <= 'Z' || path[1] >= 'a' && path[1] <= 'z')
 }

@@ -17,6 +17,7 @@ not json "testResult"
 {"id": {"testResult": {"label": "//pkg:cached", "run": 1, "shard": 1, "attempt": 1}}, "testResult": {"status": "PASSED", "cachedLocally": true, "testActionOutput": [{"name": "test.outputs", "uri": "file:///out/bazel-out/k8-fastbuild/testlogs/pkg/cached/test.outputs"}], "executionInfo": {"strategy": "remote"}}}
 {"id": {"testResult": {"label": "//pkg:remote_cache", "run": 1, "shard": 1, "attempt": 1}}, "testResult": {"status": "PASSED", "testActionOutput": [{"name": "test.outputs", "uri": "file:///out/bazel-out/k8-fastbuild/testlogs/pkg/remote_cache/test.outputs"}], "executionInfo": {"strategy": "remote", "cachedRemotely": true}}}
 {"id": {"testResult": {"label": "//pkg:bytestream", "run": 1, "shard": 1, "attempt": 1}}, "testResult": {"status": "PASSED", "testActionOutput": [{"name": "test.outputs", "uri": "bytestream://remote/blobs/abc/1"}]}}
+{"id": {"testResult": {"label": "//pkg:windows", "run": 1, "shard": 1, "attempt": 1}}, "testResult": {"status": "PASSED", "cachedLocally": true, "testActionOutput": [{"name": "test.outputs", "uri": "file:///C:/out/bazel-out/x64_windows-fastbuild-ST-1a2b/testlogs/pkg/windows/test.outputs"}]}}
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +33,7 @@ not json "testResult"
 		"//pkg:cached":       "/out/bazel-out/k8-fastbuild/testlogs",
 		"//pkg:remote_cache": "/out/bazel-out/k8-fastbuild/testlogs",
 		"//pkg:sharded":      "/out/bazel-out/k8-fastbuild/testlogs",
+		"//pkg:windows":      "C:/out/bazel-out/x64_windows-fastbuild-ST-1a2b/testlogs",
 	}
 	if !reflect.DeepEqual(roots, wantRoots) {
 		t.Errorf("roots = %v, want %v", roots, wantRoots)
