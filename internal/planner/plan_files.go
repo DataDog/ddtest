@@ -11,7 +11,9 @@ import (
 	"github.com/DataDog/ddtest/internal/constants"
 )
 
-func writePlanMetadata(ciTags map[string]string) error {
+// writePlanMetadata writes the tracer tags of the plan and, when
+// --split-files-over is set, its decision on splitting long files.
+func writePlanMetadata(ciTags map[string]string, split *fileSplit) error {
 	tags := make(map[string]string)
 	for ciTag, tag := range constants.TestParallelizationPlanTags {
 		if value := ciTags[ciTag]; value != "" {
@@ -19,20 +21,24 @@ func writePlanMetadata(ciTags map[string]string) error {
 		}
 	}
 	data, err := json.Marshal(struct {
-		Tags map[string]string `json:"tags"`
-	}{Tags: tags})
+		Tags      map[string]string `json:"tags"`
+		FileSplit *fileSplit        `json:"file_split,omitempty"`
+	}{Tags: tags, FileSplit: split})
 	if err != nil {
 		return fmt.Errorf("failed to encode plan metadata: %w", err)
 	}
 	return writePlanFile(constants.PlanMetadataPath, data)
 }
 
-func writeTestFilesArtifact(testFileWeights map[string]int) error {
+// writeTestFilesArtifact lists the test files in collection order (see
+// inCollectionOrder), which a single runner gets.
+func writeTestFilesArtifact(testFileWeights map[string]int, order map[string]int) error {
 	testFileNames := make([]string, 0, len(testFileWeights))
 	for testFile := range testFileWeights {
 		testFileNames = append(testFileNames, testFile)
 	}
 	slices.Sort(testFileNames)
+	testFileNames = inCollectionOrder(testFileNames, order)
 
 	content := strings.Join(testFileNames, "\n")
 	if len(testFileNames) > 0 {

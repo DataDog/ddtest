@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -243,6 +244,7 @@ func TestTestPlanner_Plan_SplitsOnlyPytestFiles(t *testing.T) {
 	if !slices.Equal(lines, want) {
 		t.Errorf("runner lines = %v, want whole files: Jest's runner can't take a part's test IDs", lines)
 	}
+	assertFileSplit(t, &fileSplit{Over: "1m0s", Reason: fileSplitNotPytest})
 }
 
 func TestSplitLongFilesMakesTheLastPartTheRestOfTheFile(t *testing.T) {
@@ -396,6 +398,7 @@ func TestTestPlanner_Plan_GivesPytestTheRestOfSplitFiles(t *testing.T) {
 	if got, want := string(data), `{"tests/test_long.py":["tests/test_long.py::test_slow_one"]}`; got != want {
 		t.Errorf("split file tests = %s, want %s", got, want)
 	}
+	assertFileSplit(t, &fileSplit{Over: "1m0s", Applied: true})
 
 	// A later plan in the same directory that splits nothing removes them.
 	if _, err := planPytestWithSplitFiles(t, "0s", 3, pytestLongFileDurations); err != nil {
@@ -403,6 +406,39 @@ func TestTestPlanner_Plan_GivesPytestTheRestOfSplitFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(constants.SplitFileTestsPath); !os.IsNotExist(err) {
 		t.Errorf("split file tests of an earlier plan remain: %v", err)
+	}
+	assertFileSplit(t, nil)
+}
+
+func TestTestPlanner_Plan_SaysThatADurationsFileWithoutTestsSplitsNothing(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	lines, err := planPytestWithSplitFiles(t, "60s", 3, `{"test_suites": {}}`)
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+
+	if want := []string{"tests/test_long.py", "tests/test_short.py"}; !slices.Equal(lines, want) {
+		t.Errorf("runner lines = %v, want whole files", lines)
+	}
+	assertFileSplit(t, &fileSplit{Over: "1m0s", Reason: fileSplitNoTestDurations})
+}
+
+// assertFileSplit checks the file_split of plan-metadata.json, nil for none.
+func assertFileSplit(t *testing.T, want *fileSplit) {
+	t.Helper()
+	data, err := os.ReadFile(constants.PlanMetadataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata struct {
+		FileSplit *fileSplit `json:"file_split"`
+	}
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(metadata.FileSplit, want) {
+		t.Errorf("file_split = %+v, want %+v", metadata.FileSplit, want)
 	}
 }
 
@@ -431,10 +467,14 @@ func TestTestPlanner_Plan_StoresSplitPartsInThePlanCache(t *testing.T) {
 }
 
 func TestTestPlanner_Plan_PlansWholeFilesWithoutTheTestFilter(t *testing.T) {
-	for name, option := range map[string]func(*MockFramework){
-		"unsupported":  func(f *MockFramework) { f.TestFilterUnsupported = true },
-		"probe failed": func(f *MockFramework) { f.TestFilterErr = errors.New("pytest --help failed") },
+	for name, tc := range map[string]struct {
+		option func(*MockFramework)
+		reason string
+	}{
+		"unsupported":  {func(f *MockFramework) { f.TestFilterUnsupported = true }, fileSplitTestFilterMissing},
+		"probe failed": {func(f *MockFramework) { f.TestFilterErr = errors.New("pytest --help failed") }, fileSplitTestFilterCheckFailed},
 	} {
+		option := tc.option
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 
@@ -449,6 +489,7 @@ func TestTestPlanner_Plan_PlansWholeFilesWithoutTheTestFilter(t *testing.T) {
 			if _, err := os.Stat(constants.SplitFileTestsPath); !os.IsNotExist(err) {
 				t.Errorf("a plan of whole files has split file tests: %v", err)
 			}
+			assertFileSplit(t, &fileSplit{Over: "1m0s", Reason: tc.reason})
 		})
 	}
 }
