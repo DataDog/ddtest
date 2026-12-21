@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/DataDog/ddtest/internal/constants"
 	"github.com/DataDog/ddtest/internal/errcode"
@@ -16,8 +15,6 @@ import (
 	"github.com/DataDog/ddtest/internal/offlineagent"
 	"github.com/DataDog/ddtest/internal/settings"
 )
-
-const payloadRecorderStopTimeout = 30 * time.Second
 
 // payloadRecorder lets the workers of one run save their Test Optimization
 // payloads as files: it serves the offline agent on a free local port and
@@ -155,7 +152,7 @@ func (r *payloadRecorder) pointWorkers(workerEnv map[string]string, goos string)
 // stop waits for the payloads in progress, even when ctx was cancelled, so
 // the workers' last payloads are saved.
 func (r *payloadRecorder) stop(ctx context.Context) error {
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), payloadRecorderStopTimeout)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), offlineagent.StopTimeout)
 	defer cancel()
 	if err := r.server.Stop(stopCtx); err != nil {
 		return errcode.WithCode(errcode.RunPayloadRecorderFailed, err)

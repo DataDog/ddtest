@@ -280,6 +280,43 @@ progress. These cases fail with `run_payload_recorder_failed`:
 - A payload can't be saved, such as on a full disk. The run fails once the
   workers finish, so it never passes with payloads missing.
 
+### Recording payloads with your own launcher
+
+When the CI job starts the tests itself, with `tox`, `riot`, a wrapper
+script or another launcher, `ddtest record` serves the same recorder on its
+own, until it gets `SIGTERM` or `SIGINT`:
+
+```bash
+ddtest record --payloads-dir /tmp/payloads --listen 127.0.0.1:8126 &
+DD_TRACE_AGENT_URL=http://127.0.0.1:8126 DD_CIVISIBILITY_AGENTLESS_ENABLED=false tox -e py312
+kill -TERM %1 && wait %1
+```
+
+It records, answers and lays out the payloads as `ddtest run
+--record-payloads` does. The launcher sets the tests' environment, since
+`ddtest record` starts no test.
+
+- `--payloads-dir` (required) receives the `tests/`, `coverage/` and
+  `telemetry/` files.
+- `--listen` is the TCP address, `host:port`. The default,
+  `127.0.0.1:0`, picks a free port. There is no Unix socket.
+- `--plan-dir` is the plan's directory, `.testoptimization` by default.
+  Configuration requests are answered from its `cache/http`, or with every
+  feature off when it has none.
+- `--upstream` is the agent that gets every request the recorder doesn't
+  record: `http://host:port`, `https://host:port`, `unix:///path/to/socket`,
+  or `none`, the default. Unlike `ddtest run`, `record` doesn't take the
+  agent from its environment, because the launcher points that environment at
+  the recorder.
+
+Once it listens, `ddtest record` logs `Offline agent listening` with the
+`address`, and prints its agent URL, such as `http://127.0.0.1:8126`, as
+the only line on stdout. On `SIGTERM` or `SIGINT`, it stops accepting
+requests, waits up to 30 seconds for the payloads in progress, and exits 0.
+It exits 1 when the directory can't be created, the address can't be
+listened on, `--upstream` isn't `none` or an agent's URL, or a payload
+couldn't be saved.
+
 ## Custom Commands
 
 Use `--command` to override the framework's default base test command where

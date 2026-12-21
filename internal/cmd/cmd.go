@@ -245,11 +245,13 @@ func init() {
 	addSelectFlags(selectCmd)
 	addCollectFlags(collectCmd)
 	addFingerprintFlags(fingerprintCmd)
+	addRecordFlags(recordCmd)
 	rootCmd.AddCommand(planCmd)
 	rootCmd.AddCommand(collectCmd)
 	rootCmd.AddCommand(fingerprintCmd)
 	rootCmd.AddCommand(selectCmd)
 	rootCmd.AddCommand(runCmd)
+	rootCmd.AddCommand(recordCmd)
 	rootCmd.AddCommand(onboardCmd)
 	rootCmd.AddCommand(testdriveCmd)
 	rootCmd.AddCommand(instrumentCmd)
@@ -273,6 +275,10 @@ func bindPersistentFlags(cmd *cobra.Command, bindings []persistentFlagBinding) e
 func runPersistentPreRun(cmd *cobra.Command, _ []string) error {
 	if cmd.Name() == "select" && len(selectInventories(cmd)) > 0 {
 		// Selecting from inventories needs no checkout.
+		return nil
+	}
+	if cmd == recordCmd {
+		// The recorder reads no repository.
 		return nil
 	}
 	if err := git.CheckAvailable(); err != nil {
