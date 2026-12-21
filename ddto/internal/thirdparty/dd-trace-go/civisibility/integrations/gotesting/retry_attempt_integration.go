@@ -29,15 +29,17 @@ var bazelRetryDeadline = captureBazelRetryDeadline(retryBinaryStarted, bazelTest
 // but never more than half, so that short timeouts still admit samples.
 const bazelRetryDeadlineMargin = 15 * time.Second
 
-// The margin counts from testing's timeout, which Mini moves its reserve before
-// TEST_TIMEOUT (see lowerTestingTimeoutForBazel).
+// The session closes after M.Run stops testing's alarm, so the margin counts
+// from TEST_TIMEOUT. It is never shorter than Mini's timeout reserve (see
+// lowerTestingTimeoutForBazel), so that the last sample ends before testing's
+// lowered timeout fires; the default reserve is always the shorter.
 func captureBazelRetryDeadline(start time.Time, timeout, outputs, reserveOverride string) time.Time {
 	budget, ok := bazelTestBudget(timeout, outputs)
 	if !ok {
 		return time.Time{}
 	}
-	budget -= bazelTimeoutReserve(budget, reserveOverride)
-	return start.Add(budget - min(max(bazelRetryDeadlineMargin, budget/10), budget/2))
+	margin := min(max(bazelRetryDeadlineMargin, budget/10), budget/2)
+	return start.Add(budget - max(margin, bazelTimeoutReserve(budget, reserveOverride)))
 }
 
 func boundedRetryDeadline(deadline time.Time, present bool, bazelDeadline time.Time) (time.Time, bool) {

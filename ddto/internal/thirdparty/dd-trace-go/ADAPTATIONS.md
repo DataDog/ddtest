@@ -3309,8 +3309,11 @@ still come from the callback, the function it runs:
 declaration. A process-retry discovery carrier, which has no identity, carries
 its parent's suite and source in `carrierSource`. The suite is part of a
 subtest's identity, so a subtest that moves reports as new once. Checks:
-`TestSubtestSource`, `TestQuarantinedSubtestIdentity` and the declaration-source tests in
-`declaration_source_test.go`.
+`TestSubtestSource`, `TestQuarantinedSubtestIdentity`, the declaration-source
+tests in `declaration_source_test.go`, and
+`TestMiniHelperSubtestKeepsTheTestModule`, which now expects its parent's suite
+and source. The added lines move the adapted call sites that
+`adaptedMiniCallSites` and `docs/ci-parity.md` list.
 
 ## Files that Bazel generates
 
@@ -3356,7 +3359,9 @@ the whole seconds of `DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS`, where 0
 keeps rules_go's timeout. It only lowers the timeout, and it parses the command
 line first so that a `-test.timeout` argument is compared. testing's own alarm
 then fires, and the SDK's timeout hook writes the finished tests' results. The
-EFD deadline's margin counts from the lowered timeout. Checks:
+session closes after `M.Run` stops that alarm, so the EFD deadline's margin
+still counts from `TEST_TIMEOUT`; it is never shorter than the reserve, which
+only a longer override changes. Checks:
 `TestBazelTimeoutReserve`, `TestBazelTestingTimeout`,
 `TestLowerTestingTimeoutForBazel`, `TestCaptureBazelRetryDeadline` and
 `TestMiniBazelTimeoutAlarm`, which fails without the change.

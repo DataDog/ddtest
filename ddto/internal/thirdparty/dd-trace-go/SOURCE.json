@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "1bab3d2de5824a1826d217949985586512d56a52b760201514d7dbb235be0bf3",
+      "sha256": "123ce5ce2489bd0e89fb073116538f8b473faf62f638e9b19ee759a2caf165a0",
       "role": "local"
     },
     {
@@ -634,7 +634,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/retry_attempt_integration.go",
-      "sha256": "4d6ec94bf9036de7bfd37f3bd04a8a89bc128a750dc14fdaa3e80a0f7b6c7445",
+      "sha256": "97aea119f128efe95e9840ae1159a12d11a04fb952cefa127c02baefea3042f0",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/retry_attempt_integration.go",
       "source_sha256": "1bd6b3bda3bee19f6615784d506a15d47d5d0f981b7f71bc1cca4ae235cdd25a"
@@ -726,7 +726,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/retry_deadline_test.go",
-      "sha256": "728a2baf9c44ba084aa2b4119cbedaaae596263c8355c9ef166a0270f4984eb1",
+      "sha256": "20a2e71c7755493d3e351d5e2257b71589bc7ed1bc38547d841a83d53aaa61ce",
       "role": "local"
     },
     {

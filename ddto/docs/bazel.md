@@ -186,9 +186,10 @@ during Mini's package initialization. This includes the preparation before
 `TestMain` calls `m.Run()`, which Go's alarm excludes. Bazel's clock starts
 before the test binary does, and the session still closes, writes its payloads
 and has them collected after the last sample, so EFD stops a tenth of the
-budget before it ends, at least 15 seconds but never more than half of it. The
-budget ends at the lowered timeout: EFD stops 15 seconds before the 55 of a
-60-second timeout, and 87 before the 870 of 900. A process retry must fit
+budget before it ends, at least 15 seconds but never more than half of it: 15
+seconds of a 60-second timeout, 90 of 900. That margin always covers the
+default timeout reserve; a longer `DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS`
+moves the stop to the lowered timeout. A process retry must fit
 its observed test duration, repeated startup preparation and the existing
 teardown reserve. Children also use the earlier deadline as a hard cap.
 Missing or invalid Bazel timeout values leave Go's deadline in place.

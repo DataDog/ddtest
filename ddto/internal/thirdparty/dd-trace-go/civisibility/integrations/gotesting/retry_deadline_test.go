@@ -289,15 +289,18 @@ func TestCaptureBazelRetryDeadline(t *testing.T) {
 			t.Fatalf("TEST_TIMEOUT=%s: deadline=%s, want %s before the budget ends", timeout, got, margin)
 		}
 	}
-	// By default the margin counts from testing's timeout, the reserve before
-	// TEST_TIMEOUT: 5 seconds of 60 and 15 of 300.
+	// The default timeout reserve is always shorter than the margin, which
+	// therefore stays: Bazel's ten-second fixture keeps five seconds of samples.
 	for timeout, end := range map[string]time.Duration{
-		"60":  55*time.Second - 15*time.Second,
-		"300": 285*time.Second - 28500*time.Millisecond,
+		"10": 5 * time.Second, "60": 45 * time.Second, "300": 270 * time.Second, "3600": 3240 * time.Second,
 	} {
 		if got := captureBazelRetryDeadline(start, timeout, "/outputs", ""); !got.Equal(start.Add(end)) {
 			t.Fatalf("TEST_TIMEOUT=%s with the default reserve: deadline=%s, want %s", timeout, got, start.Add(end))
 		}
+	}
+	// A longer reserve moves the deadline to testing's lowered timeout.
+	if got, want := captureBazelRetryDeadline(start, "60", "/outputs", "20"), start.Add(40*time.Second); !got.Equal(want) {
+		t.Fatalf("TEST_TIMEOUT=60 with a 20-second reserve: deadline=%s, want %s", got, want)
 	}
 	for _, timeout := range []string{"", "0", "-1", "12s", "NaN", "9223372037", "9223372036854775808"} {
 		if got := captureBazelRetryDeadline(start, timeout, "/outputs", ""); !got.IsZero() {
