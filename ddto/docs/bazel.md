@@ -157,13 +157,38 @@ before `TestMain` can change the environment or the directory.
 
 Coverage is not reported in this first version.
 
+Generated test files under `bazel-out/<configuration>/bin/` report the path of
+the package that generates them, and the bare file names that rules_go records
+for a cgo package's copies report their package's path, so code owners match
+both. A subtest that a helper in another file declares, such as
+cockroachdb/datadriven's, reports its parent test's suite, file and code
+owners, while its directives still come from the helper's callback.
+
+rules_go sets `-test.timeout` to `TEST_TIMEOUT`. A remote executor such as
+Buildbarn kills the test at `TEST_TIMEOUT` without the grace period that a
+local run has, before Go's timeout can fire, and the binary's results were lost.
+Mini lowers the timeout as `m.Run()` starts, counting from the binary's start,
+so testing's own timeout fires first and the finished tests' results are
+written. The reserve is a twentieth of `TEST_TIMEOUT`, from 5 to 30 seconds and
+at most a quarter of it: 55 seconds of a 60-second timeout, 285 of 300 and 870
+of 900. `DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS` sets it in whole seconds,
+and `0` keeps rules_go's timeout. Mini only lowers the timeout; a shorter
+`-test.timeout` stays.
+
+`DD_TEST_OPTIMIZATION_KUBERNETES_POD_TAGS=true` tags a test's events with
+`_dd.tags.container` for the Kubernetes pod that ran it, from the `POD_NAME`,
+`POD_NAMESPACE`, `K8S_CLUSTER_NAME` and `DD_EXTERNAL_ENV` of the container's
+first process, because a remote executor starts each test with a clean
+environment. Mini reads only those keys. It is off by default.
+
 EFD uses the earlier of Go's deadline and a `TEST_TIMEOUT` budget captured
 during Mini's package initialization. This includes the preparation before
 `TestMain` calls `m.Run()`, which Go's alarm excludes. Bazel's clock starts
 before the test binary does, and the session still closes, writes its payloads
 and has them collected after the last sample, so EFD stops a tenth of the
-budget before it ends, at least 15 seconds but never more than half of it: 15
-seconds of a 60-second timeout, 90 of 900. A process retry must fit
+budget before it ends, at least 15 seconds but never more than half of it. The
+budget ends at the lowered timeout: EFD stops 15 seconds before the 55 of a
+60-second timeout, and 87 before the 870 of 900. A process retry must fit
 its observed test duration, repeated startup preparation and the existing
 teardown reserve. Children also use the earlier deadline as a hard cap.
 Missing or invalid Bazel timeout values leave Go's deadline in place.

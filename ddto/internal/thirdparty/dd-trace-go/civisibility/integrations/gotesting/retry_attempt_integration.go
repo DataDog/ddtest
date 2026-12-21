@@ -6,8 +6,6 @@
 package gotesting
 
 import (
-	"os"
-	"strconv"
 	"testing"
 	"time"
 
@@ -22,7 +20,7 @@ const retryFinalizationReserve = 100 * time.Millisecond
 // Capture this before the consumer's TestMain. Go starts its own timeout at
 // M.Run, whereas Bazel also counts the preparation that happens before it.
 var retryBinaryStarted = time.Now()
-var bazelRetryDeadline = captureBazelRetryDeadline(retryBinaryStarted, os.Getenv("TEST_TIMEOUT"), os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"))
+var bazelRetryDeadline = captureBazelRetryDeadline(retryBinaryStarted, bazelTestTimeout, bazelTestOutputs, bazelTimeoutReserveSetting)
 
 // Bazel's TEST_TIMEOUT clock starts before this binary does, and once the last
 // sample ends the session still closes and writes its payloads, which Bazel
@@ -31,12 +29,14 @@ var bazelRetryDeadline = captureBazelRetryDeadline(retryBinaryStarted, os.Getenv
 // but never more than half, so that short timeouts still admit samples.
 const bazelRetryDeadlineMargin = 15 * time.Second
 
-func captureBazelRetryDeadline(start time.Time, timeout, outputs string) time.Time {
-	seconds, err := strconv.ParseInt(timeout, 10, 64)
-	if outputs == "" || err != nil || seconds <= 0 || seconds > int64((1<<63-1)/time.Second) {
+// The margin counts from testing's timeout, which Mini moves its reserve before
+// TEST_TIMEOUT (see lowerTestingTimeoutForBazel).
+func captureBazelRetryDeadline(start time.Time, timeout, outputs, reserveOverride string) time.Time {
+	budget, ok := bazelTestBudget(timeout, outputs)
+	if !ok {
 		return time.Time{}
 	}
-	budget := time.Duration(seconds) * time.Second
+	budget -= bazelTimeoutReserve(budget, reserveOverride)
 	return start.Add(budget - min(max(bazelRetryDeadlineMargin, budget/10), budget/2))
 }
 

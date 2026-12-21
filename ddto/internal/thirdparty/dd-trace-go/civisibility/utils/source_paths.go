@@ -127,7 +127,7 @@ func resolveSourceFilePath(sourcePath string, tags map[string]string, mainModule
 		result.FilesystemKnown = true
 		result.RelativePath = filepath.ToSlash(cleanedPath)
 		if relPath, ok := relativePathInsideWorkspace(workspacePath, cleanedPath); ok {
-			result.RelativePath = filepath.ToSlash(relPath)
+			result.RelativePath = sourcePathOfBazelOutput(filepath.ToSlash(relPath))
 		}
 		return result
 	}
@@ -152,7 +152,7 @@ func resolveSourceFilePath(sourcePath string, tags map[string]string, mainModule
 	}
 
 	if isWorkspaceRelativeLogicalPath(logicalPath) {
-		result.RelativePath = logicalPath
+		result.RelativePath = sourcePathOfBazelOutput(logicalPath)
 		if workspacePath != "" {
 			result.FilesystemPath = filepath.Join(filepath.Clean(workspacePath), filepath.FromSlash(logicalPath))
 			result.FilesystemKnown = true
@@ -161,6 +161,22 @@ func resolveSourceFilePath(sourcePath string, tags map[string]string, mainModule
 	}
 
 	return result
+}
+
+// sourcePathOfBazelOutput reports a file Bazel generated as the path of the
+// package that generates it, so code owners match it. The configuration segment
+// varies, and is "cfg" under output path mapping.
+func sourcePathOfBazelOutput(relativePath string) string {
+	rest, ok := strings.CutPrefix(relativePath, "bazel-out/")
+	if !ok {
+		return relativePath
+	}
+	configuration, output, _ := strings.Cut(rest, "/")
+	packagePath, ok := strings.CutPrefix(output, "bin/")
+	if configuration == "" || !ok || packagePath == "" {
+		return relativePath
+	}
+	return packagePath
 }
 
 // relativePathInsideWorkspace returns a clean relative path only when filePath is inside workspacePath.

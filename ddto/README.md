@@ -390,6 +390,8 @@ the CI environment or checkout.
 | `DD_GIT_PULL_REQUEST_BASE_BRANCH` / `DD_GIT_PULL_REQUEST_BASE_BRANCH_SHA` | Detected | Pull-request base branch and SHA for impacted-test discovery. |
 | `DD_CIVISIBILITY_GIT_UPLOAD_ENABLED` | `true` | Allow repository metadata uploads; `false` disables uploads while retaining Git tags. |
 | `DD_TEST_OPTIMIZATION_GO_MODULE_ALIAS` | Unset | `<from>=<to>` in the linker's symbol form: tests of package `<from>` report module `<to>`, and of `<from>_test`, `<to>_test`. rules_test_optimization sets it for a test whose import path rules_go derives from its label. |
+| `DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS` | A twentieth of `TEST_TIMEOUT`, 5 to 30 seconds | Under Bazel, how many seconds before `TEST_TIMEOUT` Mini makes testing's timeout fire, so a remote executor that kills the test at `TEST_TIMEOUT` still gets its results; `0` keeps rules_go's timeout. |
+| `DD_TEST_OPTIMIZATION_KUBERNETES_POD_TAGS` | `false` | Under Bazel, tag events with `_dd.tags.container` for the Kubernetes pod that ran the test, read from the container's first process. |
 | `DD_TEST_OPTIMIZATION_ENV_DATA_FILE` | `<binary>.env.json` beside the executable | Environmental-data JSON file. |
 | `DD_TEST_OPTIMIZATION_MANIFEST_FILE` | Unset | Offline manifest used to resolve cached feature responses. |
 | `DD_TEST_OPTIMIZATION_PAYLOADS_IN_FILES` | `false` | Write test, coverage and telemetry payloads to files. |

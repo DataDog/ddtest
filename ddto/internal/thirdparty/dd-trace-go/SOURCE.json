@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "087cb3226f668eeff3a6bd1912a8d568a1bc79fb2a37700bcc30bf392d8d5200",
+      "sha256": "1bab3d2de5824a1826d217949985586512d56a52b760201514d7dbb235be0bf3",
       "role": "local"
     },
     {
@@ -540,14 +540,14 @@
     },
     {
       "path": "civisibility/integrations/gotesting/instrumentation.go",
-      "sha256": "75f841856030a60328502f702b12becad4cae58e7e731d4cf026827a644a409c",
+      "sha256": "86585d7b0d77f44e9c87ef8c72f4b67092008a5d5e21810437127bc57b6baa79",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/instrumentation.go",
       "source_sha256": "19d482de88ae510e34db412273a5cf940eacc1192da0b26947622df76b52cdc6"
     },
     {
       "path": "civisibility/integrations/gotesting/instrumentation_orchestrion.go",
-      "sha256": "bf87e5e1fc4f1fa8c05efb15f48b52705d4d6a07d946cc0a272deeb68a53aad4",
+      "sha256": "aea26ee56ffba69cf2bbe98eccad11d14feb08642aa6729f4a36c9b1edf48969",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/instrumentation_orchestrion.go",
       "source_sha256": "e07e0e5d272cdf6148fea865f53b1f1f40dfe29b60b4c461bfe29a5dd52784b3"
@@ -592,7 +592,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/quarantine_process.go",
-      "sha256": "b930098f635f23a85e3e4f9526e22989d5c1e42cb95b7a60bab83c4c3a6e0de2",
+      "sha256": "8c3e17a1f0d5fb30df6f52904e2b3336326d43a2b482835b90aa05b3a00f82bb",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/quarantine_process.go",
       "source_sha256": "127b790b31e406e5b1d4702ef09e0a7b37cfff06488f0f97b20fa987d67cd8e5"
@@ -634,7 +634,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/retry_attempt_integration.go",
-      "sha256": "ba1f2b28bcb78bf7827006700492fe962633dd6450da739c2e7bfa2cdd3d9f00",
+      "sha256": "4d6ec94bf9036de7bfd37f3bd04a8a89bc128a750dc14fdaa3e80a0f7b6c7445",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/retry_attempt_integration.go",
       "source_sha256": "1bd6b3bda3bee19f6615784d506a15d47d5d0f981b7f71bc1cca4ae235cdd25a"
@@ -726,12 +726,12 @@
     },
     {
       "path": "civisibility/integrations/gotesting/retry_deadline_test.go",
-      "sha256": "76a4f13b48dcee753cff7e45ab31a6a7226483594ee0f4c35d3a765e540a01bd",
+      "sha256": "728a2baf9c44ba084aa2b4119cbedaaae596263c8355c9ef166a0270f4984eb1",
       "role": "local"
     },
     {
       "path": "civisibility/integrations/gotesting/retry_process.go",
-      "sha256": "6f0b90bb807d1dec5757a87ee17f1fb47db1aeec5319ca42d539b64da3ace026",
+      "sha256": "e460e1a1e48e280359f42d9f04741a5c0d2648a08375b08b610c236d9cd908e6",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/retry_process.go",
       "source_sha256": "e1bdfd9174b86b856a05dbeb4278d386e8126cbb272248b9f7ab00bf8ee8feca"
@@ -787,7 +787,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/subtest_module_test.go",
-      "sha256": "2b629406ac216882f7d03d19be6287c75d031615fe6b60082e581d789f2f4671",
+      "sha256": "44989feabae51a3a4f792b5973883e25bdcb4ddd7ecf3abcf6893c37d88e1463",
       "role": "local"
     },
     {
@@ -819,7 +819,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/testify.go",
-      "sha256": "0d34f2ca77c20de4c0306a54b3c18c786fc43d27e65c38f987984a2dbbca82cb",
+      "sha256": "c17de93cf21a98b39416c64027e6db79f09cf0d5f3be9511d184d1c31e8fe1e4",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/testify.go",
       "source_sha256": "25105ea7f1a1d46c78c639de90bf61a925c3942adb45dc73dbbdc6fe7e0248c1"
@@ -836,7 +836,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/testing.go",
-      "sha256": "42c050456254b40c27513a35ed48238d16ffe9c6737f9bce9807312563a20e57",
+      "sha256": "24f636eae0600c7da6e7eca0e6411ce24eaa35d7645848995e174c10d1dc7951",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/testing.go",
       "source_sha256": "73324a56f1b1c581df8620a4f67a51743b198b2470d43f9b645425fff6a63646"
@@ -864,7 +864,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/testingF.go",
-      "sha256": "d2efcf71fa209405b77fccd701fb5fea0ab8e95af61fa7cd62fab09154741508",
+      "sha256": "4d9f606e598a468235d062c783039a0f782df11a7a53164d739f3f8bc659fb8c",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/testingF.go",
       "source_sha256": "7a62a0af9a53bd8fa7abccf320cf47ed62acc559268973c08c937a4e5bd31ab8"
@@ -997,7 +997,7 @@
     },
     {
       "path": "civisibility/integrations/manual_api_ddtest.go",
-      "sha256": "b2d0167001acbc6671ce8618d20c0e9469a35d91be5aac763e0eb8f71294c125",
+      "sha256": "2ec37c288976bb273bc0ddcb9314acc56206fd5ac453d0a2e6efc70f49b31616",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_ddtest.go",
       "source_sha256": "7380f18e54348da3d6c9515d1f6e31f8c9fb33e8423cd90791c305cf3d51afc2"
@@ -1025,7 +1025,7 @@
     },
     {
       "path": "civisibility/integrations/manual_api_sourcecache.go",
-      "sha256": "daecc818dc094f2b4f2dbec0e4de239732ff56636cac777a98422cb8310d849f",
+      "sha256": "9e49a175a7319adefb9c164b5214488551b1ed95a84122f7457de129f6b0dc3b",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/manual_api_sourcecache.go",
       "source_sha256": "6b0f586904032e1839cd96cc40de9cdb0aa2f55f2b76808b7b7fa5cb51542942"
@@ -1300,7 +1300,7 @@
     },
     {
       "path": "civisibility/utils/environmentTags.go",
-      "sha256": "bfc0d8caea99bf0539bf5c27830499ea74ee75fedc311466fb929a03ef112e70",
+      "sha256": "e815f37d6fb740ed3b0d25079e79d33da9d6dd8f2522e372538c4ea091a92dc6",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/environmentTags.go",
       "source_sha256": "b9edfc59d95da35311eef551751a52a3e74a607d0cc9dd3229bfbd175519f428"
@@ -1491,7 +1491,7 @@
     },
     {
       "path": "civisibility/utils/names.go",
-      "sha256": "1a22a403002aa544d4e5679bf33d7a7d66d9bdeaf6fb0ae0a744f79bdca3805e",
+      "sha256": "65bf175d7eba6f9c23cb4b5be2e920abf5bdad6729463ecf9ba230da7b991ae8",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/names.go",
       "source_sha256": "9da426cda84079f3853a99fae67b3fdb31aba168fc1610032c4397ddc57a96e7"
@@ -1780,7 +1780,7 @@
     },
     {
       "path": "civisibility/utils/source_paths.go",
-      "sha256": "d48b6c97320f7eb2119936bf149bad5c394918de64bd6f4113d70cfa2d7ade50",
+      "sha256": "e55137896e30d0b67e1e9c3e57a653895a2f6879a0880d518c2624b87763fb16",
       "role": "adapted",
       "source_path": "internal/civisibility/utils/source_paths.go",
       "source_sha256": "82f757acb1badb3771793af823081cf3e9ec8a35d7e3b8c7617fda379d10513a"
@@ -2554,6 +2554,56 @@
       "role": "adapted",
       "source_path": "internal/utils.go",
       "source_sha256": "7b2caa9a9040c85c0d47c7512cb9280fe376cbbc9b62034210f368db94fc6353"
+    },
+    {
+      "path": "bazel/container_tags.go",
+      "sha256": "1c90d1de662b25e10af1f9e0d79f3b8f50ddbe2930f3789b91a914b793eac80f",
+      "role": "local"
+    },
+    {
+      "path": "bazel/container_tags_test.go",
+      "sha256": "17df5e15665d748d313defba9711872dbbee9dd992aaa381916c52a636f10ec8",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/utils/bazel_paths_test.go",
+      "sha256": "8c095bba9c64dac55ec05ac87dbc6f263187bb2881ee4393f06e4dc8ac6f36d7",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/declaration_helper_test.go",
+      "sha256": "28a0272b613fd34c937cb995228001b038f1aadcf6e197839ff0e392a535e30e",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/runtime_path_test.go",
+      "sha256": "e8f27cf289860f85fee604a95dce7fc81b739972c4abb70c37837b0ddcd9e290",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/declaration_source_test.go",
+      "sha256": "c0e52f0f64bdb0d1fdd8d560880927ae71a3f8f76645943c4f41a4c4f83ff2c0",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/gotesting/testify_promoted_test.go",
+      "sha256": "17e1d225617262f76de44466146e6c2423aca3ef4be0d3d57a1620ca432eff08",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/gotesting/subtest_source_test.go",
+      "sha256": "67ecccbf36cd7608e322838774ecb309fa6bfd12ecf59a0b065479f77799937c",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/gotesting/bazel_timeout.go",
+      "sha256": "af21961adaff80a758efd6c9e184208897c547a6157fba215d7aa229819bbf8d",
+      "role": "local"
+    },
+    {
+      "path": "civisibility/integrations/gotesting/bazel_timeout_test.go",
+      "sha256": "febb0e1faf2b535593f2c499e9fce425ff87655b0d5bafbdf02aeb1b5392e2f3",
+      "role": "local"
     }
   ],
   "layout_mapping": {

@@ -38,7 +38,9 @@ func quarantinedIdentityTestMethod() {}
 
 // In a quarantined child process, a Testify suite keeps its module, suite and
 // method source; another subtest takes its parent's module, or the selected
-// root's, and keeps the callback's suite and source.
+// root's, and keeps the callback's suite and source unless the parent is
+// declared in another file, whose suite and source it then reports. Its
+// directives still come from the callback, its declaration.
 func TestQuarantinedSubtestIdentity(t *testing.T) {
 	callback := runtime.FuncForPC(reflect.ValueOf(quarantinedIdentityTestCallback).Pointer())
 	method := runtime.FuncForPC(reflect.ValueOf(quarantinedIdentityTestMethod).Pointer())
@@ -48,13 +50,27 @@ func TestQuarantinedSubtestIdentity(t *testing.T) {
 	parent := &testExecutionMetadata{identity: newTestIdentity("consumer/module", "parent_test.go", "TestParent")}
 	check := func(t *testing.T, state *quarantinedRaceChildState, parent *testExecutionMetadata, module, suite string, source *runtime.Func) {
 		t.Helper()
-		gotModule, gotSuite, gotSource := quarantinedSubtestIdentity(t, state, parent, "helper/module", "callback.go", callback)
+		gotModule, gotSuite, gotSource, gotDeclaration := quarantinedSubtestIdentity(t, state, parent, "helper/module", "callback.go", callback)
 		if gotModule != module || gotSuite != suite || gotSource != source {
 			t.Fatalf("identity %q, %q, %s; want %q, %q, %s", gotModule, gotSuite, gotSource.Name(), module, suite, source.Name())
+		}
+		declaration := callback
+		if source == method {
+			declaration = method
+		}
+		if gotDeclaration != declaration {
+			t.Fatalf("declaration %s; want %s", gotDeclaration.Name(), declaration.Name())
 		}
 	}
 	t.Run("parent", func(t *testing.T) {
 		check(t, withRoot("root/module"), parent, "consumer/module", "callback.go", callback)
+	})
+	t.Run("parent in another file", func(t *testing.T) {
+		// quarantinedSubtestIdentity is declared in quarantine_process.go, not beside the callback.
+		elsewhere := runtime.FuncForPC(reflect.ValueOf(quarantinedSubtestIdentity).Pointer())
+		declared := &testExecutionMetadata{identity: newTestIdentity("consumer/module", "parent_test.go", "TestParent")}
+		declared.identity.source = elsewhere
+		check(t, withRoot("root/module"), declared, "consumer/module", "parent_test.go", elsewhere)
 	})
 	t.Run("root", func(t *testing.T) {
 		check(t, withRoot("root/module"), &testExecutionMetadata{}, "root/module", "callback.go", callback)

@@ -3276,6 +3276,7 @@ func wrapProcessRetryChildTest(original func(*testing.T), cfg processRetryChildC
 				moduleName, suiteName = utils.GetModuleAndSuiteName(reflect.ValueOf(original).Pointer())
 			}
 			execMeta.identity = newTestIdentity(moduleName, suiteName, cfg.TestName)
+			execMeta.identity.source = runtime.FuncForPC(reflect.ValueOf(original).Pointer())
 			execMeta.test = newProcessRetryNoopTest(attempt.test, cfg, execMeta.identity, start, writer, control, attempt.raceBaseline)
 			if cfg.Subtree != nil {
 				observation.subtree = newQuarantinedRaceChildState(cfg.Subtree)
