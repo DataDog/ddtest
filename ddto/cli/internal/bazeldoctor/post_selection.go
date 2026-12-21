@@ -124,6 +124,83 @@ func (p *poster) discoverTasks(roots []scanRoot, stagedKeys []string) (postDisco
 	return disc, nil
 }
 
+// discoverBoundTasks is bind_output_roots over one discovery per root: it
+// takes each output key that the BEP binds to a testlogs root only from that
+// root. Whole-root discovery keeps the first directory for a key, so a stale
+// copy in another configuration's testlogs could replace the output that the
+// BEP reported. A selected staged key still needs its staged copy.
+func (p *poster) discoverBoundTasks(roots []scanRoot, outputRoots map[string]string, stagedKeys []string) (postDiscovery, error) {
+	selected := map[string]bool{}
+	for _, key := range stagedKeys {
+		if key = strings.TrimLeft(strings.ReplaceAll(key, `\`, "/"), "/"); key != "" {
+			selected[key] = true
+		}
+	}
+	perRoot := map[string]bool{"selected_staged_output_missing": true, "max_depth_may_be_too_shallow": true}
+	type candidate struct {
+		output postOutput
+		tasks  []postTask
+	}
+	candidates := map[string][]candidate{}
+	var warnings []string
+	for _, root := range roots {
+		disc, err := p.discoverTasks([]scanRoot{root}, nil)
+		if err != nil {
+			return postDiscovery{}, err
+		}
+		for _, warning := range disc.warnings {
+			if !perRoot[warning] {
+				warnings = append(warnings, warning)
+			}
+		}
+		tasksByOutput := map[string][]postTask{}
+		for _, task := range disc.tasks {
+			tasksByOutput[task.outputDir] = append(tasksByOutput[task.outputDir], task)
+		}
+		for _, output := range disc.outputs {
+			candidates[output.outputKey] = append(candidates[output.outputKey], candidate{output, tasksByOutput[output.path]})
+		}
+	}
+	disc := postDiscovery{}
+	keys := make([]string, 0, len(candidates))
+	for key := range candidates {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		var accepted []candidate
+		for _, item := range candidates[key] {
+			switch root, bound := outputRoots[key]; {
+			case selected[key]:
+				if item.output.staged {
+					accepted = append(accepted, item)
+				}
+			case bound:
+				if item.output.scanRoot == root {
+					accepted = append(accepted, item)
+				}
+			default:
+				accepted = append(accepted, item)
+			}
+		}
+		if selected[key] && len(accepted) == 0 {
+			warnings = append(warnings, "selected_staged_output_missing")
+		}
+		if len(accepted) > 0 {
+			disc.outputs = append(disc.outputs, accepted[0].output)
+			disc.tasks = append(disc.tasks, accepted[0].tasks...)
+		}
+	}
+	if p.cfg.MaxDepth > 0 && len(disc.outputs) == 0 {
+		warnings = append(warnings, "max_depth_may_be_too_shallow")
+	}
+	for index := range disc.tasks {
+		disc.tasks[index].id = fmt.Sprintf("file-%06d", index+1)
+	}
+	disc.warnings = uniqueCodes(warnings)
+	return disc, nil
+}
+
 // latestMtime is payload_latest_mtime.
 func latestMtime(disc postDiscovery) time.Time {
 	var latest time.Time

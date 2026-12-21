@@ -175,12 +175,13 @@ func (d *doctor) run() {
 	targetByDir := map[string]string{}
 	if len(expectedTargets) > 0 {
 		allowMissing := stagingRequested || len(bepFiles) > 0
-		if d.testlogs == "" {
+		rootByLabel := bepTestlogsRootByLabel(bepFiles)
+		if d.testlogs == "" && len(rootByLabel) == 0 {
 			if !allowMissing {
 				d.out.fail("cannot resolve expected target " + expectedTargets[0] + ": bazel-testlogs directory not found")
 			}
 		} else {
-			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing) {
+			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, rootByLabel) {
 				outputDirs = append(outputDirs, dirs...)
 				for _, dir := range dirs {
 					targetByDir[d.resolved(dir)] = expectedTargets[i]

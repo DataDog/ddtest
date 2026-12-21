@@ -187,15 +187,31 @@ func metadataTargetLabel(document any, fallback string) string {
 }
 
 // expectedTargetOutputs is _expected_targets_outputs, found with one
-// discovery.
-func (d *doctor) expectedTargetOutputs(labels []string, allowMissing bool) [][]string {
+// discovery. A label that rootByLabel names is found under that testlogs
+// directory instead of bazel-testlogs.
+func (d *doctor) expectedTargetOutputs(labels []string, allowMissing bool, rootByLabel map[string]string) [][]string {
 	roots := make([]string, len(labels))
-	for i, label := range labels {
-		roots[i] = expectedTargetRoot(d.testlogs, label)
-	}
-	discovery := bazelinspect.Discover(bazelinspect.DiscoverRequest{Version: 1, TargetRoots: roots}, d.workers)
+	var found []string
+	var foundIndexes []int
 	result := make([][]string, len(labels))
-	for i, target := range discovery.Targets {
+	for i, label := range labels {
+		testlogs := d.testlogs
+		if root, ok := rootByLabel[label]; ok {
+			testlogs = root
+		}
+		if testlogs == "" {
+			// bazel-testlogs is missing and the BEP names no root for it.
+			if !allowMissing {
+				d.out.fail("cannot resolve expected target " + label + ": bazel-testlogs directory not found")
+			}
+			continue
+		}
+		roots[i] = expectedTargetRoot(testlogs, label)
+		found, foundIndexes = append(found, roots[i]), append(foundIndexes, i)
+	}
+	discovery := bazelinspect.Discover(bazelinspect.DiscoverRequest{Version: 1, TargetRoots: found}, d.workers)
+	for position, target := range discovery.Targets {
+		i := foundIndexes[position]
 		if !target.Exists || len(target.Outputs) == 0 {
 			if !allowMissing {
 				missingPart := "output root"
@@ -214,6 +230,22 @@ func (d *doctor) expectedTargetOutputs(labels []string, allowMissing bool) [][]s
 		}
 	}
 	return result
+}
+
+// bepTestlogsRootByLabel is _bep_testlogs_roots: the testlogs directory that
+// the BEP reports for each test label, when it is on this machine.
+func bepTestlogsRootByLabel(bepFiles []string) map[string]string {
+	if len(bepFiles) == 0 {
+		return nil
+	}
+	roots, _ := bazelinspect.BepTestOutputSources(bepFiles)
+	present := map[string]string{}
+	for label, root := range roots {
+		if isDir(root) {
+			present[label] = root
+		}
+	}
+	return present
 }
 
 // candidateOutputDirs is _discover_candidate_output_dirs.
