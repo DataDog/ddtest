@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// StopTimeout is how long ddtest waits in Stop for the payloads in progress.
+const StopTimeout = 30 * time.Second
+
 // Server serves the agent on a listener until Stop.
 type Server struct {
 	agent   *agent

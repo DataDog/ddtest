@@ -299,6 +299,19 @@ ddtest run --platform javascript --framework cucumber
 For CI-node mode, worker environment variables, custom commands, and
 parallelism details, see [Running DDTest](docs/running.md).
 
+#### ddtest record
+
+Serves the payload recorder of `ddtest run --record-payloads` on its own, for
+a CI job that starts its tests with its own launcher, such as `tox`, `riot` or
+a wrapper script. Point the tests' `DD_TRACE_AGENT_URL` at the URL it prints,
+and stop it with `SIGTERM` once the tests finish:
+
+```bash
+ddtest record --payloads-dir /tmp/payloads --listen 127.0.0.1:8126
+```
+
+See [Recording payloads with your own launcher](docs/running.md#recording-payloads-with-your-own-launcher).
+
 ### Common settings
 
 | CLI flag | What it does |
