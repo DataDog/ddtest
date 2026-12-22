@@ -49,8 +49,8 @@ not json "testResult"
 		"pkg/sharded/shard_2_of_2/test_attempts/attempt_1.outputs/test.outputs": top,
 		"pkg/sharded/shard_2_of_2/test.outputs":                                 top,
 		"pkg/windows/test.outputs":                                              windows,
-		// Keys are the freshness evaluation's, which reads the last testlogs.
-		"target/test.outputs": top,
+		// The key keeps a package named testlogs, as discovery does.
+		"pkg/testlogs/target/test.outputs": top,
 	}
 	if !reflect.DeepEqual(sources.RootsByKey, wantRootsByKey) {
 		t.Errorf("roots by key = %v, want %v", sources.RootsByKey, wantRootsByKey)
@@ -82,5 +82,20 @@ func TestBepTestOutputSourcesBindEachKeyToItsOwnRun(t *testing.T) {
 	want := map[string]string{"pkg/t/shard_1_of_2/test.outputs": transitioned, "pkg/t/test.outputs": top}
 	if !reflect.DeepEqual(sources.RootsByKey, want) {
 		t.Errorf("roots by key = %v, want %v", sources.RootsByKey, want)
+	}
+}
+
+func TestTestlogsRelativePathKeepsAPackageNamedTestlogs(t *testing.T) {
+	for path, want := range map[string]string{
+		"/out/bazel-out/k8-fastbuild/testlogs/pkg/testlogs/target/test.outputs": "pkg/testlogs/target/test.outputs",
+		"bazel-out/k8-fastbuild-ST-1a2b/testlogs/pkg/a/test.outputs":            "pkg/a/test.outputs",
+		"/ws/bazel-testlogs/pkg/testlogs/target/test.log":                       "pkg/testlogs/target/test.log",
+		// Other layouts keep the part after their last testlogs component.
+		"/elsewhere/testlogs/pkg/a/test.outputs": "pkg/a/test.outputs",
+		"pkg/a/test.outputs":                     "pkg/a/test.outputs",
+	} {
+		if got := TestlogsRelativePath(path); got != want {
+			t.Errorf("TestlogsRelativePath(%q) = %q, want %q", path, got, want)
+		}
 	}
 }

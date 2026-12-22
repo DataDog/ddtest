@@ -192,7 +192,9 @@ configuration, such as a Go test that sets race, gotags or pure, writes under
 `bazel-out/<configuration>-ST-<hash>/testlogs`. With a BEP that freshness
 accepted, the run also scans the testlogs root, the first
 `bazel-out/<configuration>/testlogs` directory, that the local
-`testActionOutput` files of each result that ran name. Each eligible output is
+`testActionOutput` files of each result that ran name. Output keys are relative
+to that root, so a package named `testlogs` stays part of them, in the BEP's
+keys as in discovery. Each eligible output is
 taken only from the root of the result that wrote it, so a stale copy in
 another configuration's testlogs cannot replace it, even when it is the only
 root, and an output that no result binds comes only from bazel-testlogs or a

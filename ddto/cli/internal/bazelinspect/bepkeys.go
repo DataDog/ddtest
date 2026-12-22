@@ -121,6 +121,24 @@ func purePosixParts(value string) (string, []string) {
 	return root, parts
 }
 
+var testlogsRootPrefix = regexp.MustCompile(`(?:^|/)(?:bazel-out/[^/]+/testlogs|bazel-testlogs)/`)
+
+// TestlogsRelativePath is testlogs_relative_path in bep_execution.py: the
+// part of a forward-slash path under its testlogs root. The root is the first
+// bazel-out/<configuration>/testlogs or bazel-testlogs directory, so that a
+// package named testlogs stays part of the result; other paths fall back to
+// the part after their last testlogs component. A path without one is
+// returned unchanged.
+func TestlogsRelativePath(normalized string) string {
+	if match := testlogsRootPrefix.FindStringIndex(normalized); match != nil {
+		return normalized[match[1]:]
+	}
+	if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
+		return normalized[index+len("/testlogs/"):]
+	}
+	return normalized
+}
+
 // CanonicalOutputDirectoryKey is canonical_output_directory_key in
 // bep_execution.py.
 func CanonicalOutputDirectoryKey(value string) string {
@@ -165,10 +183,8 @@ func bepTestOutputKey(pathValue, artifactName string) (string, error) {
 		return "", err
 	}
 	normalized = strings.ReplaceAll(normalized, `\`, "/")
-	if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
-		normalized = normalized[index+len("/testlogs/"):]
-	} else if index := strings.LastIndex(normalized, "/bazel-testlogs/"); index >= 0 {
-		normalized = normalized[index+len("/bazel-testlogs/"):]
+	if relative := TestlogsRelativePath(normalized); relative != normalized {
+		normalized = relative
 	} else {
 		normalized = strings.TrimLeft(normalized, "/")
 	}

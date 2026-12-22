@@ -642,10 +642,7 @@ func parseExecutionLog(path string) (map[pair]bool, error) {
 
 // executionOutputKey is _execution_output_key.
 func executionOutputKey(raw string) string {
-	normalized := strings.ReplaceAll(raw, `\`, "/")
-	if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
-		normalized = normalized[index+len("/testlogs/"):]
-	}
+	normalized := bazelinspect.TestlogsRelativePath(strings.ReplaceAll(raw, `\`, "/"))
 	if before, _, found := strings.Cut(normalized, "/test.outputs/"); found {
 		normalized = before + "/test.outputs"
 	} else if !strings.HasSuffix(normalized, "/test.outputs") {

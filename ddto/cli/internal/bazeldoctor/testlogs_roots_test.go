@@ -504,3 +504,27 @@ func TestValidateIgnoresBepRootsWhenTheBepOnlyStagesArtifacts(t *testing.T) {
 		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
 	}
 }
+
+// //pkg/testlogs:target binds its key with the package, so the stale copy
+// under bazel-testlogs is left out.
+func TestValidateKeepsTheBepRootOfAPackageNamedTestlogs(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `["//pkg/testlogs:target"]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		top := filepath.Join(root, "bazel-out", "k8-fastbuild", "testlogs")
+		transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs")
+		t.Setenv("TESTLOGS_DIR", top)
+		fresh := filepath.Join(transitioned, "pkg", "testlogs", "target", "test.outputs")
+		stale := filepath.Join(top, "pkg", "testlogs", "target", "test.outputs")
+		for output, selection := range map[string]string{fresh: "module", stale: "full_bundle_no_match"} {
+			writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), `{"events":[{"type":"test","content":{}}]}`)
+			writeFile(t, filepath.Join(output, "bazel_target_metadata.json"),
+				`{"bazel.target": "//pkg/testlogs:target", "bazel.go.payload_selection": "`+selection+`"}`)
+		}
+		bep := resultsBep(t, filepath.Join(root, "bep.json"), []bepResult{{"//pkg/testlogs:target", fresh, 1}})
+		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
+	})
+	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+	}
+}
