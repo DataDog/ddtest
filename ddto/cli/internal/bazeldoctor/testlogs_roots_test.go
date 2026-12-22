@@ -528,3 +528,23 @@ func TestValidateKeepsTheBepRootOfAPackageNamedTestlogs(t *testing.T) {
 		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
 	}
 }
+
+// //pkg/testlogs:target under the local testlogs root keeps its package in
+// the evidence key, as the BEP's key does.
+func TestValidateFindsFreshEvidenceForAPackageNamedTestlogs(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `["//pkg/testlogs:target"]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		top := filepath.Join(root, "bazel-out", "k8-fastbuild", "testlogs")
+		t.Setenv("TESTLOGS_DIR", top)
+		output := filepath.Join(top, "pkg", "testlogs", "target", "test.outputs")
+		writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), postPayload)
+		writeFile(t, filepath.Join(output, "bazel_target_metadata.json"),
+			`{"bazel.target": "//pkg/testlogs:target", "bazel.go.payload_selection": "module"}`)
+		bep := resultsBep(t, filepath.Join(root, "bep.json"), []bepResult{{"//pkg/testlogs:target", output, 1}})
+		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
+	})
+	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+	}
+}

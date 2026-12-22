@@ -121,20 +121,30 @@ func purePosixParts(value string) (string, []string) {
 	return root, parts
 }
 
-var testlogsRootPrefix = regexp.MustCompile(`(?:^|/)(?:bazel-out/[^/]+/testlogs|bazel-testlogs)/`)
+var (
+	bazelOutTestlogsPrefix = regexp.MustCompile(`(?:^|/)bazel-out/[^/]+/testlogs/`)
+	bazelTestlogsPrefix    = regexp.MustCompile(`(?:^|/)bazel-testlogs/`)
+	windowsDrivePrefix     = regexp.MustCompile(`^[A-Za-z]:/`)
+)
 
 // TestlogsRelativePath is testlogs_relative_path in bep_execution.py: the
 // part of a forward-slash path under its testlogs root. The root is the first
-// bazel-out/<configuration>/testlogs or bazel-testlogs directory, so that a
-// package named testlogs stays part of the result; other paths fall back to
-// the part after their last testlogs component. A path without one is
-// returned unchanged.
+// bazel-out/<configuration>/testlogs directory, the physical one discovery
+// scans, or else the first bazel-testlogs directory, so that a package named
+// testlogs stays part of the result. Other absolute paths fall back to the
+// part after their last testlogs component. A relative path without such a
+// root is already relative to one, and is returned unchanged, as is a path
+// without a testlogs component.
 func TestlogsRelativePath(normalized string) string {
-	if match := testlogsRootPrefix.FindStringIndex(normalized); match != nil {
-		return normalized[match[1]:]
+	for _, prefix := range []*regexp.Regexp{bazelOutTestlogsPrefix, bazelTestlogsPrefix} {
+		if match := prefix.FindStringIndex(normalized); match != nil {
+			return normalized[match[1]:]
+		}
 	}
-	if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
-		return normalized[index+len("/testlogs/"):]
+	if strings.HasPrefix(normalized, "/") || windowsDrivePrefix.MatchString(normalized) {
+		if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
+			return normalized[index+len("/testlogs/"):]
+		}
 	}
 	return normalized
 }

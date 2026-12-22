@@ -90,9 +90,14 @@ func TestTestlogsRelativePathKeepsAPackageNamedTestlogs(t *testing.T) {
 		"/out/bazel-out/k8-fastbuild/testlogs/pkg/testlogs/target/test.outputs": "pkg/testlogs/target/test.outputs",
 		"bazel-out/k8-fastbuild-ST-1a2b/testlogs/pkg/a/test.outputs":            "pkg/a/test.outputs",
 		"/ws/bazel-testlogs/pkg/testlogs/target/test.log":                       "pkg/testlogs/target/test.log",
-		// Other layouts keep the part after their last testlogs component.
-		"/elsewhere/testlogs/pkg/a/test.outputs": "pkg/a/test.outputs",
-		"pkg/a/test.outputs":                     "pkg/a/test.outputs",
+		// The physical bazel-out root wins over a bazel-testlogs ancestor.
+		"/data/bazel-testlogs/ws/bazel-out/k8-fastbuild-ST-1a2b/testlogs/pkg/a/test.outputs": "pkg/a/test.outputs",
+		// Other absolute layouts keep the part after their last testlogs component.
+		"/elsewhere/testlogs/pkg/a/test.outputs":   "pkg/a/test.outputs",
+		"C:/elsewhere/testlogs/pkg/a/test.outputs": "pkg/a/test.outputs",
+		// A relative path is already relative to its root.
+		"pkg/testlogs/target/test.outputs": "pkg/testlogs/target/test.outputs",
+		"pkg/a/test.outputs":               "pkg/a/test.outputs",
 	} {
 		if got := TestlogsRelativePath(path); got != want {
 			t.Errorf("TestlogsRelativePath(%q) = %q, want %q", path, got, want)
