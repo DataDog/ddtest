@@ -285,16 +285,29 @@ func TestCaptureBazelRetryDeadline(t *testing.T) {
 	} {
 		seconds, _ := strconv.Atoi(timeout)
 		want := start.Add(time.Duration(seconds)*time.Second - margin)
-		if got := captureBazelRetryDeadline(start, timeout, "/outputs"); !got.Equal(want) {
+		if got := captureBazelRetryDeadline(start, timeout, "/outputs", "0"); !got.Equal(want) {
 			t.Fatalf("TEST_TIMEOUT=%s: deadline=%s, want %s before the budget ends", timeout, got, margin)
 		}
 	}
+	// The default timeout reserve is always shorter than the margin, which
+	// therefore stays: Bazel's ten-second fixture keeps five seconds of samples.
+	for timeout, end := range map[string]time.Duration{
+		"10": 5 * time.Second, "60": 45 * time.Second, "300": 270 * time.Second, "3600": 3240 * time.Second,
+	} {
+		if got := captureBazelRetryDeadline(start, timeout, "/outputs", ""); !got.Equal(start.Add(end)) {
+			t.Fatalf("TEST_TIMEOUT=%s with the default reserve: deadline=%s, want %s", timeout, got, start.Add(end))
+		}
+	}
+	// A longer reserve moves the deadline to testing's lowered timeout.
+	if got, want := captureBazelRetryDeadline(start, "60", "/outputs", "20"), start.Add(40*time.Second); !got.Equal(want) {
+		t.Fatalf("TEST_TIMEOUT=60 with a 20-second reserve: deadline=%s, want %s", got, want)
+	}
 	for _, timeout := range []string{"", "0", "-1", "12s", "NaN", "9223372037", "9223372036854775808"} {
-		if got := captureBazelRetryDeadline(start, timeout, "/outputs"); !got.IsZero() {
+		if got := captureBazelRetryDeadline(start, timeout, "/outputs", ""); !got.IsZero() {
 			t.Fatalf("invalid TEST_TIMEOUT %q selected a deadline: %s", timeout, got)
 		}
 	}
-	if got := captureBazelRetryDeadline(start, "12", ""); !got.IsZero() {
+	if got := captureBazelRetryDeadline(start, "12", "", ""); !got.IsZero() {
 		t.Fatal("selected a Bazel deadline outside its test environment")
 	}
 }
@@ -328,7 +341,7 @@ func TestEFDDeadlineIncludesTestMainSetup(t *testing.T) {
 	start := time.Unix(123, 0)
 	// TestMain preparation leaves four seconds before Bazel's deadline. Go's
 	// alarm starts later and instead points forty seconds out.
-	bazelDeadline := captureBazelRetryDeadline(start, "24", "/outputs")
+	bazelDeadline := captureBazelRetryDeadline(start, "24", "/outputs", "0")
 	for _, process := range []bool{false, true} {
 		t.Run(map[bool]string{false: "in_process", true: "process"}[process], func(t *testing.T) {
 			now := bazelDeadline.Add(-retryFinalizationReserve)

@@ -107,13 +107,15 @@ func (ddm *M) instrumentInternalFuzzTargets(targets *[]testing.InternalFuzzTarge
 			addModulesCounters(moduleName, 1)
 			addSuitesCounters(moduleName, suiteName, 1)
 		}
+		identity := newTestIdentity(moduleName, suiteName, target.Name)
+		identity.source = fn
 		info := &testingFInfo{
 			originalFunc: target.Fn,
 			commonInfo: commonInfo{
 				moduleName: moduleName,
 				suiteName:  suiteName,
 				testName:   target.Name,
-				identity:   newTestIdentity(moduleName, suiteName, target.Name),
+				identity:   identity,
 				sourceFunc: fn,
 			},
 		}

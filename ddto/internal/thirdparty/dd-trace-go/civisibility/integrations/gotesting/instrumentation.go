@@ -63,6 +63,7 @@ type (
 		allRetriesFailed             bool          // flag to check if all retries failed for a test
 		hasAdditionalFeatureWrapper  bool          // flag to check if the current execution is part of an additional feature wrapper
 		identity                     *testIdentity // identity of the current execution (test or subtest)
+		carrierSource                *testIdentity // suite and source of a process-retry discovery carrier, which has no identity
 		hasExplicitQuarantined       bool          // flag to mark if quarantine state comes from explicit configuration
 		hasExplicitDisabled          bool          // flag to mark if disabled state comes from explicit configuration
 		hasExplicitAttemptToFix      bool          // flag to mark if attempt-to-fix state comes from explicit configuration

@@ -481,7 +481,10 @@ func (cfg *processRetrySubtreeConfig) withinManagedDescendant(moduleName, suiteN
 	return false
 }
 
-func (cfg *processRetrySubtreeConfig) itrDecision(suiteName, name string, meta processRetrySubtreeDirective, sourceFunc *runtime.Func) (skip, forced bool) {
+// itrDecision decides whether ITR skips a test in a process-retry subtree.
+// unskippable is the test's resolved unskippable state, the one its event
+// reports, so that a decision never contradicts the test's tag.
+func (cfg *processRetrySubtreeConfig) itrDecision(suiteName, name string, meta processRetrySubtreeDirective, unskippable bool) (skip, forced bool) {
 	target := processRetrySubtreeITR{SuiteName: suiteName, TestName: name}
 	idx, ok := slices.BinarySearchFunc(cfg.ITR, target, func(a, b processRetrySubtreeITR) int {
 		return compareProcessRetrySubtreeITR(a, b)
@@ -489,7 +492,6 @@ func (cfg *processRetrySubtreeConfig) itrDecision(suiteName, name string, meta p
 	if !ok || meta.AttemptToFix || meta.Modified {
 		return false, false
 	}
-	_, _, unskippable := integrations.TestFuncSourceMetadata(sourceFunc)
 	if unskippable {
 		return false, true
 	}
@@ -874,13 +876,14 @@ func runQuarantinedRaceChildSubtest(t *testing.T, original func(*testing.T), par
 	// Testify's suite keeps its module, suite and method source; another
 	// subtest keeps its parent's module, as a helper package can create it
 	// (dd-trace-go #5401): see quarantinedSubtestIdentity.
-	moduleName, suiteName, sourceFunc = quarantinedSubtestIdentity(t, state, parent, moduleName, suiteName, sourceFunc)
+	moduleName, suiteName, sourceFunc, declaration := quarantinedSubtestIdentity(t, state, parent, moduleName, suiteName, sourceFunc)
 
 	execMeta := createTestMetadata(t, nil)
 	execMeta.test = parent.test
 	execMeta.processRetryOwner = parent
 	execMeta.quarantinedRaceChild = state
 	if !processRetryNameWithinRoot(name, state.cfg.SelectedRoot) {
+		execMeta.carrierSource = &testIdentity{SuiteName: suiteName, source: sourceFunc}
 		defer deleteTestMetadata(t)
 		original(t)
 		return
@@ -910,8 +913,16 @@ func runQuarantinedRaceChildSubtest(t *testing.T, original func(*testing.T), par
 	execMeta.processRetryManagedDescendant = resolved.managed
 
 	execMeta.identity = newTestIdentity(moduleName, suiteName, name)
+	execMeta.identity.source = sourceFunc
 	source := processRetrySourceFromFunc(sourceFunc)
-	execMeta.isAModifiedTest = directive.Modified || integrations.IsTestFuncModifiedWithAnalyzer(state.impacted, name, sourceFunc)
+	// The reported file's suite directive and the callback's own directive
+	// make the subtest unskippable, for its tag and its ITR decision alike.
+	unskippable := integrations.TestFuncUnskippable(sourceFunc, declaration)
+	if source != nil {
+		source.Unskippable = unskippable
+		source.NoAutoRetry, source.PreventFailureSuppression = integrations.TestFuncExclusions(declaration)
+	}
+	execMeta.isAModifiedTest = directive.Modified || integrations.IsTestFuncModifiedWithAnalyzer(state.impacted, name, declaration)
 	directive.Modified = execMeta.isAModifiedTest
 	order, start, raceBaseline := state.begin()
 	activeStart := start
@@ -1094,7 +1105,7 @@ func runQuarantinedRaceChildSubtest(t *testing.T, original func(*testing.T), par
 		execMeta.processRetrySkipReason.Store(&reason)
 		t.SkipNow()
 	}
-	if skip, forced := state.cfg.itrDecision(suiteName, name, directive, sourceFunc); skip {
+	if skip, forced := state.cfg.itrDecision(suiteName, name, directive, unskippable); skip {
 		execMeta.isItrSkipped = true
 		reason := constants.SkippedByITRReason
 		execMeta.processRetrySkipReason.Store(&reason)
@@ -2005,22 +2016,25 @@ func processRetryResultFromSubtree(result processRetrySubtreeResult) processRetr
 	}
 }
 
-// quarantinedSubtestIdentity returns the module, suite and source of a
-// subtest in a quarantined child process. A Testify suite's own module and
-// suite take precedence, and its method, when known, is the source. Another
-// subtest takes its parent's module, or the selected root's from the retry
-// config, since an out-of-root discovery carrier has no identity; the
-// callback still gives the suite and source. Ported from dd-trace-go #5401.
-func quarantinedSubtestIdentity(t *testing.T, state *quarantinedRaceChildState, parent *testExecutionMetadata, moduleName, suiteName string, sourceFunc *runtime.Func) (string, string, *runtime.Func) {
+// quarantinedSubtestIdentity returns the module, suite, reported source and
+// declaration of a subtest in a quarantined child process. A Testify suite's
+// own module and suite take precedence, and its method, when known, is the
+// source and declaration. Another subtest takes its parent's module, or the
+// selected root's from the retry config, since an out-of-root discovery
+// carrier has no identity, and its suite and source as subtestSource resolves
+// them. Its callback stays the declaration, whose directives govern its
+// retries. Ported from dd-trace-go #5401.
+func quarantinedSubtestIdentity(t *testing.T, state *quarantinedRaceChildState, parent *testExecutionMetadata, moduleName, suiteName string, sourceFunc *runtime.Func) (string, string, *runtime.Func, *runtime.Func) {
 	if testifyData := getTestifyTest(t); testifyData != nil {
 		if testifyData.methodFunc != nil {
 			sourceFunc = testifyData.methodFunc
 		}
-		return testifyData.moduleName, testifyData.suiteName, sourceFunc
+		return testifyData.moduleName, testifyData.suiteName, sourceFunc, sourceFunc
 	}
 	fallbackModule := state.cfg.Root.ModuleName
 	if fallbackModule == "" {
 		fallbackModule = moduleName
 	}
-	return subtestModuleName(fallbackModule, parent), suiteName, sourceFunc
+	reportedSuite, reportedSource := subtestSource(suiteName, sourceFunc, parent)
+	return subtestModuleName(fallbackModule, parent), reportedSuite, reportedSource, sourceFunc
 }

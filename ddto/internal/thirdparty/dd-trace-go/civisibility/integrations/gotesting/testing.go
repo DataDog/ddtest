@@ -126,6 +126,8 @@ type (
 		BaseName   string
 		FullName   string
 		Segments   []string
+		// source is the declaration the test reports as its source.
+		source *runtime.Func
 	}
 
 	// commonInfo holds common information about tests and benchmarks.
@@ -419,6 +421,7 @@ func instrumentTestingMWithOptions(m *testing.M, wrapperOpts additionalFeatureWr
 	// and closes their late connections before the first test.
 	cidelivery.CloseConnections()
 	log.Debug("civisibility: start-up connections closed before the first test")
+	lowerTestingTimeoutForBazel(time.Now())
 
 	return true, func(exitCode int) int {
 		abnormalExit := isAbnormalTestingMExit(exitCode)
@@ -649,8 +652,10 @@ func (ddm *M) instrumentInternalTests(internalTests *[]testing.InternalTest, wra
 	// Extract info from internal tests
 	testInfos = make([]*testingTInfo, len(*internalTests))
 	for idx, test := range *internalTests {
-		moduleName, suiteName := utils.GetModuleAndSuiteName(reflect.Indirect(reflect.ValueOf(test.F)).Pointer())
+		testFunc := runtime.FuncForPC(reflect.Indirect(reflect.ValueOf(test.F)).Pointer())
+		moduleName, suiteName := utils.GetModuleAndSuiteName(testFunc.Entry())
 		identity := newTestIdentity(moduleName, suiteName, test.Name)
+		identity.source = testFunc
 		testInfo := &testingTInfo{
 			originalFunc: test.F,
 			commonInfo: commonInfo{

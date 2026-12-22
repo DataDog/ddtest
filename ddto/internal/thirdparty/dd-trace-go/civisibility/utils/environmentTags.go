@@ -308,6 +308,10 @@ func createCITagsMap() map[string]string {
 		localTags["bazel.shard.index"] = strconv.Itoa(index)
 		localTags["bazel.shard.total"] = strconv.Itoa(total)
 	}
+	// Opt-in: the Kubernetes pod of a remote executor that ran the test, for its Infrastructure section.
+	if containerTags := bazel.ContainerTags(); containerTags != "" {
+		localTags["_dd.tags.container"] = containerTags
+	}
 
 	// Check if the user provided the test service
 	if ddService := env.Get("DD_SERVICE"); ddService != "" {

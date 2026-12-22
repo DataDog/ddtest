@@ -9,12 +9,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/url"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/bazel"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils/codeownership"
 	"github.com/DataDog/ddtest/ddto/internal/thirdparty/dd-trace-go/civisibility/utils/impactedtests"
@@ -228,7 +231,7 @@ func sourceFunctionSlotForEntry(entry uintptr, newSlot func() *sourceFunctionCac
 
 func resolveSourceFunctionMetadata(fn *runtime.Func) sourceFunctionMetadata {
 	runtimePath, runtimeStartLine := fn.FileLine(fn.Entry())
-	sourcePath := resolveTestSourcePath(runtimePath)
+	sourcePath := resolveTestSourcePath(packageQualifiedRuntimePath(runtimePath, fn.Name(), bazel.TestTarget()))
 	fileSlot := sourceFileSlot(sourcePath.FilesystemPath, newSourceFileCacheSlot)
 	fileMetadata := loadSourceFileMetadataFromSlot(fileSlot, sourcePath.FilesystemPath)
 	fullName := fn.Name()
@@ -465,4 +468,23 @@ func commentListContains(comments []*ast.Comment, needle string) bool {
 		}
 	}
 	return false
+}
+
+// packageQualifiedRuntimePath places a bare file name of the test's own package
+// in the test's Bazel package. rules_go compiles a cgo package from copies of
+// its files that record only their base names.
+func packageQualifiedRuntimePath(runtimePath, funcName, testTarget string) string {
+	if strings.ContainsAny(runtimePath, `/\`) || !strings.HasSuffix(runtimePath, ".go") {
+		return runtimePath
+	}
+	label := strings.TrimPrefix(strings.TrimPrefix(testTarget, "@"), "@")
+	bazelPackage, _, ok := strings.Cut(strings.TrimPrefix(label, "//"), ":")
+	if !ok || !strings.HasPrefix(label, "//") || bazelPackage == "" {
+		return runtimePath
+	}
+	packagePath, err := url.PathUnescape(utils.AliasModule(utils.FuncPackagePath(funcName)))
+	if err != nil || !strings.HasSuffix("/"+strings.TrimSuffix(packagePath, "_test"), "/"+bazelPackage) {
+		return runtimePath
+	}
+	return path.Join(bazelPackage, runtimePath)
 }

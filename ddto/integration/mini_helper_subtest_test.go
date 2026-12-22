@@ -8,9 +8,10 @@ import (
 )
 
 // A subtest that a helper in another package creates belongs to the module of
-// the test that runs it, as in dd-trace-go #5401; its suite and source stay
-// the helper's file. The module keys known tests, Early Flake Detection and
-// test management, so the helper's package would match none of their data.
+// the test that runs it, as in dd-trace-go #5401, and reports that test's suite
+// and source file. The module keys known tests, Early Flake Detection and test
+// management, so the helper's package would match none of their data; the
+// suite and file select the test's code owners rather than the helper's.
 func TestMiniHelperSubtestKeepsTheTestModule(t *testing.T) {
 	driver := sharedDriver(t, "..")
 	dir := t.TempDir()
@@ -47,7 +48,8 @@ func TestMiniHelperSubtestKeepsTheTestModule(t *testing.T) {
 		t.Fatalf("modules: parent %v, child %v", parent["test.module"], child["test.module"])
 	}
 	// Outside a Git checkout, the source file is absolute.
-	if source, _ := child["test.source.file"].(string); child["test.suite"] != "helper.go" || !strings.HasSuffix(filepath.ToSlash(source), "/helper/helper.go") {
+	if source, _ := child["test.source.file"].(string); child["test.suite"] != "uses_test.go" || child["test.suite"] != parent["test.suite"] ||
+		!strings.HasSuffix(filepath.ToSlash(source), "/uses_test.go") || source != parent["test.source.file"] {
 		t.Fatalf("child suite %v, source %v", child["test.suite"], child["test.source.file"])
 	}
 }

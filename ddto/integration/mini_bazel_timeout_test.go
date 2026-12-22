@@ -50,6 +50,8 @@ func TestMiniBazelRetryDeadline(t *testing.T) {
 				"DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED=true",
 				"DD_TEST_OPTIMIZATION_MANIFEST_FILE="+filepath.Join(cache, "manifest.txt"),
 				"TEST_UNDECLARED_OUTPUTS_DIR="+output, "TEST_TIMEOUT=10",
+				// The margin below counts from TEST_TIMEOUT itself: TestMiniBazelTimeoutAlarm covers the reserve.
+				"DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS=0",
 				"DD_CIVISIBILITY_RETRY_EXECUTION_MODE="+tc.mode)
 			args := []string{"-test.run=^TestBudget$", "-test.timeout=10s"}
 			wantCode := 0

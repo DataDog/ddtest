@@ -54,13 +54,21 @@ func GetModuleAndSuiteName(pc uintptr) (module string, suite string) {
 		return names.module, names.suite
 	}
 	funcValue := runtime.FuncForPC(pc)
-	funcFullName := funcValue.Name()
-	lastSlash := max(strings.LastIndexByte(funcFullName, '/'), 0)
-	firstDot := strings.IndexByte(funcFullName[lastSlash:], '.') + lastSlash
 	file, _ := funcValue.FileLine(funcValue.Entry())
-	module, suite = AliasModule(funcFullName[:firstDot]), filepath.Base(file)
+	module, suite = AliasModule(FuncPackagePath(funcValue.Name())), filepath.Base(file)
 	moduleAndSuiteNames.Store(pc, moduleAndSuiteName{module: module, suite: suite})
 	return module, suite
+}
+
+// FuncPackagePath returns the package path of a function's symbol name, as the
+// linker escapes it.
+func FuncPackagePath(funcFullName string) string {
+	lastSlash := max(strings.LastIndexByte(funcFullName, '/'), 0)
+	firstDot := strings.IndexByte(funcFullName[lastSlash:], '.')
+	if firstDot < 0 {
+		return ""
+	}
+	return funcFullName[:lastSlash+firstDot]
 }
 
 // GoModuleAliasEnvironmentVariable names a test binary's package for the

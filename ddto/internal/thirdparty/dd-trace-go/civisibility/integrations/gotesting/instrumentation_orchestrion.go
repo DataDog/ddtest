@@ -211,8 +211,12 @@ func instrumentTestingTFuncWithSourceOptions(
 		testifyData := getTestifyTest(t)
 		// Testify's suite data gives the module and suite. Names declared once and never reassigned
 		// are captured by value, so the closures do not move them to the heap for every test.
-		moduleName, suiteName := testifyData.moduleAndSuite(moduleName, suiteName)
-		subtestIdentity := newTestIdentity(moduleName, suiteName, t.Name())
+		moduleName, callbackSuiteName := testifyData.moduleAndSuite(moduleName, suiteName)
+		subtestIdentity := newTestIdentity(moduleName, callbackSuiteName, t.Name())
+		subtestIdentity.source = originalFunc
+		if testifyData != nil && testifyData.methodFunc != nil {
+			subtestIdentity.source = testifyData.methodFunc
+		}
 		isSubtest := len(subtestIdentity.Segments) > 1
 
 		var testPrivateFields *commonPrivateFields
@@ -225,13 +229,14 @@ func instrumentTestingTFuncWithSourceOptions(
 			}
 			if testifyData == nil { // a helper in another package can create the subtest: see subtestModuleName
 				subtestIdentity.ModuleName = subtestModuleName(subtestIdentity.ModuleName, parentExecMeta)
+				subtestIdentity.SuiteName, subtestIdentity.source = subtestSource(subtestIdentity.SuiteName, subtestIdentity.source, parentExecMeta)
 			}
 
 			settings := integrations.GetSettings()
 			shouldInstrument := settings != nil && settings.SubtestFeaturesEnabled
 			hasDirective := false
 			if log.DebugEnabled() {
-				log.Debug("subtest gating module=%s suite=%s identity=%s", subtestIdentity.ModuleName, suiteName, subtestIdentity.FullName)
+				log.Debug("subtest gating module=%s suite=%s identity=%s", subtestIdentity.ModuleName, subtestIdentity.SuiteName, subtestIdentity.FullName)
 			}
 			if parentExecMeta != nil {
 				if parentExecMeta.isAttemptToFix || parentExecMeta.isDisabled || parentExecMeta.isQuarantined {
@@ -254,6 +259,7 @@ func instrumentTestingTFuncWithSourceOptions(
 			}
 		}
 
+		suiteName, testFunc := subtestIdentity.SuiteName, subtestIdentity.source
 		subtestInfo := &commonInfo{
 			moduleName: subtestIdentity.ModuleName,
 			suiteName:  suiteName,
@@ -271,6 +277,7 @@ func instrumentTestingTFuncWithSourceOptions(
 			if currentT.Name() != subtestIdentity.FullName {
 				// Nested subtests have their own full identity path.
 				localIdentity = newTestIdentity(subtestIdentity.ModuleName, suiteName, currentT.Name())
+				localIdentity.source = testFunc
 			}
 
 			addModulesCounters(subtestIdentity.ModuleName, 1)
@@ -283,13 +290,7 @@ func instrumentTestingTFuncWithSourceOptions(
 			test := suite.CreateTest(currentT.Name())
 			startTime := time.Now()
 
-			if testifyData != nil {
-				// Testify-based suites expose the original method so we should record that.
-				test.SetTestFunc(testifyData.methodFunc)
-			} else {
-				// Otherwise fall back to the standard testing function pointer.
-				test.SetTestFunc(originalFunc)
-			}
+			setTestFunc(test, testFunc, subtestInfo.declaration())
 
 			execMeta := getTestMetadata(currentT)
 			if execMeta == nil {
@@ -899,6 +900,41 @@ func subtestModuleName(callbackModuleName string, parentExecMeta *testExecutionM
 		return callbackModuleName
 	}
 	return parentExecMeta.identity.ModuleName
+}
+
+// setTestFunc records source as the test's location and, when the test supports
+// it, reads its directives and impacted state from declaration, the function it
+// runs. They differ for a helper subtest reported under its parent: see subtestSource.
+func setTestFunc(test integrations.Test, source, declaration *runtime.Func) {
+	if declared, ok := test.(interface {
+		SetTestFuncWithDeclaration(source, declaration *runtime.Func)
+	}); ok {
+		declared.SetTestFuncWithDeclaration(source, declaration)
+		return
+	}
+	test.SetTestFunc(source)
+}
+
+// subtestSource attributes a subtest whose callback is declared in another
+// file than its parent's source, such as a shared helper, to its parent's suite
+// and source, so its file and codeowners follow the test that declares it.
+func subtestSource(callbackSuiteName string, callback *runtime.Func, parentExecMeta *testExecutionMetadata) (string, *runtime.Func) {
+	if parentExecMeta == nil || callback == nil {
+		return callbackSuiteName, callback
+	}
+	parent := parentExecMeta.identity
+	if parent == nil {
+		parent = parentExecMeta.carrierSource
+	}
+	if parent == nil || parent.source == nil {
+		return callbackSuiteName, callback
+	}
+	parentFile, _ := parent.source.FileLine(parent.source.Entry())
+	callbackFile, _ := callback.FileLine(callback.Entry())
+	if parentFile == callbackFile {
+		return callbackSuiteName, callback
+	}
+	return parent.SuiteName, parent.source
 }
 
 // closeSkippedBenchmark closes a skipped benchmark after its deferred calls,

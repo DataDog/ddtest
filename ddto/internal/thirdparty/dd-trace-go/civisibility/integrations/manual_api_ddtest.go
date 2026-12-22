@@ -315,6 +315,13 @@ func (t *tslvTest) SetError(options ...ErrorOption) {
 
 // SetTestFunc sets the function to be tested and records its source location.
 func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
+	t.SetTestFuncWithDeclaration(fn, fn)
+}
+
+// SetTestFuncWithDeclaration records fn as the test's source location, suite
+// state and codeowners, and reads the test's own directives and impacted state
+// from declarationFunc, the function the test runs.
+func (t *tslvTest) SetTestFuncWithDeclaration(fn, declarationFunc *runtime.Func) {
 	if fn == nil {
 		log.Debug("civisibility: SetTestFunc called with nil runtime function")
 		return
@@ -323,6 +330,11 @@ func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
 	// Resolve immutable function metadata once. Go -trimpath can return a logical
 	// module path while source parsing still needs a local file path.
 	functionMetadata := loadSourceFunctionMetadata(fn)
+	declarationMetadata := functionMetadata
+	if declarationFunc != nil && declarationFunc != fn {
+		declarationMetadata = loadSourceFunctionMetadata(declarationFunc)
+	}
+	declared := declarationMetadata.fileMetadata.parseOK
 	runtimePath := functionMetadata.runtimePath
 	runtimeStartLine := functionMetadata.runtimeStartLine
 	sourcePath := functionMetadata.sourcePath
@@ -343,13 +355,15 @@ func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
 				fn.Name(), sourcePath.FilesystemPath, runtimePath, file, runtimeStartLine, metadata.parseErr.Error())
 		}
 	}
+	isUnskippable := declared && declarationMetadata.resolution.functionUnskippable
 	if metadata.parseOK {
 		// let's check if the suite was marked as unskippable before
-		isUnskippable, hasUnskippableValue := t.suite.getContextValue(constants.TestUnskippable).(bool)
+		suiteUnskippable, hasUnskippableValue := t.suite.getContextValue(constants.TestUnskippable).(bool)
 		if !hasUnskippableValue {
-			isUnskippable = metadata.suiteUnskippable
-			t.suite.setContextValue(constants.TestUnskippable, isUnskippable)
+			suiteUnskippable = metadata.suiteUnskippable
+			t.suite.setContextValue(constants.TestUnskippable, suiteUnskippable)
 		}
+		isUnskippable = isUnskippable || suiteUnskippable
 
 		// get the function name without the package name
 		fullName := functionMetadata.fullName
@@ -381,10 +395,6 @@ func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
 					fullName, startLine, endLine)
 			}
 		}
-		if !isUnskippable && resolution.functionUnskippable {
-			isUnskippable = true
-		}
-
 		// Only publish the AST-derived range when it is complete. Otherwise keep the runtime start
 		// line that was already tagged above; this does not clear any previous end-line tag if the
 		// same test object is reused.
@@ -401,14 +411,17 @@ func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
 					fullName, file, startLine, endLine)
 			}
 		}
+	}
 
-		// if the function is marked as unskippable, set the appropriate tag
-		if isUnskippable {
-			t.SetTag(constants.TestUnskippable, "true")
-			telemetry.ITRUnskippable(telemetry.TestEventType)
-			t.setContextValue(constants.TestUnskippable, true)
-		}
-		if declaration := resolution.matchedDeclaration; declaration != nil {
+	// if the function is marked as unskippable, set the appropriate tag
+	if isUnskippable {
+		t.SetTag(constants.TestUnskippable, "true")
+		telemetry.ITRUnskippable(telemetry.TestEventType)
+		t.setContextValue(constants.TestUnskippable, true)
+	}
+	if declared {
+		declarationResolution := declarationMetadata.resolution
+		if declaration := declarationResolution.matchedDeclaration; declaration != nil {
 			if declaration.noAutoRetry {
 				t.SetTag(constants.TestNoAutoRetry, "true")
 			}
@@ -419,7 +432,7 @@ func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
 
 		// if impacted tests analyzer was loaded, we run it
 		if analyzer := GetImpactedTestsAnalyzer(); analyzer != nil {
-			if analyzer.IsImpacted(t.Name(), file, startLine, endLine) {
+			if analyzer.IsImpacted(t.Name(), declarationMetadata.sourcePath.RelativePath, declarationResolution.startLine, declarationResolution.endLine) {
 				t.SetTag(constants.TestIsModified, "true")
 				telemetry.ImpactedTestsModified()
 				t.setContextValue(constants.TestIsModified, true)
@@ -432,6 +445,15 @@ func (t *tslvTest) SetTestFunc(fn *runtime.Func) {
 		t.SetTag(constants.TestCodeOwners, codeOwner)
 		t.suite.SetTag(constants.TestCodeOwners, codeOwner)
 	}
+}
+
+// TestFuncUnskippable reports whether SetTestFuncWithDeclaration(source, declaration)
+// tags a test unskippable, for a process that reports the test without its event.
+func TestFuncUnskippable(source, declaration *runtime.Func) bool {
+	sourceFile := loadSourceFunctionMetadata(source).fileMetadata
+	declarationMetadata := loadSourceFunctionMetadata(declaration)
+	return sourceFile.parseOK && sourceFile.suiteUnskippable ||
+		declarationMetadata.fileMetadata.parseOK && declarationMetadata.resolution.functionUnskippable
 }
 
 // resolveTestSourcePath resolves a runtime source path using the production CI tag context.
