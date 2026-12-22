@@ -198,10 +198,11 @@ another configuration's testlogs cannot replace it, even when it is the only
 root, and an output that no result binds comes only from bazel-testlogs or a
 staged root. A cached result binds nothing, and neither does a root that is
 not on this machine. `validate` finds expected targets in each of their runs'
-roots, keeping only the outputs bound there, and without expected targets also
+roots, keeping only the outputs bound there, plus the outputs under
+bazel-testlogs that no present root binds; without expected targets it also
 reads the outputs bound to those roots, with or without bazel-testlogs. With
-freshness disabled, or an optional BEP that is missing, validation stays on
-bazel-testlogs. Each uploaded
+freshness disabled, even when the BEP is read to stage artifacts, or an
+optional BEP that is missing, validation and upload stay on bazel-testlogs. Each uploaded
 test event also gets `bazel.execution.strategy`, the strategy that the BEP's
 `executionInfo` reports for the attempt that wrote the payload, such as
 `remote` or `linux-sandbox`; a cached attempt has none.

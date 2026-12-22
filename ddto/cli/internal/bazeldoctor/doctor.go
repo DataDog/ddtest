@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -192,10 +193,10 @@ func (d *doctor) run() {
 	}
 
 	// Only a BEP that freshness accepted moves outputs to its roots: with
-	// freshness disabled, or an optional BEP that is missing, validation
-	// stays on bazel-testlogs.
+	// freshness disabled, even when the BEP is read to stage artifacts, or an
+	// optional BEP that is missing, validation stays on bazel-testlogs.
 	var bepSources bazelinspect.TestOutputSources
-	if f != nil {
+	if f != nil && args.FreshnessMode != "disabled" {
 		bepSources = presentBepTestOutputSources(bepFiles)
 	}
 
@@ -208,7 +209,16 @@ func (d *doctor) run() {
 				d.out.fail("cannot resolve expected target " + expectedTargets[0] + ": bazel-testlogs directory not found")
 			}
 		} else {
-			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, bepSources.RootsByLabel) {
+			// A target that the BEP reports under its own roots is also looked
+			// up under bazel-testlogs, for the outputs that no present root binds.
+			rootsByLabel := map[string][]string{}
+			for label, roots := range bepSources.RootsByLabel {
+				rootsByLabel[label] = roots
+				if d.testlogs != "" && !slices.Contains(roots, d.resolved(d.testlogs)) {
+					rootsByLabel[label] = append(slices.Clone(roots), d.resolved(d.testlogs))
+				}
+			}
+			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, rootsByLabel) {
 				dirs = d.boundOutputDirs(expectedTargets[i], dirs, bepSources)
 				outputDirs = append(outputDirs, dirs...)
 				for _, dir := range dirs {

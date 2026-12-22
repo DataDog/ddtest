@@ -323,21 +323,42 @@ func (d *doctor) candidateOutputDirsWithBepRoots(sources bazelinspect.TestOutput
 }
 
 // boundOutputDirs is _bound_output_dirs: a target that the BEP reports under
-// its own roots keeps only the outputs that one of its runs wrote there, so a
-// stale copy of another run's output in one of those roots is left out.
-// Other targets keep every output.
+// its own roots keeps an output in one of those roots only when one of its
+// runs wrote that key there, so a stale copy of another run's output is left
+// out. Under the local testlogs root it keeps the outputs whose key no
+// present root binds, as the uploader does: their run's root is not on this
+// machine, or the BEP named no test.outputs for them. Other targets keep
+// every output.
 func (d *doctor) boundOutputDirs(label string, dirs []string, sources bazelinspect.TestOutputSources) []string {
 	roots := sources.RootsByLabel[label]
 	if len(roots) == 0 {
 		return dirs
 	}
+	local := ""
+	if d.testlogs != "" {
+		local = d.resolved(d.testlogs)
+	}
 	var bound []string
 	for _, dir := range dirs {
 		resolved := d.resolved(dir)
-		for _, root := range roots {
-			if key := outputKeyUnder(root, resolved); key != "" && sources.RootsByKey[key] == root {
-				bound = append(bound, dir)
+		// The most specific root decides: a BEP root can sit under TESTLOGS_DIR.
+		root := ""
+		for _, candidate := range roots {
+			if candidate != local && outputKeyUnder(candidate, resolved) != "" {
+				root = candidate
 				break
+			}
+		}
+		switch {
+		case root != "":
+			if sources.RootsByKey[outputKeyUnder(root, resolved)] == root {
+				bound = append(bound, dir)
+			}
+		case local != "":
+			if key := outputKeyUnder(local, resolved); key != "" {
+				if bep, found := sources.RootsByKey[key]; !found || bep == local {
+					bound = append(bound, dir)
+				}
 			}
 		}
 	}

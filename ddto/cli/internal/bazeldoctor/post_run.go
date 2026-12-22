@@ -524,8 +524,9 @@ func (p *poster) prepareFreshness(localRoot string, expected []string) (*prepara
 		prep.resolvedLocalRoot = resolvePath(localRoot)
 	}
 	// Only a BEP that freshness accepted moves outputs or tags strategies: an
-	// optional BEP that it rejected leaves discovery on the local root.
-	if f != nil {
+	// optional BEP that it rejected, or one read only to stage artifacts with
+	// freshness disabled, leaves discovery on the local root.
+	if f != nil && cfg.FreshnessMode != "disabled" {
 		p.addBepTestlogsRoots(prep, bepFiles)
 	}
 	prep.stagedRoots = stagedRootsOf(prep.staged)

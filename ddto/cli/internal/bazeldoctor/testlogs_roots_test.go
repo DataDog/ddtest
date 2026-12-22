@@ -429,10 +429,7 @@ func TestValidateBindsExpectedOutputsToTheRunThatWroteThem(t *testing.T) {
 		if err := os.MkdirAll(top, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(top, filepath.Join(root, "bazel-testlogs")); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("TESTLOGS_DIR", filepath.Join(root, "bazel-testlogs"))
+		t.Setenv("TESTLOGS_DIR", top)
 		sharded := filepath.Join(transitioned, "pkg", "target", "shard_1_of_2", "test.outputs")
 		// The unsharded run wrote under bazel-testlogs, where its output is
 		// missing; an earlier copy remains under the sharded run's root.
@@ -449,6 +446,61 @@ func TestValidateBindsExpectedOutputsToTheRunThatWroteThem(t *testing.T) {
 		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
 	})
 	if result.Status != "done" || result.ExitCode == 0 {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+	}
+}
+
+// An expected target's run whose root is not on this machine keeps its
+// output under bazel-testlogs.
+func TestValidateKeepsExpectedOutputsWhoseBepRootIsMissing(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `["//pkg:target"]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		top := filepath.Join(root, "bazel-out", "k8-fastbuild", "testlogs")
+		transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs")
+		t.Setenv("TESTLOGS_DIR", top)
+		sharded := filepath.Join(transitioned, "pkg", "target", "shard_1_of_2", "test.outputs")
+		for _, output := range []string{sharded, filepath.Join(top, "pkg", "target", "test.outputs")} {
+			writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), `{"events":[{"type":"test","content":{}}]}`)
+			writeFile(t, filepath.Join(output, "bazel_target_metadata.json"),
+				`{"bazel.target": "//pkg:target", "bazel.go.payload_selection": "module"}`)
+		}
+		elsewhere := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-ffff", "testlogs", "pkg", "target", "test.outputs")
+		bep := resultsBep(t, filepath.Join(root, "bep.json"), []bepResult{
+			{"//pkg:target", sharded, 1},
+			{"//pkg:target", elsewhere, 2},
+		})
+		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
+	})
+	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 2 test output") {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+	}
+}
+
+// With freshness disabled, a BEP read only to stage artifacts does not move
+// outputs to its roots.
+func TestValidateIgnoresBepRootsWhenTheBepOnlyStagesArtifacts(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `["//pkg:target"]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		// The BEP's root for //pkg:target exists without the output.
+		transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs", "pkg", "target")
+		if err := os.MkdirAll(transitioned, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// The BEP names only the run's test.log, so it has nothing to stage.
+		bep := transitionedBep(t, root, "")
+		data, err := os.ReadFile(bep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outputs := "file://" + filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs", "pkg", "target")
+		writeFile(t, bep, strings.Replace(string(data), `, {"name": "test.outputs", "uri": "`+outputs+`/test.outputs"}`, "", 1))
+		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "disabled"
+		request.Args.ArtifactSource = "bep"
+		request.Args.ArtifactStagingDir = filepath.Join(root, ".topt", "bep-artifacts")
+	})
+	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
 		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
 	}
 }
