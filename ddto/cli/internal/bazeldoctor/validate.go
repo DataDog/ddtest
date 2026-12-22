@@ -253,6 +253,13 @@ func (d *doctor) validateExpectedFreshness(dirs []string, expected map[string]bo
 	for _, c := range candidates {
 		files := d.outputFilesOf(c.dir)
 		if len(files.json) == 0 && len(files.msgpack) == 0 {
+			// A test process that dies writes no payloads: its target is still
+			// fresh, and the shard check decides whether that is allowed. Its
+			// sidecar still goes through the metadata checks.
+			if label := d.payloadlessLabel(c.dir, files, c.labels, labelByDir, requireMetadata); label != "" {
+				matchedLabels[label] = true
+				freshDirs = append(freshDirs, c.dir)
+			}
 			continue
 		}
 		label := ""
@@ -307,6 +314,41 @@ func (d *doctor) validateExpectedFreshness(dirs []string, expected map[string]bo
 	return freshDirs
 }
 
+// payloadlessLabel is _payloadless_output_label: the fresh label that an
+// output without payloads belongs to, or "". Its sidecar names the target,
+// or an expected target's own directory names it explicitly. Without a
+// sidecar, only optional metadata lets the explicit label or a unique fresh
+// match name it, as for an output with payloads; with required metadata such
+// an output is a test process that died before its wrapper wrote anything,
+// which the shard check reports.
+func (d *doctor) payloadlessLabel(dir string, files outputFiles, labels map[string]bool, labelByDir map[string]string,
+	requireMetadata bool) string {
+	explicit, hasExplicit := labelByDir[d.resolved(dir)]
+	for _, file := range files.metadata {
+		label := metadataTargetLabel(d.loadMetadata(file), "")
+		if hasExplicit {
+			label = explicit
+		}
+		if label != "" && labels[label] {
+			return label
+		}
+	}
+	if len(files.metadata) > 0 || requireMetadata {
+		return ""
+	}
+	label := explicit
+	if label == "" && !requireMetadata && len(labels) == 1 {
+		for only := range labels {
+			label = only
+		}
+		labelByDir[d.resolved(dir)] = label
+	}
+	if label != "" && labels[label] {
+		return label
+	}
+	return ""
+}
+
 // validateDiscoveredFreshness is _validate_discovered_bep_freshness.
 func (d *doctor) validateDiscoveredFreshness(dirs []string, f *freshness, required bool, keyByDir, labelByDir map[string]string,
 	requireMetadata bool) []string {
@@ -334,10 +376,13 @@ func (d *doctor) validateDiscoveredFreshness(dirs []string, f *freshness, requir
 		}
 		files := d.outputFilesOf(dir)
 		if len(files.json) == 0 && len(files.msgpack) == 0 {
-			for _, file := range files.metadata {
-				if label := metadataTargetLabel(d.loadMetadata(file), ""); labels[label] && label != "" {
+			// As for expected targets, a payload-less output is fresh and its
+			// sidecar still goes through the metadata checks.
+			if label := d.payloadlessLabel(dir, files, labels, labelByDir, requireMetadata); label != "" {
+				if len(files.metadata) > 0 {
 					f.identifiedLabels[label] = true
 				}
+				freshDirs = append(freshDirs, dir)
 			}
 			continue
 		}
