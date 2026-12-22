@@ -187,6 +187,28 @@ the request's configuration validates and sends nothing. It then retains the
 payloads that it did not deliver, cleans its staging, and prints and writes
 the uploader's schema v1 report.
 
+bazel-testlogs covers only the top-level configuration. A test with its own
+configuration, such as a Go test that sets race, gotags or pure, writes under
+`bazel-out/<configuration>-ST-<hash>/testlogs`. With a BEP that freshness
+accepted, the run also scans the testlogs root, the first
+`bazel-out/<configuration>/testlogs` directory, that the local
+`testActionOutput` files of each result that ran name. Output keys are relative
+to that root, so a package named `testlogs` stays part of them, in the BEP's
+keys as in discovery. Each eligible output is
+taken only from the root of the result that wrote it, so a stale copy in
+another configuration's testlogs cannot replace it, even when it is the only
+root, and an output that no result binds comes only from bazel-testlogs or a
+staged root. A cached result binds nothing, and neither does a root that is
+not on this machine. `validate` finds expected targets in each of their runs'
+roots, keeping only the outputs bound there, plus the outputs under
+bazel-testlogs that no present root binds; without expected targets it also
+reads the outputs bound to those roots, with or without bazel-testlogs. With
+freshness disabled, even when the BEP is read to stage artifacts, or an
+optional BEP that is missing, validation and upload stay on bazel-testlogs. Each uploaded
+test event also gets `bazel.execution.strategy`, the strategy that the BEP's
+`executionInfo` reports for the attempt that wrote the payload, such as
+`remote` or `linux-sandbox`; a cached attempt has none.
+
 The request on standard input is `PostRequest` in
 `bazeldoctor/post_request.go`. Credentials come from the environment, as for
 `upload`. The command prints the uploader's messages, the doctor's when it

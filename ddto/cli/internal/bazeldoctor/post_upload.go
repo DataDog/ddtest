@@ -207,7 +207,7 @@ func (p *poster) upload(disc postDiscovery) (uploadRun, error) {
 				p.loadSidecars([]postOutput{{path: task.outputDir}})
 				entry = p.sidecars[task.outputDir]
 			}
-			source.Metadata = entry.metadata
+			source.Metadata = withExecutionStrategy(entry.metadata, entry.warning, p.strategies[task.outputKey])
 			name, warning := plan.ContextSelection.Choose(repoKey(entry.metadata))
 			source.Context = name
 			taskWarnings[task.id] = uniqueCodes([]string{entry.warning, warning})
@@ -685,4 +685,24 @@ func reportingService(context, metadata bazelupload.Object) (string, error) {
 		}
 	}
 	return jsonString(context["service.name"]), nil
+}
+
+// executionStrategyTag is the metadata key, and so the event tag, of the
+// strategy Bazel ran a test attempt with, such as remote or linux-sandbox.
+const executionStrategyTag = "bazel.execution.strategy"
+
+// withExecutionStrategy is read_task_metadata: the sidecar's metadata with the
+// strategy that the BEP reports for the attempt. An output without a sidecar
+// still gets the strategy; an invalid or unsafe sidecar keeps its warning and
+// gets none.
+func withExecutionStrategy(metadata bazelupload.Object, warning, strategy string) bazelupload.Object {
+	if strategy == "" || warning != "" {
+		return metadata
+	}
+	tagged := make(bazelupload.Object, len(metadata)+1)
+	for key, value := range metadata {
+		tagged[key] = value
+	}
+	tagged[executionStrategyTag] = strategy
+	return tagged
 }

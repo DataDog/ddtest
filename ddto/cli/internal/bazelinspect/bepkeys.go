@@ -121,6 +121,29 @@ func purePosixParts(value string) (string, []string) {
 	return root, parts
 }
 
+var (
+	bazelOutTestlogsPrefix = regexp.MustCompile(`(?:^|/)bazel-out/[^/]+/testlogs/`)
+	bazelTestlogsPrefix    = regexp.MustCompile(`(?:^|/)bazel-testlogs/`)
+)
+
+// TestlogsRelativePath is testlogs_relative_path in bep_execution.py: the
+// part of a forward-slash path under its testlogs root. The root is the first
+// bazel-out/<configuration>/testlogs directory, the physical one discovery
+// scans, or else the first bazel-testlogs directory, so that a package named
+// testlogs stays part of the result. Other paths fall back to the part after
+// their last testlogs component. A path without one is returned unchanged.
+func TestlogsRelativePath(normalized string) string {
+	for _, prefix := range []*regexp.Regexp{bazelOutTestlogsPrefix, bazelTestlogsPrefix} {
+		if match := prefix.FindStringIndex(normalized); match != nil {
+			return normalized[match[1]:]
+		}
+	}
+	if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
+		return normalized[index+len("/testlogs/"):]
+	}
+	return normalized
+}
+
 // CanonicalOutputDirectoryKey is canonical_output_directory_key in
 // bep_execution.py.
 func CanonicalOutputDirectoryKey(value string) string {
@@ -151,6 +174,17 @@ func BepTestOutputKey(pathValue, artifactName string) (string, error) {
 	return bepTestOutputKey(pathValue, artifactName)
 }
 
+// RootRelativeTestOutputKey is _bep_test_output_key(relative,
+// root_relative=True): the test.outputs key of a path that is already
+// relative to its testlogs root, which keeps every component, so that a
+// package named testlogs stays part of it.
+func RootRelativeTestOutputKey(relative string) (string, error) {
+	if !plainText(relative) {
+		return "", errUnsupported
+	}
+	return testOutputKeyFrom(strings.TrimLeft(strings.ReplaceAll(relative, `\`, "/"), "/"), "")
+}
+
 // bepTestOutputKey is _bep_test_output_key: the bazel-testlogs-relative
 // test.outputs key of a BEP reference, or "".
 func bepTestOutputKey(pathValue, artifactName string) (string, error) {
@@ -165,13 +199,17 @@ func bepTestOutputKey(pathValue, artifactName string) (string, error) {
 		return "", err
 	}
 	normalized = strings.ReplaceAll(normalized, `\`, "/")
-	if index := strings.LastIndex(normalized, "/testlogs/"); index >= 0 {
-		normalized = normalized[index+len("/testlogs/"):]
-	} else if index := strings.LastIndex(normalized, "/bazel-testlogs/"); index >= 0 {
-		normalized = normalized[index+len("/bazel-testlogs/"):]
+	if relative := TestlogsRelativePath(normalized); relative != normalized {
+		normalized = relative
 	} else {
 		normalized = strings.TrimLeft(normalized, "/")
 	}
+	return testOutputKeyFrom(normalized, artifactName)
+}
+
+// testOutputKeyFrom maps a testlogs-relative, forward-slash path to its
+// test.outputs key, or "".
+func testOutputKeyFrom(normalized, artifactName string) (string, error) {
 	for strings.HasPrefix(normalized, "./") {
 		normalized = normalized[2:]
 	}
