@@ -189,14 +189,20 @@ the uploader's schema v1 report.
 
 bazel-testlogs covers only the top-level configuration. A test with its own
 configuration, such as a Go test that sets race, gotags or pure, writes under
-`bazel-out/<configuration>-ST-<hash>/testlogs`. With a BEP, the run also scans
-the testlogs directory that the BEP's local `testActionOutput` files name for
-each test, and takes each eligible output only from its label's root, so a
-stale copy in another configuration's testlogs cannot replace it; `validate`
-finds expected targets there too. A root that is not on this machine binds
-nothing. Each uploaded test event also gets `bazel.execution.strategy`, the
-strategy that the BEP's `executionInfo` reports for the attempt that wrote the
-payload, such as `remote` or `linux-sandbox`; a cached attempt has none.
+`bazel-out/<configuration>-ST-<hash>/testlogs`. With a BEP that freshness
+accepted, the run also scans the testlogs root, the first
+`bazel-out/<configuration>/testlogs` directory, that the local
+`testActionOutput` files of each result that ran name. Each eligible output is
+taken only from the root of the result that wrote it, so a stale copy in
+another configuration's testlogs cannot replace it, and an output that no
+result binds comes only from bazel-testlogs or a staged root. A cached result
+binds nothing, and neither does a root that is not on this machine.
+`validate` finds expected targets in each of their runs' roots, and without
+expected targets also reads the outputs bound to those roots; with optional
+freshness, a missing BEP keeps validation on bazel-testlogs. Each uploaded
+test event also gets `bazel.execution.strategy`, the strategy that the BEP's
+`executionInfo` reports for the attempt that wrote the payload, such as
+`remote` or `linux-sandbox`; a cached attempt has none.
 
 The request on standard input is `PostRequest` in
 `bazeldoctor/post_request.go`. Credentials come from the environment, as for

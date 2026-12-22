@@ -3,26 +3,40 @@ package bazelinspect
 import (
 	"bytes"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/DataDog/ddtest/ddto/cli/internal/pyjson"
 )
 
-// BepTestOutputSources reads what the BEP reports about where each test ran
-// and wrote its outputs, as _bep_test_output_sources does:
+// TestOutputSources is what the BEP reports about where tests ran and wrote
+// their outputs, as _bep_test_output_sources reads it.
+type TestOutputSources struct {
+	// RootsByLabel maps each label to the testlogs roots of its results
+	// that ran, in BEP order.
+	RootsByLabel map[string][]string
+	// RootsByKey maps each test.outputs key to the testlogs root of the
+	// result that ran and wrote it.
+	RootsByKey map[string]string
+	// Strategies maps each test.outputs key to the strategy Bazel ran its
+	// attempt with, such as remote or linux-sandbox.
+	Strategies map[string]string
+}
+
+// BepTestOutputSources reads where the BEP says each test that ran wrote its
+// outputs, and how, as _bep_test_output_sources does.
 //
-//   - roots maps each test label to the testlogs directory of its local
-//     outputs. bazel-testlogs covers only the top-level configuration: a test
-//     with its own configuration, such as a Go test that sets race, gotags or
-//     pure, writes under bazel-out/<configuration>-ST-<hash>/testlogs.
-//   - strategies maps each test.outputs key of an attempt that ran, rather than
-//     came from a cache, to the strategy Bazel ran it with, such as remote or
-//     linux-sandbox. Each attempt of a retried test has its own outputs, so an
-//     attempt that fell back from remote execution keeps its own strategy.
+// bazel-testlogs covers only the top-level configuration: a test with its own
+// configuration, such as a Go test that sets race, gotags or pure, writes under
+// bazel-out/<configuration>-ST-<hash>/testlogs. Each test.outputs key takes the
+// root of the result that wrote it, since two runs of a label can write to
+// different roots. Each attempt of a retried test has its own outputs, so an
+// attempt that fell back from remote execution keeps its own strategy.
 //
-// A file or line it cannot read adds nothing.
-func BepTestOutputSources(files []string) (roots, strategies map[string]string) {
-	roots, strategies = map[string]string{}, map[string]string{}
+// A cached result adds nothing: its outputs are an earlier run's. A file or
+// line it cannot read adds nothing either.
+func BepTestOutputSources(files []string) TestOutputSources {
+	sources := TestOutputSources{map[string][]string{}, map[string]string{}, map[string]string{}}
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -32,13 +46,13 @@ func BepTestOutputSources(files []string) (roots, strategies map[string]string) 
 			if !bytes.Contains(line, []byte(`"testResult"`)) && !bytes.Contains(line, []byte(`"test_result"`)) {
 				continue
 			}
-			readTestOutputSources(line, roots, strategies)
+			readTestOutputSources(line, sources)
 		}
 	}
-	return roots, strategies
+	return sources
 }
 
-func readTestOutputSources(line []byte, roots, strategies map[string]string) {
+func readTestOutputSources(line []byte, sources TestOutputSources) {
 	value, err := parseJSON(line)
 	if err != nil {
 		return
@@ -61,27 +75,42 @@ func readTestOutputSources(line []byte, roots, strategies map[string]string) {
 	if label == "" || !plainText(label) {
 		return
 	}
-	if _, found := roots[label]; !found {
-		if root := localTestlogsRoot(outputs); root != "" {
-			roots[label] = root
-		}
-	}
 	info := coalesced(result, "executionInfo", "execution_info", &jsonObject{})
-	strategy, _ := coalesced(info, "strategy", "strategy", "").(string)
-	cached := pyjson.Truthy(coalesced(result, "cachedLocally", "cached_locally", false)) ||
-		pyjson.Truthy(coalesced(info, "cachedRemotely", "cached_remotely", false))
-	if cached || strategy == "" || !plainText(strategy) {
+	if pyjson.Truthy(coalesced(result, "cachedLocally", "cached_locally", false)) ||
+		pyjson.Truthy(coalesced(info, "cachedRemotely", "cached_remotely", false)) {
 		return
 	}
+	var keys []string
 	for _, output := range outputs {
 		for _, key := range testOutputKeys(output) {
-			strategies[key] = strategy
+			if !contains(keys, key) {
+				keys = append(keys, key)
+			}
 		}
+	}
+	if root := localTestlogsRoot(outputs); root != "" {
+		if !contains(sources.RootsByLabel[label], root) {
+			sources.RootsByLabel[label] = append(sources.RootsByLabel[label], root)
+		}
+		for _, key := range keys {
+			if _, found := sources.RootsByKey[key]; !found {
+				sources.RootsByKey[key] = root
+			}
+		}
+	}
+	strategy, _ := coalesced(info, "strategy", "strategy", "").(string)
+	if strategy == "" || !plainText(strategy) {
+		return
+	}
+	for _, key := range keys {
+		sources.Strategies[key] = strategy
 	}
 }
 
-// localTestlogsRoot is the testlogs directory of the first local file that a
-// TestResult's outputs name.
+// localTestlogsRoot is the bazel-out/<configuration>/testlogs root of the
+// first local file that a TestResult's outputs name. It is the first such
+// directory in the path, so that a package named testlogs stays part of the
+// output's key.
 func localTestlogsRoot(outputs []any) string {
 	for _, output := range outputs {
 		object, ok := output.(*jsonObject)
@@ -101,12 +130,14 @@ func localTestlogsRoot(outputs []any) string {
 		if windowsDriveURIPath(path) {
 			path = path[1:]
 		}
-		if index := strings.LastIndex(path, "/testlogs/"); index >= 0 {
-			return path[:index] + "/testlogs"
+		if match := bazelOutTestlogsRoot.FindStringSubmatch(path); match != nil {
+			return match[1]
 		}
 	}
 	return ""
 }
+
+var bazelOutTestlogsRoot = regexp.MustCompile(`^(.*?/bazel-out/[^/]+/testlogs)/`)
 
 // testOutputKeys is the test.outputs keys that a TestResult output names, as
 // the freshness evaluation reads them.

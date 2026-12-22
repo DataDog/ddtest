@@ -2,14 +2,19 @@ package bazeldoctor
 
 import (
 	"compress/gzip"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/DataDog/ddtest/ddto/cli/internal/bazelinspect"
 )
 
 // transitionedBep reports //pkg:target's outputs under a configuration of its
@@ -153,5 +158,118 @@ func TestValidateFindsExpectedTargetsUnderTheBepRoot(t *testing.T) {
 				t.Fatalf("status %s exit %d, want %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, tc.wantExit, stdout, stderr)
 			}
 		})
+	}
+}
+
+// Without expected targets, the doctor reads outputs from bazel-testlogs and
+// from the roots that the BEP binds them to, leaving out the stale copies in
+// either place.
+func TestCandidateOutputDirsWithBepRoots(t *testing.T) {
+	d := newTestDoctor(t, Args{})
+	testlogs := filepath.Join(d.workspace, "bazel-testlogs")
+	transitioned := filepath.Join(d.workspace, "bazel-out", "k8-fastbuild-ST-1a2b", "testlogs")
+	outputs := map[string]string{
+		"plain": filepath.Join(testlogs, "pkg", "plain", "test.outputs"),
+		"stale": filepath.Join(testlogs, "pkg", "race", "test.outputs"),
+		"race":  filepath.Join(transitioned, "pkg", "race", "test.outputs"),
+		"old":   filepath.Join(transitioned, "pkg", "old", "test.outputs"),
+	}
+	for _, output := range outputs {
+		writeFile(t, filepath.Join(output, "payloads", "tests", "events.json"), "{}")
+	}
+	d.testlogs = testlogs
+	found := d.candidateOutputDirsWithBepRoots(bazelinspect.TestOutputSources{
+		RootsByLabel: map[string][]string{"//pkg:race": {transitioned}},
+		RootsByKey:   map[string]string{"pkg/race/test.outputs": transitioned},
+	})
+	if want := []string{outputs["plain"], outputs["race"]}; !reflect.DeepEqual(found, want) {
+		t.Errorf("found %v, want %v", found, want)
+	}
+	withoutBep := d.candidateOutputDirsWithBepRoots(bazelinspect.TestOutputSources{})
+	sort.Strings(withoutBep)
+	if want := []string{outputs["plain"], outputs["stale"]}; !reflect.DeepEqual(withoutBep, want) {
+		t.Errorf("without the BEP found %v, want %v", withoutBep, want)
+	}
+}
+
+// An expected target is found in every root that one of its runs used.
+func TestExpectedTargetOutputsSearchEveryBepRoot(t *testing.T) {
+	d := newTestDoctor(t, Args{})
+	testlogs := filepath.Join(d.workspace, "bazel-testlogs")
+	transitioned := filepath.Join(d.workspace, "bazel-out", "k8-fastbuild-ST-1a2b", "testlogs")
+	plain := filepath.Join(testlogs, "pkg", "plain", "test.outputs")
+	race := filepath.Join(transitioned, "pkg", "race", "test.outputs")
+	sharded := filepath.Join(testlogs, "pkg", "race", "shard_1_of_2", "test.outputs")
+	for _, output := range []string{plain, race, sharded} {
+		if err := os.MkdirAll(output, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.testlogs = testlogs
+	found := d.expectedTargetOutputs([]string{"//pkg:plain", "//pkg:race"}, false,
+		map[string][]string{"//pkg:race": {transitioned}})
+	if want := [][]string{{plain}, {race}}; !reflect.DeepEqual(found, want) {
+		t.Errorf("found %v, want %v", found, want)
+	}
+	d.testlogs = ""
+	both := d.expectedTargetOutputs([]string{"//pkg:race"}, false, map[string][]string{"//pkg:race": {transitioned, testlogs}})
+	if want := [][]string{{race, sharded}}; !reflect.DeepEqual(both, want) {
+		t.Errorf("found %v in both roots, want %v", both, want)
+	}
+}
+
+// An output key without a BEP root comes only from the local testlogs root or
+// a staged root: a root added for other tests holds only stale copies of it.
+func TestDiscoverBoundTasksTakesUnboundKeysOnlyFromTheLocalRoot(t *testing.T) {
+	posixOnly(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(root, "bazel-testlogs")
+	transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-1a2b", "testlogs")
+	for _, output := range []string{
+		filepath.Join(local, "pkg", "plain", "test.outputs"),
+		filepath.Join(local, "pkg", "race", "test.outputs"),
+		filepath.Join(transitioned, "pkg", "race", "test.outputs"),
+		filepath.Join(transitioned, "pkg", "plain", "test.outputs"),
+		filepath.Join(transitioned, "pkg", "other", "test.outputs"),
+	} {
+		writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), postPayload)
+	}
+	var stdout, stderr strings.Builder
+	p := &poster{ctx: context.Background(), workers: 2, log: newPostLog("INFO", &stdout, &stderr, "")}
+	disc, err := p.discoverBoundTasks([]scanRoot{{local, false}, {transitioned, false}},
+		map[string]string{"pkg/race/test.outputs": transitioned}, local, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, output := range disc.outputs {
+		got[output.outputKey] = output.scanRoot
+	}
+	want := map[string]string{"pkg/plain/test.outputs": local, "pkg/race/test.outputs": transitioned}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("outputs %v, want %v", got, want)
+	}
+}
+
+// With optional freshness, a missing BEP falls back to local validation, so
+// the other BEP's roots do not move the expected target's outputs.
+func TestValidateKeepsExpectedOutputsLocalWhenAnOptionalBepIsMissing(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `["//pkg:target"]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		// The other BEP's root for //pkg:target still exists, without the output.
+		transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs", "pkg", "target")
+		if err := os.MkdirAll(transitioned, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bep := transitionedBep(t, root, "")
+		missing := filepath.Join(root, "missing.json")
+		request.Args.BepJSON, request.BepFiles = []string{bep, missing}, []string{bep, missing}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "optional"
+	})
+	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
 	}
 }

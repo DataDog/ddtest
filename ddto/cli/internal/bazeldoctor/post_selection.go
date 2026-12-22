@@ -128,8 +128,10 @@ func (p *poster) discoverTasks(roots []scanRoot, stagedKeys []string) (postDisco
 // takes each output key that the BEP binds to a testlogs root only from that
 // root. Whole-root discovery keeps the first directory for a key, so a stale
 // copy in another configuration's testlogs could replace the output that the
-// BEP reported. A selected staged key still needs its staged copy.
-func (p *poster) discoverBoundTasks(roots []scanRoot, outputRoots map[string]string, stagedKeys []string) (postDiscovery, error) {
+// BEP reported. An unbound key comes only from localRoot or a staged root: a
+// root added for other tests holds only stale copies of it. A selected staged
+// key still needs its staged copy.
+func (p *poster) discoverBoundTasks(roots []scanRoot, outputRoots map[string]string, localRoot string, stagedKeys []string) (postDiscovery, error) {
 	selected := map[string]bool{}
 	for _, key := range stagedKeys {
 		if key = strings.TrimLeft(strings.ReplaceAll(key, `\`, "/"), "/"); key != "" {
@@ -179,7 +181,7 @@ func (p *poster) discoverBoundTasks(roots []scanRoot, outputRoots map[string]str
 				if item.output.scanRoot == root {
 					accepted = append(accepted, item)
 				}
-			default:
+			case item.output.staged || item.output.scanRoot == localRoot:
 				accepted = append(accepted, item)
 			}
 		}

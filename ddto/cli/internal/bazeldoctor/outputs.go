@@ -2,6 +2,7 @@ package bazeldoctor
 
 import (
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -187,71 +188,162 @@ func metadataTargetLabel(document any, fallback string) string {
 }
 
 // expectedTargetOutputs is _expected_targets_outputs, found with one
-// discovery. A label that rootByLabel names is found under that testlogs
-// directory instead of bazel-testlogs.
-func (d *doctor) expectedTargetOutputs(labels []string, allowMissing bool, rootByLabel map[string]string) [][]string {
-	roots := make([]string, len(labels))
+// discovery. A label that rootsByLabel names is found under those testlogs
+// roots instead of bazel-testlogs, in every root that one of its runs used.
+func (d *doctor) expectedTargetOutputs(labels []string, allowMissing bool, rootsByLabel map[string][]string) [][]string {
+	type targetRoot struct {
+		label int
+		root  string
+	}
+	var pairs []targetRoot
 	var found []string
-	var foundIndexes []int
 	result := make([][]string, len(labels))
 	for i, label := range labels {
-		testlogs := d.testlogs
-		if root, ok := rootByLabel[label]; ok {
-			testlogs = root
-		}
-		if testlogs == "" {
-			// bazel-testlogs is missing and the BEP names no root for it.
-			if !allowMissing {
-				d.out.fail("cannot resolve expected target " + label + ": bazel-testlogs directory not found")
+		testlogs := rootsByLabel[label]
+		if len(testlogs) == 0 {
+			if d.testlogs == "" {
+				// bazel-testlogs is missing and the BEP names no root for it.
+				if !allowMissing {
+					d.out.fail("cannot resolve expected target " + label + ": bazel-testlogs directory not found")
+				}
+				continue
 			}
-			continue
+			testlogs = []string{d.testlogs}
 		}
-		roots[i] = expectedTargetRoot(testlogs, label)
-		found, foundIndexes = append(found, roots[i]), append(foundIndexes, i)
+		for _, root := range testlogs {
+			pairs = append(pairs, targetRoot{i, expectedTargetRoot(root, label)})
+			found = append(found, pairs[len(pairs)-1].root)
+		}
 	}
 	discovery := bazelinspect.Discover(bazelinspect.DiscoverRequest{Version: 1, TargetRoots: found}, d.workers)
+	// The first root that a label was looked up in, and whether it existed,
+	// is what a missing target's message names.
+	first := map[int]int{}
 	for position, target := range discovery.Targets {
-		i := foundIndexes[position]
-		if !target.Exists || len(target.Outputs) == 0 {
-			if !allowMissing {
-				missingPart := "output root"
-				if target.Exists {
-					missingPart = "test.outputs directory"
-				}
-				d.out.fail("expected target " + missingPart + " not found for " + labels[i] + ": " + roots[i] +
-					". Run this exact instrumented test target before running the doctor. Do not list build-only, " +
-					"wrapper-only, or analysis-only targets in expected_targets. If tests ran with remote execution or " +
-					"remote cache, " + remoteTestOutputDownloadHint)
-			}
-			continue
+		i := pairs[position].label
+		if _, seen := first[i]; !seen {
+			first[i] = position
 		}
 		for _, output := range target.Outputs {
 			result[i] = append(result[i], purePath(output))
 		}
 	}
+	if allowMissing {
+		return result
+	}
+	for i := range labels {
+		position, looked := first[i]
+		if !looked || len(result[i]) > 0 {
+			continue
+		}
+		missingPart := "output root"
+		if discovery.Targets[position].Exists {
+			missingPart = "test.outputs directory"
+		}
+		d.out.fail("expected target " + missingPart + " not found for " + labels[i] + ": " + pairs[position].root +
+			". Run this exact instrumented test target before running the doctor. Do not list build-only, " +
+			"wrapper-only, or analysis-only targets in expected_targets. If tests ran with remote execution or " +
+			"remote cache, " + remoteTestOutputDownloadHint)
+	}
 	return result
 }
 
-// bepTestlogsRootByLabel is _bep_testlogs_roots: the testlogs directory that
-// the BEP reports for each test label, when it is on this machine.
-func bepTestlogsRootByLabel(bepFiles []string) map[string]string {
+// presentBepTestOutputSources is _present_bep_test_output_sources: the BEP's
+// output sources, keeping only roots that are directories here. A BEP written
+// elsewhere, such as in another container, names roots that do not exist on
+// this machine; those tests are still found under bazel-testlogs. Roots are
+// resolved, so that they compare with resolved discovery roots.
+func presentBepTestOutputSources(bepFiles []string) bazelinspect.TestOutputSources {
+	present := bazelinspect.TestOutputSources{RootsByLabel: map[string][]string{}, RootsByKey: map[string]string{}, Strategies: map[string]string{}}
 	if len(bepFiles) == 0 {
-		return nil
+		return present
 	}
-	roots, _ := bazelinspect.BepTestOutputSources(bepFiles)
-	present := map[string]string{}
-	for label, root := range roots {
-		if isDir(root) {
-			present[label] = root
+	sources := bazelinspect.BepTestOutputSources(bepFiles)
+	resolvedRoots := map[string]string{}
+	resolvedIfPresent := func(root string) string {
+		resolved, known := resolvedRoots[root]
+		if !known {
+			if isDir(root) {
+				resolved = resolvePath(root)
+			}
+			resolvedRoots[root] = resolved
+		}
+		return resolved
+	}
+	for label, roots := range sources.RootsByLabel {
+		var kept []string
+		for _, root := range roots {
+			if resolved := resolvedIfPresent(root); resolved != "" && !slices.Contains(kept, resolved) {
+				kept = append(kept, resolved)
+			}
+		}
+		if len(kept) > 0 {
+			present.RootsByLabel[label] = kept
 		}
 	}
+	for key, root := range sources.RootsByKey {
+		if resolved := resolvedIfPresent(root); resolved != "" {
+			present.RootsByKey[key] = resolved
+		}
+	}
+	present.Strategies = sources.Strategies
 	return present
 }
 
-// candidateOutputDirs is _discover_candidate_output_dirs.
-func (d *doctor) candidateOutputDirs() []string {
+func allRegularFiles(paths []string) bool {
+	for _, path := range paths {
+		if !isFile(path) {
+			return false
+		}
+	}
+	return true
+}
+
+// candidateOutputDirsWithBepRoots is _candidate_output_dirs_with_bep_roots:
+// candidate output directories under bazel-testlogs and the BEP's other
+// roots. An output whose key the BEP binds to a root is taken only from that
+// root, and another root contributes only the outputs bound to it, so a stale
+// copy in either place is left out.
+func (d *doctor) candidateOutputDirsWithBepRoots(sources bazelinspect.TestOutputSources) []string {
+	local := ""
 	var dirs []string
-	for _, output := range bazelinspect.FindTestOutputDirectories(d.testlogs, 0, d.workers, false) {
+	if d.testlogs != "" {
+		local = d.resolved(d.testlogs)
+		for _, dir := range d.candidateOutputDirs(d.testlogs) {
+			if root, bound := sources.RootsByKey[outputKeyUnder(local, d.resolved(dir))]; !bound || root == local {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	others := map[string]bool{}
+	for _, root := range sources.RootsByKey {
+		if root != local {
+			others[root] = true
+		}
+	}
+	for _, root := range sortedKeys(others) {
+		for _, dir := range d.candidateOutputDirs(root) {
+			if sources.RootsByKey[outputKeyUnder(root, d.resolved(dir))] == root {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	return dirs
+}
+
+// outputKeyUnder is _output_key_under.
+func outputKeyUnder(root, dir string) string {
+	relative, ok := relativeTo(dir, root)
+	if !ok {
+		return ""
+	}
+	return bazelinspect.CanonicalOutputDirectoryKey(relative)
+}
+
+// candidateOutputDirs is _discover_candidate_output_dirs.
+func (d *doctor) candidateOutputDirs(testlogs string) []string {
+	var dirs []string
+	for _, output := range bazelinspect.FindTestOutputDirectories(testlogs, 0, d.workers, false) {
 		dirs = append(dirs, purePath(output))
 	}
 	d.inspect(dirs)

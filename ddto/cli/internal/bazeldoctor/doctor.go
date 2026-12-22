@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/DataDog/ddtest/ddto/cli/internal/bazelinspect"
 	"github.com/DataDog/ddtest/ddto/cli/internal/pyformat"
 	"github.com/DataDog/ddtest/ddto/cli/internal/pyjson"
 )
@@ -171,17 +172,24 @@ func (d *doctor) run() {
 		}
 	}()
 
+	// With optional freshness, a missing BEP falls back to local validation,
+	// so the BEP files that remain do not move outputs to their roots.
+	bepRootsUsable := len(bepFiles) > 0 && (args.FreshnessMode != "optional" || stagingRequested || allRegularFiles(bepFiles))
+	var bepSources bazelinspect.TestOutputSources
+	if bepRootsUsable {
+		bepSources = presentBepTestOutputSources(bepFiles)
+	}
+
 	var outputDirs []string
 	targetByDir := map[string]string{}
 	if len(expectedTargets) > 0 {
 		allowMissing := stagingRequested || len(bepFiles) > 0
-		rootByLabel := bepTestlogsRootByLabel(bepFiles)
-		if d.testlogs == "" && len(rootByLabel) == 0 {
+		if d.testlogs == "" && len(bepSources.RootsByLabel) == 0 {
 			if !allowMissing {
 				d.out.fail("cannot resolve expected target " + expectedTargets[0] + ": bazel-testlogs directory not found")
 			}
 		} else {
-			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, rootByLabel) {
+			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, bepSources.RootsByLabel) {
 				outputDirs = append(outputDirs, dirs...)
 				for _, dir := range dirs {
 					targetByDir[d.resolved(dir)] = expectedTargets[i]
@@ -189,9 +197,7 @@ func (d *doctor) run() {
 			}
 		}
 	} else {
-		if d.testlogs != "" {
-			outputDirs = d.candidateOutputDirs()
-		}
+		outputDirs = d.candidateOutputDirsWithBepRoots(bepSources)
 		if len(outputDirs) == 0 && !stagingRequested {
 			d.out.fail("no Test Optimization output directories found under " + d.testlogs)
 		}

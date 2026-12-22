@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DataDog/ddtest/ddto/cli/internal/bazelinspect"
 	"github.com/DataDog/ddtest/ddto/cli/internal/bazelupload"
 )
 
@@ -136,6 +135,9 @@ type preparation struct {
 	outputRoots map[string]string
 	// strategies maps an output key to the strategy Bazel ran its attempt with.
 	strategies map[string]string
+	// resolvedLocalRoot is the resolved local testlogs root, the only root
+	// an unbound output key comes from besides a staged root.
+	resolvedLocalRoot string
 }
 
 // PostOutcome is how a post-process run ended: its exit status, or a
@@ -519,9 +521,12 @@ func (p *poster) prepareFreshness(localRoot string, expected []string) (*prepara
 	prep.plan = plan
 	if localRoot != "" {
 		prep.scanRoots = append(prep.scanRoots, scanRoot{localRoot, false})
+		prep.resolvedLocalRoot = resolvePath(localRoot)
 	}
-	if processing {
-		p.addBepTestlogsRoots(prep, bepFiles, localRoot)
+	// Only a BEP that freshness accepted moves outputs or tags strategies: an
+	// optional BEP that it rejected leaves discovery on the local root.
+	if f != nil {
+		p.addBepTestlogsRoots(prep, bepFiles)
 	}
 	prep.stagedRoots = stagedRootsOf(prep.staged)
 	for _, root := range prep.stagedRoots {
@@ -542,35 +547,21 @@ func (p *poster) prepareFreshness(localRoot string, expected []string) (*prepara
 // addBepTestlogsRoots is the uploader's BEP testlogs roots: a test with its
 // own configuration, such as a Go test that sets race, gotags or pure, writes
 // under bazel-out/<configuration>-ST-<hash>/testlogs, which bazel-testlogs does
-// not cover. Each such root becomes a scan root, and each eligible output is
-// taken only from the root that the BEP reports for its label.
-func (p *poster) addBepTestlogsRoots(prep *preparation, bepFiles []string, localRoot string) {
-	roots, strategies := bazelinspect.BepTestOutputSources(bepFiles)
-	prep.strategies, p.strategies = strategies, strategies
-	resolved := map[string]string{}
-	for label, root := range roots {
-		resolved[label] = resolvePath(root)
-	}
-	local := ""
-	if localRoot != "" {
-		local = resolvePath(localRoot)
-	}
-	// A root that is not on this machine, as with remote outputs that Bazel
-	// did not download, binds nothing: the output may still be staged.
-	present := map[string]bool{}
-	for _, root := range resolved {
-		if _, known := present[root]; !known {
-			present[root] = isDir(root)
-		}
-	}
+// not cover. Each eligible output key is bound to the root of the result that
+// wrote it, when that root is present here, and each such root becomes a scan
+// root. A root that is not on this machine, as with remote outputs that Bazel
+// did not download, binds nothing: the output may still be staged.
+func (p *poster) addBepTestlogsRoots(prep *preparation, bepFiles []string) {
+	sources := presentBepTestOutputSources(bepFiles)
+	prep.strategies, p.strategies = sources.Strategies, sources.Strategies
 	prep.outputRoots = map[string]string{}
 	for pr := range prep.plan.eligible {
-		if root, ok := resolved[pr.label]; ok && present[root] {
+		if root, ok := sources.RootsByKey[pr.key]; ok {
 			prep.outputRoots[pr.key] = root
 		}
 	}
-	for _, root := range sortedValues(resolved) {
-		if root != local && present[root] {
+	for _, root := range sortedValues(prep.outputRoots) {
+		if root != prep.resolvedLocalRoot {
 			prep.scanRoots = append(prep.scanRoots, scanRoot{root, false})
 		}
 	}
@@ -619,7 +610,7 @@ func (p *poster) discoverPayloads(prep *preparation, noExpected bool) (postDisco
 	}
 	scan := func() (postDiscovery, error) {
 		if len(prep.outputRoots) > 0 && len(prep.scanRoots) > 1 {
-			return p.discoverBoundTasks(prep.scanRoots, prep.outputRoots, selected)
+			return p.discoverBoundTasks(prep.scanRoots, prep.outputRoots, prep.resolvedLocalRoot, selected)
 		}
 		return p.discoverTasks(prep.scanRoots, selected)
 	}
