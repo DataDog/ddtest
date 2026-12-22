@@ -145,7 +145,13 @@ func (d *doctor) computeLocalOutputKey(dir string) string {
 	if d.testlogs != "" {
 		resolved, root := d.resolved(dir), d.resolved(d.testlogs)
 		if relative, ok := relativeTo(resolved, root); ok {
-			return testOutputKey(relative)
+			// Already relative to the root, so a package named testlogs
+			// keeps its place in the key.
+			key, err := bazelinspect.RootRelativeTestOutputKey(relative)
+			if err != nil {
+				unsupported("output key of " + dir)
+			}
+			return key
 		}
 	}
 	return testOutputKey(dir)

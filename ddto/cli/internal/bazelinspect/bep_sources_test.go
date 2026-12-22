@@ -92,15 +92,28 @@ func TestTestlogsRelativePathKeepsAPackageNamedTestlogs(t *testing.T) {
 		"/ws/bazel-testlogs/pkg/testlogs/target/test.log":                       "pkg/testlogs/target/test.log",
 		// The physical bazel-out root wins over a bazel-testlogs ancestor.
 		"/data/bazel-testlogs/ws/bazel-out/k8-fastbuild-ST-1a2b/testlogs/pkg/a/test.outputs": "pkg/a/test.outputs",
-		// Other absolute layouts keep the part after their last testlogs component.
+		// Other layouts keep the part after their last testlogs component.
 		"/elsewhere/testlogs/pkg/a/test.outputs":   "pkg/a/test.outputs",
 		"C:/elsewhere/testlogs/pkg/a/test.outputs": "pkg/a/test.outputs",
-		// A relative path is already relative to its root.
-		"pkg/testlogs/target/test.outputs": "pkg/testlogs/target/test.outputs",
-		"pkg/a/test.outputs":               "pkg/a/test.outputs",
+		"x/testlogs/pkg/a/test.outputs":            "pkg/a/test.outputs",
+		"pkg/a/test.outputs":                       "pkg/a/test.outputs",
 	} {
 		if got := TestlogsRelativePath(path); got != want {
 			t.Errorf("TestlogsRelativePath(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestRootRelativeTestOutputKeyKeepsEveryComponent(t *testing.T) {
+	for path, want := range map[string]string{
+		"pkg/testlogs/target/test.outputs":         "pkg/testlogs/target/test.outputs",
+		`pkg\testlogs\target\test.outputs`:         "pkg/testlogs/target/test.outputs",
+		"./pkg/testlogs/target/test.log":           "pkg/testlogs/target/test.outputs",
+		"pkg/a/test.outputs/payloads/tests/x.json": "pkg/a/test.outputs",
+	} {
+		got, err := RootRelativeTestOutputKey(path)
+		if err != nil || got != want {
+			t.Errorf("RootRelativeTestOutputKey(%q) = %q, %v, want %q", path, got, err, want)
 		}
 	}
 }
