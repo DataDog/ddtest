@@ -532,9 +532,20 @@ func TestValidateKeepsTheBepRootOfAPackageNamedTestlogs(t *testing.T) {
 // //pkg/testlogs:target under the local testlogs root keeps its package in
 // the evidence key, as the BEP's key does.
 func TestValidateFindsFreshEvidenceForAPackageNamedTestlogs(t *testing.T) {
+	for name, layout := range map[string][]string{
+		"bazel-out root": {"bazel-out", "k8-fastbuild", "testlogs"},
+		// The BEP strips a custom root's path to the part after its last
+		// testlogs component, and so does the local key.
+		"custom root": {"copy", "testlogs"},
+	} {
+		t.Run(name, func(t *testing.T) { validateAPackageNamedTestlogs(t, layout) })
+	}
+}
+
+func validateAPackageNamedTestlogs(t *testing.T, layout []string) {
 	result, stdout, stderr, _ := validate(t, `["//pkg/testlogs:target"]`, func(request *Request) {
 		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
-		top := filepath.Join(root, "bazel-out", "k8-fastbuild", "testlogs")
+		top := filepath.Join(append([]string{root}, layout...)...)
 		t.Setenv("TESTLOGS_DIR", top)
 		output := filepath.Join(top, "pkg", "testlogs", "target", "test.outputs")
 		writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), postPayload)

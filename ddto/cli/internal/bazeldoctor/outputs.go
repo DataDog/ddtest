@@ -145,9 +145,7 @@ func (d *doctor) computeLocalOutputKey(dir string) string {
 	if d.testlogs != "" {
 		resolved, root := d.resolved(dir), d.resolved(d.testlogs)
 		if relative, ok := relativeTo(resolved, root); ok {
-			// Already relative to the root, so a package named testlogs
-			// keeps its place in the key.
-			key, err := bazelinspect.RootRelativeTestOutputKey(relative)
+			key, err := bazelinspect.RootRelativeTestOutputKey(localKeyPath(resolved, relative))
 			if err != nil {
 				unsupported("output key of " + dir)
 			}
@@ -158,6 +156,20 @@ func (d *doctor) computeLocalOutputKey(dir string) string {
 }
 
 // relativeTo is str(PurePosixPath(path).relative_to(root)).
+// localKeyPath is _local_key_path: the part of an output under the
+// configured testlogs root that its key comes from. The BEP strips a path up
+// to its testlogs root, or else up to its last testlogs component, so the
+// local key strips the same part, but never above the configured root: a
+// package named testlogs keeps its place under a bazel-out root, and both
+// keys agree under a custom root such as /copy/testlogs.
+func localKeyPath(resolved, relative string) string {
+	stripped := bazelinspect.TestlogsRelativePath(strings.ReplaceAll(resolved, `\`, "/"))
+	if len(stripped) < len(relative) && strings.HasSuffix(relative, "/"+stripped) {
+		return stripped
+	}
+	return relative
+}
+
 func relativeTo(text, root string) (string, bool) {
 	x, y := pathParts(text), pathParts(root)
 	if len(x) < len(y) {
