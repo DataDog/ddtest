@@ -532,26 +532,28 @@ func TestValidateKeepsTheBepRootOfAPackageNamedTestlogs(t *testing.T) {
 // //pkg/testlogs:target under the local testlogs root keeps its package in
 // the evidence key, as the BEP's key does.
 func TestValidateFindsFreshEvidenceForAPackageNamedTestlogs(t *testing.T) {
-	for name, layout := range map[string][]string{
-		"bazel-out root": {"bazel-out", "k8-fastbuild", "testlogs"},
-		// The BEP strips a custom root's path to the part after its last
-		// testlogs component, and so does the local key.
-		"custom root": {"copy", "testlogs"},
-	} {
-		t.Run(name, func(t *testing.T) { validateAPackageNamedTestlogs(t, layout) })
+	for name, copied := range map[string]bool{"bazel-out root": false, "copied to a custom root": true} {
+		t.Run(name, func(t *testing.T) { validateAPackageNamedTestlogs(t, copied) })
 	}
 }
 
-func validateAPackageNamedTestlogs(t *testing.T, layout []string) {
+// validateAPackageNamedTestlogs checks the outputs of //pkg/testlogs:target
+// where the BEP names them, or, when copied, under a custom root that the
+// BEP never names: Bazel writes BEP references only under its own roots.
+func validateAPackageNamedTestlogs(t *testing.T, copied bool) {
 	result, stdout, stderr, _ := validate(t, `["//pkg/testlogs:target"]`, func(request *Request) {
 		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
-		top := filepath.Join(append([]string{root}, layout...)...)
+		top := filepath.Join(root, "bazel-out", "k8-fastbuild", "testlogs")
+		reported := filepath.Join(top, "pkg", "testlogs", "target", "test.outputs")
+		if copied {
+			top = filepath.Join(root, "copy", "testlogs")
+		}
 		t.Setenv("TESTLOGS_DIR", top)
 		output := filepath.Join(top, "pkg", "testlogs", "target", "test.outputs")
 		writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), postPayload)
 		writeFile(t, filepath.Join(output, "bazel_target_metadata.json"),
 			`{"bazel.target": "//pkg/testlogs:target", "bazel.go.payload_selection": "module"}`)
-		bep := resultsBep(t, filepath.Join(root, "bep.json"), []bepResult{{"//pkg/testlogs:target", output, 1}})
+		bep := resultsBep(t, filepath.Join(root, "bep.json"), []bepResult{{"//pkg/testlogs:target", reported, 1}})
 		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
 		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
 	})
