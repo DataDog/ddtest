@@ -167,9 +167,9 @@ owners, while its directives still come from the helper's callback.
 rules_go sets `-test.timeout` to `TEST_TIMEOUT`. A remote executor such as
 Buildbarn kills the test at `TEST_TIMEOUT` without the grace period that a
 local run has, before Go's timeout can fire, and the binary's results were lost.
-Mini lowers the timeout as `m.Run()` starts, counting from the binary's start,
-so testing's own timeout fires first and the finished tests' results are
-written. The reserve is a twentieth of `TEST_TIMEOUT`, from 5 to 30 seconds and
+Mini lowers the timeout once its start-up ends, right before `m.Run()` arms
+its alarm, counting from the binary's start, so testing's own timeout fires
+first and the finished tests' results are written. The reserve is a twentieth of `TEST_TIMEOUT`, from 5 to 30 seconds and
 at most a quarter of it: 55 seconds of a 60-second timeout, 285 of 300 and 870
 of 900. `DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS` sets it in whole seconds,
 and `0` keeps rules_go's timeout. Mini only lowers the timeout; a shorter

@@ -3307,9 +3307,13 @@ Testify subtest keeps its method. The test's directives and impacted state
 still come from the callback, the function it runs:
 `SetTestFuncWithDeclaration` records the source and reads them from the
 declaration. A process-retry discovery carrier, which has no identity, carries
-its parent's suite and source in `carrierSource`. The suite is part of a
-subtest's identity, so a subtest that moves reports as new once. Checks:
-`TestSubtestSource`, `TestQuarantinedSubtestIdentity`, the declaration-source
+its parent's suite and source in `carrierSource`. In a quarantined race
+child, `itrDecision` takes the subtest's resolved unskippable state, from the
+reported file's suite directive and the callback's own, which its tag also
+reports. The suite is part of a subtest's identity, so a subtest that moves
+reports as new once. Checks: `TestSubtestSource`,
+`TestProcessRetrySubtreeITRDecisionUsesTheResolvedUnskippableState`,
+`TestQuarantinedSubtestIdentity`, the declaration-source
 tests in `declaration_source_test.go`, and
 `TestMiniHelperSubtestKeepsTheTestModule`, which now expects its parent's suite
 and source. The added lines move the adapted call sites that
@@ -3352,8 +3356,10 @@ rules_go sets `-test.timeout` to `TEST_TIMEOUT`. A local Bazel run lets testing'
 alarm fire in the grace period after its SIGTERM, but a remote executor such as
 Buildbarn kills the test at `TEST_TIMEOUT` without one, and Bazel's clock
 starts before the binary, so the alarm never fired and every result of the
-binary was lost. As `M.Run` starts, `lowerTestingTimeoutForBazel` lowers the
-timeout to a reserve before `TEST_TIMEOUT`, counted from the binary's start:
+binary was lost. At the end of the `M.Run` hook, after Mini's start-up and
+its requests and right before testing arms its alarm with a duration,
+`lowerTestingTimeoutForBazel` lowers the timeout to a reserve before
+`TEST_TIMEOUT`, counted from the binary's start:
 a twentieth of the budget, from 5 to 30 seconds and at most a quarter of it, or
 the whole seconds of `DD_TEST_OPTIMIZATION_TIMEOUT_RESERVE_SECONDS`, where 0
 keeps rules_go's timeout. It only lowers the timeout, and it parses the command

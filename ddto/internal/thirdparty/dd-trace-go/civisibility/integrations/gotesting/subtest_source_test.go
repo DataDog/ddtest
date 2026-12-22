@@ -51,3 +51,31 @@ func TestSubtestSource(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessRetrySubtreeITRDecisionUsesTheResolvedUnskippableState(t *testing.T) {
+	cfg := &processRetrySubtreeConfig{ITR: []processRetrySubtreeITR{
+		{SuiteName: "a_test.go", TestName: "TestA/sub"},
+		{SuiteName: "a_test.go", TestName: "TestB/sub", MissingLineCodeCoverage: true},
+	}}
+	for _, tc := range []struct {
+		name, test            string
+		directive             processRetrySubtreeDirective
+		unskippable, coverage bool
+		skip, forced          bool
+	}{
+		{name: "skippable", test: "TestA/sub", skip: true},
+		{name: "unskippable runs", test: "TestA/sub", unskippable: true, forced: true},
+		{name: "not selected", test: "TestC/sub", unskippable: true},
+		{name: "attempt to fix", test: "TestA/sub", directive: processRetrySubtreeDirective{AttemptToFix: true}},
+		{name: "modified", test: "TestA/sub", directive: processRetrySubtreeDirective{Modified: true}},
+		{name: "missing coverage", test: "TestB/sub", coverage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.ITRCoverageActive = tc.coverage
+			skip, forced := cfg.itrDecision("a_test.go", tc.test, tc.directive, tc.unskippable)
+			if skip != tc.skip || forced != tc.forced {
+				t.Fatalf("itrDecision = (%t, %t), want (%t, %t)", skip, forced, tc.skip, tc.forced)
+			}
+		})
+	}
+}

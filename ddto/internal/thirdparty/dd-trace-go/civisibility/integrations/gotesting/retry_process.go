@@ -3334,7 +3334,8 @@ func wrapProcessRetryChildTest(original func(*testing.T), cfg processRetryChildC
 					observation.execMeta.processRetrySkipReason.Store(&reason)
 					t.SkipNow()
 				}
-				if skip, forced := cfg.Subtree.itrDecision(rootDirective.SuiteName, cfg.Subtree.SelectedRoot, rootDirective, runtime.FuncForPC(reflect.ValueOf(original).Pointer())); skip {
+				_, _, unskippable := integrations.TestFuncSourceMetadata(runtime.FuncForPC(reflect.ValueOf(original).Pointer()))
+				if skip, forced := cfg.Subtree.itrDecision(rootDirective.SuiteName, cfg.Subtree.SelectedRoot, rootDirective, unskippable); skip {
 					observation.execMeta.isItrSkipped = true
 					reason := constants.SkippedByITRReason
 					observation.execMeta.processRetrySkipReason.Store(&reason)

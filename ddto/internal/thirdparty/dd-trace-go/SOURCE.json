@@ -11,7 +11,7 @@
   "files": [
     {
       "path": "ADAPTATIONS.md",
-      "sha256": "123ce5ce2489bd0e89fb073116538f8b473faf62f638e9b19ee759a2caf165a0",
+      "sha256": "9e9d20efbb0702e0843a164eb3715182972fa2c92ce5de2c7f22a050661f178e",
       "role": "local"
     },
     {
@@ -592,7 +592,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/quarantine_process.go",
-      "sha256": "8c3e17a1f0d5fb30df6f52904e2b3336326d43a2b482835b90aa05b3a00f82bb",
+      "sha256": "e82203fd70fb03fac6ec8f37977224c5c2ff285986f1ade4da24b9f9be6c14ad",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/quarantine_process.go",
       "source_sha256": "127b790b31e406e5b1d4702ef09e0a7b37cfff06488f0f97b20fa987d67cd8e5"
@@ -731,7 +731,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/retry_process.go",
-      "sha256": "e460e1a1e48e280359f42d9f04741a5c0d2648a08375b08b610c236d9cd908e6",
+      "sha256": "7ad483e05c5bd4a11a1e6187098738afdc41320bf71ee6cfb2202af6e65dc9aa",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/retry_process.go",
       "source_sha256": "e1bdfd9174b86b856a05dbeb4278d386e8126cbb272248b9f7ab00bf8ee8feca"
@@ -836,7 +836,7 @@
     },
     {
       "path": "civisibility/integrations/gotesting/testing.go",
-      "sha256": "24f636eae0600c7da6e7eca0e6411ce24eaa35d7645848995e174c10d1dc7951",
+      "sha256": "5561a7af54224c8aedad442003fed55421a711fd17d6c247f83ca0dbe3273ccb",
       "role": "adapted",
       "source_path": "internal/civisibility/integrations/gotesting/testing.go",
       "source_sha256": "73324a56f1b1c581df8620a4f67a51743b198b2470d43f9b645425fff6a63646"
@@ -2592,12 +2592,12 @@
     },
     {
       "path": "civisibility/integrations/gotesting/subtest_source_test.go",
-      "sha256": "67ecccbf36cd7608e322838774ecb309fa6bfd12ecf59a0b065479f77799937c",
+      "sha256": "10eaecdeb4376526bd64cf88889346bb9062725df7052677cfbdd62a4d7f922d",
       "role": "local"
     },
     {
       "path": "civisibility/integrations/gotesting/bazel_timeout.go",
-      "sha256": "af21961adaff80a758efd6c9e184208897c547a6157fba215d7aa229819bbf8d",
+      "sha256": "0f270e2e4ef0336642432d9873a7d8c7853fcd643d32e6248b30de2479c937db",
       "role": "local"
     },
     {

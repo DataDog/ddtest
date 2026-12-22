@@ -324,7 +324,6 @@ func instrumentTestingMWithOptions(m *testing.M, wrapperOpts additionalFeatureWr
 		wrapperOpts.mRunEpoch = testingMRunEpochCounter.Add(1)
 	}
 	releaseHookEpoch := activateTestingMHookEpoch(wrapperOpts.mRunEpoch)
-	lowerTestingTimeoutForBazel(time.Now())
 
 	log.Debug("instrumentTestingM: initializing CI Visibility for testing.M")
 
@@ -422,6 +421,7 @@ func instrumentTestingMWithOptions(m *testing.M, wrapperOpts additionalFeatureWr
 	// and closes their late connections before the first test.
 	cidelivery.CloseConnections()
 	log.Debug("civisibility: start-up connections closed before the first test")
+	lowerTestingTimeoutForBazel(time.Now())
 
 	return true, func(exitCode int) int {
 		abnormalExit := isAbnormalTestingMExit(exitCode)

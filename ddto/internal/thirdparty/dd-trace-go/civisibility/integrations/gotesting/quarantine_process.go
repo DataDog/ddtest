@@ -481,7 +481,10 @@ func (cfg *processRetrySubtreeConfig) withinManagedDescendant(moduleName, suiteN
 	return false
 }
 
-func (cfg *processRetrySubtreeConfig) itrDecision(suiteName, name string, meta processRetrySubtreeDirective, sourceFunc *runtime.Func) (skip, forced bool) {
+// itrDecision decides whether ITR skips a test in a process-retry subtree.
+// unskippable is the test's resolved unskippable state, the one its event
+// reports, so that a decision never contradicts the test's tag.
+func (cfg *processRetrySubtreeConfig) itrDecision(suiteName, name string, meta processRetrySubtreeDirective, unskippable bool) (skip, forced bool) {
 	target := processRetrySubtreeITR{SuiteName: suiteName, TestName: name}
 	idx, ok := slices.BinarySearchFunc(cfg.ITR, target, func(a, b processRetrySubtreeITR) int {
 		return compareProcessRetrySubtreeITR(a, b)
@@ -489,7 +492,6 @@ func (cfg *processRetrySubtreeConfig) itrDecision(suiteName, name string, meta p
 	if !ok || meta.AttemptToFix || meta.Modified {
 		return false, false
 	}
-	_, _, unskippable := integrations.TestFuncSourceMetadata(sourceFunc)
 	if unskippable {
 		return false, true
 	}
@@ -913,8 +915,11 @@ func runQuarantinedRaceChildSubtest(t *testing.T, original func(*testing.T), par
 	execMeta.identity = newTestIdentity(moduleName, suiteName, name)
 	execMeta.identity.source = sourceFunc
 	source := processRetrySourceFromFunc(sourceFunc)
+	// The reported file's suite directive and the callback's own directive
+	// make the subtest unskippable, for its tag and its ITR decision alike.
+	unskippable := integrations.TestFuncUnskippable(sourceFunc, declaration)
 	if source != nil {
-		source.Unskippable = integrations.TestFuncUnskippable(sourceFunc, declaration)
+		source.Unskippable = unskippable
 		source.NoAutoRetry, source.PreventFailureSuppression = integrations.TestFuncExclusions(declaration)
 	}
 	execMeta.isAModifiedTest = directive.Modified || integrations.IsTestFuncModifiedWithAnalyzer(state.impacted, name, declaration)
@@ -1100,7 +1105,7 @@ func runQuarantinedRaceChildSubtest(t *testing.T, original func(*testing.T), par
 		execMeta.processRetrySkipReason.Store(&reason)
 		t.SkipNow()
 	}
-	if skip, forced := state.cfg.itrDecision(suiteName, name, directive, declaration); skip {
+	if skip, forced := state.cfg.itrDecision(suiteName, name, directive, unskippable); skip {
 		execMeta.isItrSkipped = true
 		reason := constants.SkippedByITRReason
 		execMeta.processRetrySkipReason.Store(&reason)

@@ -84,10 +84,12 @@ func bazelTestingTimeout(start, now time.Time, timeout, outputs, override string
 }
 
 // lowerTestingTimeoutForBazel moves testing's timeout to the reserve before
-// TEST_TIMEOUT, as M.Run starts and before it arms its alarm. It only lowers
-// the timeout: a test that sets a shorter one keeps it. testing's own alarm
-// then fires, with its usual panic and goroutine dump, and Mini's timeout hook
-// writes the results of the tests that finished.
+// TEST_TIMEOUT. The M.Run hook calls it last, after Mini's start-up and its
+// requests, because testing arms its alarm with a duration right after the
+// hook returns: one computed earlier would fire late by the start-up's length.
+// It only lowers the timeout: a test that sets a shorter one keeps it.
+// testing's own alarm then fires, with its usual panic and goroutine dump, and
+// Mini's timeout hook writes the results of the tests that finished.
 func lowerTestingTimeoutForBazel(now time.Time) {
 	want, ok := bazelTestingTimeout(retryBinaryStarted, now, bazelTestTimeout, bazelTestOutputs, bazelTimeoutReserveSetting)
 	if !ok {
