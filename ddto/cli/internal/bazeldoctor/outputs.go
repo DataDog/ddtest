@@ -290,15 +290,6 @@ func presentBepTestOutputSources(bepFiles []string) bazelinspect.TestOutputSourc
 	return present
 }
 
-func allRegularFiles(paths []string) bool {
-	for _, path := range paths {
-		if !isFile(path) {
-			return false
-		}
-	}
-	return true
-}
-
 // candidateOutputDirsWithBepRoots is _candidate_output_dirs_with_bep_roots:
 // candidate output directories under bazel-testlogs and the BEP's other
 // roots. An output whose key the BEP binds to a root is taken only from that
@@ -329,6 +320,28 @@ func (d *doctor) candidateOutputDirsWithBepRoots(sources bazelinspect.TestOutput
 		}
 	}
 	return dirs
+}
+
+// boundOutputDirs is _bound_output_dirs: a target that the BEP reports under
+// its own roots keeps only the outputs that one of its runs wrote there, so a
+// stale copy of another run's output in one of those roots is left out.
+// Other targets keep every output.
+func (d *doctor) boundOutputDirs(label string, dirs []string, sources bazelinspect.TestOutputSources) []string {
+	roots := sources.RootsByLabel[label]
+	if len(roots) == 0 {
+		return dirs
+	}
+	var bound []string
+	for _, dir := range dirs {
+		resolved := d.resolved(dir)
+		for _, root := range roots {
+			if key := outputKeyUnder(root, resolved); key != "" && sources.RootsByKey[key] == root {
+				bound = append(bound, dir)
+				break
+			}
+		}
+	}
+	return bound
 }
 
 // outputKeyUnder is _output_key_under.

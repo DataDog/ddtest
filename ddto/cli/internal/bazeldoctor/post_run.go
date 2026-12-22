@@ -608,8 +608,16 @@ func (p *poster) discoverPayloads(prep *preparation, noExpected bool) (postDisco
 			}
 		}
 	}
+	// Any root other than the local and staged ones is a BEP root, which
+	// supplies only the outputs bound to it, even when it is the only root.
+	bepRoots := false
+	for _, root := range prep.scanRoots {
+		if !root.staged && resolvePath(root.path) != prep.resolvedLocalRoot {
+			bepRoots = true
+		}
+	}
 	scan := func() (postDiscovery, error) {
-		if len(prep.outputRoots) > 0 && len(prep.scanRoots) > 1 {
+		if len(prep.outputRoots) > 0 && bepRoots {
 			return p.discoverBoundTasks(prep.scanRoots, prep.outputRoots, prep.resolvedLocalRoot, selected)
 		}
 		return p.discoverTasks(prep.scanRoots, selected)

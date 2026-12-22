@@ -3,6 +3,7 @@ package bazeldoctor
 import (
 	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -270,6 +271,184 @@ func TestValidateKeepsExpectedOutputsLocalWhenAnOptionalBepIsMissing(t *testing.
 		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "optional"
 	})
 	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+	}
+}
+
+// bepResult is one TestResult that resultsBep writes.
+type bepResult struct {
+	label, outputs string
+	run            int
+}
+
+// resultsBep writes a complete BEP whose test results name each result's
+// test.outputs directory.
+func resultsBep(t *testing.T, path string, results []bepResult) string {
+	t.Helper()
+	var labels []string
+	ids := map[string][]string{}
+	for _, result := range results {
+		if _, seen := ids[result.label]; !seen {
+			labels = append(labels, result.label)
+		}
+		ids[result.label] = append(ids[result.label], fmt.Sprintf(`{"testResult": {"label": %q, "run": %d, "shard": 1, "attempt": 1}}`, result.label, result.run))
+	}
+	var lines []string
+	children := ""
+	for _, label := range labels {
+		children += fmt.Sprintf(`{"targetCompleted": {"label": %q, "configuration": {}}}, `, label)
+	}
+	lines = append(lines, `{"id": {"started": {}}, "started": {"uuid": "results"}, "children": [`+children+`{"buildFinished": {}}]}`)
+	for _, label := range labels {
+		lines = append(lines, fmt.Sprintf(`{"id": {"targetCompleted": {"label": %q, "configuration": {}}}, "completed": {"success": true}, "children": [%s, {"testSummary": {"label": %q, "configuration": {}}}]}`,
+			label, strings.Join(ids[label], ", "), label))
+	}
+	for _, result := range results {
+		lines = append(lines, fmt.Sprintf(`{"id": {"testResult": {"label": %q, "run": %d, "shard": 1, "attempt": 1}}, "testResult": {"status": "PASSED", "testActionOutput": [{"name": "test.outputs", "uri": "file://%s"}]}}`,
+			result.label, result.run, result.outputs))
+	}
+	for _, label := range labels {
+		lines = append(lines, fmt.Sprintf(`{"id": {"testSummary": {"label": %q, "configuration": {}}}, "testSummary": {"totalRunCount": %d, "runCount": %d, "shardCount": 1}}`,
+			label, len(ids[label]), len(ids[label])))
+	}
+	lines = append(lines, `{"id": {"buildFinished": {}}, "finished": {"overallSuccess": true}, "lastMessage": true}`)
+	writeFile(t, path, strings.Join(lines, "\n")+"\n")
+	return path
+}
+
+// Without bazel-testlogs, the only BEP root still holds stale copies of other
+// tests' outputs: it supplies only the outputs bound to it.
+func TestPostProcessTakesOnlyBoundOutputsFromALoneBepRoot(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reader := io.Reader(r.Body)
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			gz, err := gzip.NewReader(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			reader = gz
+		}
+		body, _ := io.ReadAll(reader)
+		mu.Lock()
+		bodies = append(bodies, string(body))
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	f := newPostFixture(t)
+	if err := os.RemoveAll(f.testlogs); err != nil {
+		t.Fatal(err)
+	}
+	f.request.Config.TestlogsDir = ""
+	transitioned := filepath.Join(f.root, "bazel-out", "k8-fastbuild-ST-1a2b", "testlogs")
+	for _, name := range []string{"race", "old"} {
+		output := filepath.Join(transitioned, "pkg", name, "test.outputs")
+		writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"),
+			strings.Replace(postPayload, `"test.name":"fixture"`, `"test.name":"`+name+`"`, 1))
+		writeFile(t, filepath.Join(output, "bazel_target_metadata.json"),
+			`{"bazel.target": "//pkg:`+name+`", "bazel.package": "pkg", "bazel.go.payload_selection": "module"}`)
+	}
+	// //pkg:old ran under a root that is not on this machine.
+	elsewhere := filepath.Join(f.root, "bazel-out", "k8-fastbuild-ST-ffff", "testlogs", "pkg", "old", "test.outputs")
+	bep := resultsBep(t, filepath.Join(f.root, "bep.json"), []bepResult{
+		{"//pkg:race", filepath.Join(transitioned, "pkg", "race", "test.outputs"), 1},
+		{"//pkg:old", elsewhere, 1},
+	})
+	f.request.Config.BepJSONFiles = []string{bep}
+	f.request.Config.FreshnessSource, f.request.Config.FreshnessMode = "bep", "required"
+	f.request.Config.FreshnessDisabledExplicitly = false
+	f.request.Config.DryRun = false
+	t.Setenv("DD_API_KEY", "secret-key")
+	t.Setenv("DD_TEST_OPTIMIZATION_AGENTLESS_URL", server.URL)
+	status, stdout, stderr, _ := f.run(t)
+	if status == PostFallbackExit {
+		t.Fatalf("fell back\nstdout %s\nstderr %s", stdout, stderr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	all := strings.Join(bodies, "\n")
+	if !strings.Contains(all, `"race"`) || strings.Contains(all, `"old"`) {
+		t.Fatalf("uploaded the wrong outputs:\n%s\nstdout %s\nstderr %s", all, stdout, stderr)
+	}
+}
+
+// Without expected targets or bazel-testlogs, the doctor finds outputs under
+// the BEP's roots.
+func TestValidateDiscoversBepRootsWithoutBazelTestlogs(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `[]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs")
+		if err := os.MkdirAll(transitioned, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(root, "pkg"), filepath.Join(transitioned, "pkg")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TESTLOGS_DIR", "")
+		bep := transitionedBep(t, root, "")
+		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
+	})
+	if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
+		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+	}
+}
+
+// With freshness disabled, the BEP does not move outputs to its roots.
+func TestValidateIgnoresBepRootsWithFreshnessDisabled(t *testing.T) {
+	for _, expected := range []string{`[]`, `["//pkg:target"]`} {
+		t.Run(expected, func(t *testing.T) {
+			result, stdout, stderr, _ := validate(t, expected, func(request *Request) {
+				root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+				// The BEP's root for //pkg:target exists without the output.
+				transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs", "pkg", "target")
+				if err := os.MkdirAll(transitioned, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				bep := transitionedBep(t, root, "")
+				request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+				request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "disabled"
+			})
+			if result.Status != "done" || result.ExitCode != 0 || !strings.Contains(stdout, "validated 1 test output") {
+				t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
+			}
+		})
+	}
+}
+
+// A stale copy of one run's output in another run's root is not fresh
+// evidence for an expected target.
+func TestValidateBindsExpectedOutputsToTheRunThatWroteThem(t *testing.T) {
+	result, stdout, stderr, _ := validate(t, `["//pkg:target"]`, func(request *Request) {
+		root := filepath.Dir(filepath.Dir(request.Args.ReportJSON))
+		top := filepath.Join(root, "bazel-out", "k8-fastbuild", "testlogs")
+		transitioned := filepath.Join(root, "bazel-out", "k8-fastbuild-ST-0123456789ab", "testlogs")
+		if err := os.MkdirAll(top, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(top, filepath.Join(root, "bazel-testlogs")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TESTLOGS_DIR", filepath.Join(root, "bazel-testlogs"))
+		sharded := filepath.Join(transitioned, "pkg", "target", "shard_1_of_2", "test.outputs")
+		// The unsharded run wrote under bazel-testlogs, where its output is
+		// missing; an earlier copy remains under the sharded run's root.
+		for _, output := range []string{sharded, filepath.Join(transitioned, "pkg", "target", "test.outputs")} {
+			writeFile(t, filepath.Join(output, "payloads", "tests", "span_events_1.json"), `{"events":[{"type":"test","content":{}}]}`)
+			writeFile(t, filepath.Join(output, "bazel_target_metadata.json"),
+				`{"bazel.target": "//pkg:target", "bazel.go.payload_selection": "module"}`)
+		}
+		bep := resultsBep(t, filepath.Join(root, "bep.json"), []bepResult{
+			{"//pkg:target", sharded, 1},
+			{"//pkg:target", filepath.Join(top, "pkg", "target", "test.outputs"), 2},
+		})
+		request.Args.BepJSON, request.BepFiles = []string{bep}, []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
+	})
+	if result.Status != "done" || result.ExitCode == 0 {
 		t.Fatalf("status %s exit %d\nstdout %s\nstderr %s", result.Status, result.ExitCode, stdout, stderr)
 	}
 }

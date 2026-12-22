@@ -141,7 +141,10 @@ func (d *doctor) run() {
 		workspace = cwd
 	}
 	d.workspace = resolvePath(workspace)
-	d.testlogs = d.resolveTestlogs(stagingRequested || len(expectedTargets) > 0 && len(bepFiles) > 0)
+	// Expected-target validation uses the BEP to tell a missing output from a
+	// cached or platform-skipped target, and discovery can find outputs under
+	// the BEP's roots.
+	d.testlogs = d.resolveTestlogs(stagingRequested || len(bepFiles) > 0)
 
 	if pyjson.Truthy(d.configValue("forbid_dd_git_test_env")) {
 		d.validateBazelrc()
@@ -172,44 +175,7 @@ func (d *doctor) run() {
 		}
 	}()
 
-	// With optional freshness, a missing BEP falls back to local validation,
-	// so the BEP files that remain do not move outputs to their roots.
-	bepRootsUsable := len(bepFiles) > 0 && (args.FreshnessMode != "optional" || stagingRequested || allRegularFiles(bepFiles))
-	var bepSources bazelinspect.TestOutputSources
-	if bepRootsUsable {
-		bepSources = presentBepTestOutputSources(bepFiles)
-	}
-
-	var outputDirs []string
-	targetByDir := map[string]string{}
-	if len(expectedTargets) > 0 {
-		allowMissing := stagingRequested || len(bepFiles) > 0
-		if d.testlogs == "" && len(bepSources.RootsByLabel) == 0 {
-			if !allowMissing {
-				d.out.fail("cannot resolve expected target " + expectedTargets[0] + ": bazel-testlogs directory not found")
-			}
-		} else {
-			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, bepSources.RootsByLabel) {
-				outputDirs = append(outputDirs, dirs...)
-				for _, dir := range dirs {
-					targetByDir[d.resolved(dir)] = expectedTargets[i]
-				}
-			}
-		}
-	} else {
-		outputDirs = d.candidateOutputDirsWithBepRoots(bepSources)
-		if len(outputDirs) == 0 && !stagingRequested {
-			d.out.fail("no Test Optimization output directories found under " + d.testlogs)
-		}
-	}
-	d.checkInterrupted()
-	for _, dir := range outputDirs {
-		d.localOutputKey(dir)
-	}
 	stagingEnabled := stagingRequested
-	if !(len(expectedTargets) > 0 && len(bepFiles) > 0 && args.FreshnessMode != "disabled" && strictBep && !stagingEnabled) {
-		d.inspect(outputDirs)
-	}
 	var f *freshness
 	if len(bepFiles) > 0 {
 		if args.FreshnessMode != "disabled" || stagingEnabled {
@@ -223,6 +189,48 @@ func (d *doctor) run() {
 			"--freshness-mode=required.")
 	} else if args.FreshnessSource == "bep" {
 		d.out.warn("BEP freshness source was selected but no BEP JSON file was configured; skipping BEP freshness validation")
+	}
+
+	// Only a BEP that freshness accepted moves outputs to its roots: with
+	// freshness disabled, or an optional BEP that is missing, validation
+	// stays on bazel-testlogs.
+	var bepSources bazelinspect.TestOutputSources
+	if f != nil {
+		bepSources = presentBepTestOutputSources(bepFiles)
+	}
+
+	var outputDirs []string
+	targetByDir := map[string]string{}
+	if len(expectedTargets) > 0 {
+		allowMissing := stagingRequested || len(bepFiles) > 0
+		if d.testlogs == "" && len(bepSources.RootsByLabel) == 0 {
+			if !allowMissing {
+				d.out.fail("cannot resolve expected target " + expectedTargets[0] + ": bazel-testlogs directory not found")
+			}
+		} else {
+			for i, dirs := range d.expectedTargetOutputs(expectedTargets, allowMissing, bepSources.RootsByLabel) {
+				dirs = d.boundOutputDirs(expectedTargets[i], dirs, bepSources)
+				outputDirs = append(outputDirs, dirs...)
+				for _, dir := range dirs {
+					targetByDir[d.resolved(dir)] = expectedTargets[i]
+				}
+			}
+		}
+	} else {
+		outputDirs = d.candidateOutputDirsWithBepRoots(bepSources)
+		if len(outputDirs) == 0 && !stagingRequested {
+			if d.testlogs == "" {
+				d.out.fail("could not find bazel-testlogs; set TESTLOGS_DIR or run from the Bazel workspace root")
+			}
+			d.out.fail("no Test Optimization output directories found under " + d.testlogs)
+		}
+	}
+	d.checkInterrupted()
+	for _, dir := range outputDirs {
+		d.localOutputKey(dir)
+	}
+	if !(len(expectedTargets) > 0 && len(bepFiles) > 0 && args.FreshnessMode != "disabled" && strictBep && !stagingEnabled) {
+		d.inspect(outputDirs)
 	}
 
 	d.checkInterrupted()
