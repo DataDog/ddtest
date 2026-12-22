@@ -2,6 +2,7 @@ package bazeldoctor
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -145,5 +146,54 @@ func TestPostProcessFailsPassedShardWithoutPayloads(t *testing.T) {
 	status, stdout, stderr, _ := postTwoTargets(t, "PASSED")
 	if status != 1 || !strings.Contains(stderr, "fresh shard produced no test-result evidence: //pkg:other configuration=") {
 		t.Fatalf("status %d\nstdout %s\nstderr %s", status, stdout, stderr)
+	}
+}
+
+// strictOtherOutput validates //pkg:target, which wrote test payloads, and
+// //pkg:other, which wrote no payloads, under a required BEP. other's
+// test.outputs holds sidecar, or is empty when sidecar is "".
+func strictOtherOutput(t *testing.T, expected, otherStatus, sidecar string, requireMetadata bool) (Result, string, string) {
+	result, stdout, stderr, _ := validate(t, expected, func(request *Request) {
+		root := filepath.Dir(request.ConfigPath)
+		other := filepath.Join(root, "pkg", "other", "test.outputs")
+		if sidecar != "" {
+			writeFile(t, filepath.Join(other, "bazel_target_metadata.json"), sidecar)
+		} else if err := os.MkdirAll(other, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !requireMetadata {
+			request.Config = json.RawMessage(strings.Replace(string(request.Config),
+				`"require_bazel_metadata": true`, `"require_bazel_metadata": false`, 1))
+		}
+		bep := filepath.Join(root, "bep.json")
+		writeFile(t, bep, targetsBep(t, root, [][2]string{{"target", "PASSED"}, {"other", otherStatus}}))
+		request.BepFiles = []string{bep}
+		request.Args.BepJSON = []string{bep}
+		request.Args.FreshnessSource, request.Args.FreshnessMode = "bep", "required"
+	})
+	return result, stdout, stderr
+}
+
+// The sidecar of a failed shard without payloads still goes through the
+// metadata checks, with and without expected targets.
+func TestValidateChecksTheSidecarOfAFailedShardWithoutPayloads(t *testing.T) {
+	for _, expected := range []string{`["//pkg:target", "//pkg:other"]`, `[]`} {
+		t.Run(expected, func(t *testing.T) {
+			result, stdout, stderr := strictOtherOutput(t, expected, "TIMEOUT",
+				`{"bazel.target": "//pkg:other", "bazel.go.payload_selection": "full_bundle_no_match"}`, true)
+			if result.ExitCode != 1 || !strings.Contains(stderr, "bazel.go.payload_selection='full_bundle_no_match'") {
+				t.Fatalf("result %+v\nstdout %s\nstderr %s", result, stdout, stderr)
+			}
+		})
+	}
+}
+
+// With optional metadata, a failed expected shard whose test.outputs is empty
+// is found by its unique fresh match, and the shard check warns.
+func TestValidateWarnsOnAnEmptyFailedShardWithOptionalMetadata(t *testing.T) {
+	result, stdout, stderr := strictOtherOutput(t, `["//pkg:target", "//pkg:other"]`, "TIMEOUT", "", false)
+	warning := "warning: failed shard produced no test-result evidence: //pkg:other configuration="
+	if result.ExitCode != 0 || !strings.Contains(stderr, warning) {
+		t.Fatalf("result %+v\nstdout %s\nstderr %s", result, stdout, stderr)
 	}
 }
